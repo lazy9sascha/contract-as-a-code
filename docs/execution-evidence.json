@@ -1,0 +1,48 @@
+{
+  "title": "Run and check execution evidence",
+  "cargo_workflow": {
+    "run": "caac evidence run BINDING --out NEW_DIRECTORY [--root DIR]",
+    "check": "caac evidence check BINDING --out DIRECTORY [--root DIR]",
+    "binding_fields": ["contract", "clause", "clause_text", "case", "input", "expected", "test_file", "target", "test"],
+    "json_observation": {
+      "binding_option": {"observation": "json"},
+      "expected": "An inline JSON code span in the bound Markdown case",
+      "stdout_prefix": "CAAC_OBSERVATION ",
+      "report_fields": ["observation.expected", "observation.actual"],
+      "mismatch": "failed",
+      "missing_malformed_or_repeated": "execution-error"
+    },
+    "writes": ["receipt.json", "build.stdout", "build.stderr", "test.stdout", "test.stderr"],
+    "flowchart": {
+      "capture": ["lint"],
+      "lint": ["test"],
+      "test": ["receipt"],
+      "receipt": ["check"],
+      "check": ["pass", "block"]
+    }
+  },
+  "bindings": {
+    "BATCH-006": "../examples/batch-006-evidence.json",
+    "DIV-002": "../examples/div-002-evidence.json"
+  },
+  "features": [
+    { "operation": "run", "clauses": ["BATCH-006", "DIV-002"], "default_clause": "BATCH-006", "writes": ["snapshot.json", "receipt.json", "logs"] },
+    { "operation": "check", "returns": ["result", "freshness", "verdict"] },
+    { "operation": "check --trace", "queries": ["receipt clause ID", "receipt test name", "src/batch.rs", "tests/batch.rs"] },
+    { "operation": "replay", "command": "python3 scripts/test-batch-evidence.py --out target/batch-006-acceptance" }
+  ],
+  "pass_required": { "result": "passed", "freshness": "current" },
+  "exit_codes": {
+    "0": "current pass",
+    "1": "failed, stale, or missing result",
+    "2": "invalid evidence, unavailable current input, or execution error"
+  },
+  "flowchart": {
+    "inputs": ["build"],
+    "build": ["binding"],
+    "binding": ["run", "blocked"],
+    "run": ["record"],
+    "record": ["compare"],
+    "compare": ["passed", "blocked"]
+  }
+}

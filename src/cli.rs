@@ -25,6 +25,8 @@ where
         "collect" => run_collect(rest),
         "review-packet" => run_review_packet(rest),
         "review-findings" => run_review_findings(rest),
+        "review-check" => run_review_check(rest),
+        "evidence" => run_execution_evidence(rest),
         "check" | "lint" => run_check(command, rest),
         "mcp" => run_mcp(rest),
         "baseline" => run_baseline(rest),
@@ -40,6 +42,65 @@ where
         "pattern" => run_pattern_cmd(rest),
         "run" => run_run_cmd(rest),
         _ => argument_error(&format!("Unknown command: {command}"), ROOT_USAGE),
+    }
+}
+
+fn run_review_check(args: &[String]) -> i32 {
+    let usage = "Usage: caac review-check MANIFEST [--root DIR]";
+    let (manifest, root) = match args {
+        [help] if matches!(help.as_str(), "--help" | "-h") => {
+            println!("{usage}\nCheck one recorded case and the hashes of its reviewed artifacts.");
+            return 0;
+        }
+        [manifest] => (manifest.as_str(), "."),
+        [manifest, flag, root] if flag == "--root" => (manifest.as_str(), root.as_str()),
+        _ => return argument_error("Expected a manifest and an optional review root", usage),
+    };
+    match caac::review_check::check(Path::new(root), Path::new(manifest)) {
+        Ok(report) => {
+            let exit = i32::from(!report.diagnostics.is_empty());
+            print_json(&report);
+            exit
+        }
+        Err(error) => {
+            eprintln!("ERROR: {error}");
+            2
+        }
+    }
+}
+
+fn run_execution_evidence(args: &[String]) -> i32 {
+    let usage = "Usage: caac evidence <run|check> BINDING --out DIR [--root DIR]";
+    if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
+        println!(
+            "{usage}\nRun one bound Cargo integration test or check a recorded run against the current checkout."
+        );
+        return 0;
+    }
+    let (action, binding, output, root) = match args {
+        [action, binding, flag, output] if flag == "--out" => (action, binding, output, "."),
+        [action, binding, flag, output, root_flag, root]
+            if flag == "--out" && root_flag == "--root" =>
+        {
+            (action, binding, output, root.as_str())
+        }
+        _ => return argument_error("Expected an action, binding, and output directory", usage),
+    };
+    let action = match action.as_str() {
+        "run" => caac::execution_evidence::Action::Run,
+        "check" => caac::execution_evidence::Action::Check,
+        _ => return argument_error("Expected run or check", usage),
+    };
+    match caac::execution_evidence::execute(action, Path::new(root), binding, Path::new(output)) {
+        Ok(report) => {
+            let exit = report.exit_code();
+            print_json(&report);
+            exit
+        }
+        Err(error) => {
+            eprintln!("ERROR: {error}");
+            2
+        }
     }
 }
 
@@ -917,6 +978,8 @@ fn print_root_help() {
         "Contract authoring, declared syntax checks, repair watch, and interview.\n\n{ROOT_USAGE}"
     );
     println!("  caac compare-observations --before FILE --after FILE");
+    println!("  caac review-check MANIFEST [--root DIR]");
+    println!("  caac evidence <run|check> BINDING --out DIR [--root DIR]");
 }
 
 fn print_authoring_help(mode: &str) {

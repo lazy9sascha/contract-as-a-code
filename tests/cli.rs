@@ -738,6 +738,87 @@ fn required_case_uses_the_visible_contract() {
 }
 
 #[test]
+fn review_check_keeps_the_reviewed_expectation_and_artifact_revision() {
+    let dir = tempdir().unwrap();
+    let clause = "The queue must return the original with the duplicate flag set.";
+    let input = "Send the same keyed message twice.";
+    let expected = "The same message ID and duplicate=true on replay.";
+    let text = format!(
+        "QUEUE-001 | {clause}\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Replay | {input} | {expected} | @QUEUE-001 |\n"
+    );
+    let design = b"Replay returns the existing message with duplicate=true.\n";
+    let design_digest: String = Sha256::digest(design)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let contract_path = write_file(dir.path(), "CONTRACT.md", text.as_bytes());
+    let design_path = write_file(dir.path(), "design.md", design);
+    let mut manifest = json!({
+        "format": "caac-case-review-v1",
+        "contract": "CONTRACT.md",
+        "case": {
+            "clause": "QUEUE-001",
+            "clause_text": clause,
+            "name": "Replay",
+            "input": input,
+            "expected": expected,
+        },
+        "artifacts": [{"path": "design.md", "sha256": design_digest}],
+    });
+    let manifest_path = write_file(
+        dir.path(),
+        "review.json",
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+    let review = || {
+        caac()
+            .arg("review-check")
+            .arg(&manifest_path)
+            .arg("--root")
+            .arg(dir.path())
+            .output()
+            .unwrap()
+    };
+
+    let pass = review();
+    assert_eq!(pass.status.code(), Some(0), "{pass:?}");
+    assert_eq!(json_output(&pass)["review_check"], "passed");
+    assert_eq!(json_output(&pass)["semantic_review"], "pending");
+    assert_eq!(json_output(&pass)["owner_acceptance"], "pending");
+
+    fs::write(
+        &contract_path,
+        text.replace(expected, "The same message ID."),
+    )
+    .unwrap();
+    let lint = caac().arg("lint").arg(&contract_path).output().unwrap();
+    assert_eq!(lint.status.code(), Some(0));
+    let weak = review();
+    assert_eq!(weak.status.code(), Some(1));
+    assert_code(&json_output(&weak), "required-case");
+    assert_eq!(json_output(&weak)["diagnostics"][0]["line"], 7);
+    assert!(
+        json_output(&weak)["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Expected result")
+    );
+
+    fs::write(&contract_path, text).unwrap();
+    fs::write(design_path, b"Replay returns without the flag.").unwrap();
+    let stale = review();
+    assert_eq!(stale.status.code(), Some(1));
+    assert_code(&json_output(&stale), "reviewed-artifact-changed");
+    assert_eq!(json_output(&stale)["diagnostics"][0]["path"], "design.md");
+
+    manifest["artifacts"][0]["path"] = json!("../design.md");
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let invalid = review();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("below the review root"));
+}
+
+#[test]
 fn compact_lint_checks_the_declared_layout_or_explicit_profile() {
     let directory = tempdir().unwrap();
     let flat = format!(

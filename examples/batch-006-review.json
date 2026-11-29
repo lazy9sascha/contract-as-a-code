@@ -1,0 +1,25 @@
+{
+  "format": "caac-case-review-v1",
+  "contract": "examples/batch-division.md",
+  "case": {
+    "clause": "BATCH-006",
+    "clause_text": "`BatchProcessor` must continue with the next item after an `Error` result.",
+    "name": "Continue after error",
+    "input": "`[(1, 0), (9, 2)]`",
+    "expected": "`Completed([Error(ZeroDivisor), Ok(4)])`"
+  },
+  "artifacts": [
+    {
+      "path": "examples/batch-006-evidence.json",
+      "sha256": "73ecb143bffcd41a66d919893acc2908d6c936b0c1a3177f4f6010b03ce24b7a"
+    },
+    {
+      "path": "src/batch.rs",
+      "sha256": "42ddb283820de7d086a9ca546ed3154e035c0bcafb68091004b7358770b1fded"
+    },
+    {
+      "path": "tests/batch.rs",
+      "sha256": "262102c9da783534ea2b90387d0aa48b863d2023aad0dfdda11f067df243cbe8"
+    }
+  ]
+}

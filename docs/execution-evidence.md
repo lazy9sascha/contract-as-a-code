@@ -1,0 +1,116 @@
+# Run and check execution evidence
+
+## Run an existing Cargo test
+
+Choose one existing Rust integration test. Create an evidence binding in the Git checkout. Use a repository-relative path for the contract and the file that declares the Cargo test target. The named test can be in a Rust module imported by that file.
+
+```json
+{
+  "contract": "CONTRACT.md",
+  "clause": "RG-001",
+  "clause_text": "ripgrep must exclude a file matched by the common parent's .rgignore rule when either directory root is listed first.",
+  "case": "Ignore rule applies in either root order",
+  "input": "Search alpha and beta for matching files in each root order with beta/**/*.svg in .rgignore.",
+  "expected": "Exclude beta/x.svg in both orders. Include alpha/a.txt when alpha is first.",
+  "test_file": "tests/tests.rs",
+  "target": "integration",
+  "test": "misc::ignore_rgignore_multi_root_order"
+}
+```
+
+Copy the declared clause and case text into the binding. Fetch the locked dependencies before the first run. Place the output directory outside the checkout and use a new directory for each execution.
+
+```sh
+results=$(mktemp -d)
+caac evidence run caac-evidence.json --out "$results/run"
+caac evidence check caac-evidence.json --out "$results/run"
+```
+
+| Task | Result |
+| --- | --- |
+| Run | Capture tracked and nonignored files, lint the bound case, and run one exact test with private build and temporary directories. |
+| Check | Verify the recorded test logs and compare the captured file revisions with the current checkout. |
+| Rerun | Keep the prior receipt and write a new one to a new directory. |
+
+The receipt records the test result, input hashes, test executable hash, and log hashes. A current pass requires exit 0 from the bound test and matching input revisions. A failed, stale, or missing run exits 1. A clause or case mismatch also exits 1 before the test runs. An invalid binding file, missing test, or execution error exits 2. A test that finishes after a source edit retains its historical result with stale freshness.
+
+This workflow uses an existing Cargo integration test with a standard Rust test harness. The log records what that test reports. Keep semantic review and owner acceptance in the review workflow.
+
+The receipt records Git submodule commits and preserves empty submodule directories. A populated submodule stops capture with its path.
+
+```mermaid
+flowchart LR
+    Capture["Capture checkout files"] --> Lint["Lint the bound case"]
+    Lint --> Test["Build and run one exact test"]
+    Test --> Receipt["Record the result"]
+    Receipt --> Check["Compare file revisions"]
+    Check -->|Current and passed| Pass["Pass"]
+    Check -->|Stale or failed| Block["Block"]
+```
+
+## Compare a JSON observation with the contract
+
+Put the expected JSON value in inline code in the Markdown case's **Expected result** cell. Copy that text, including the backticks, into the binding's `expected` field. Set `"observation": "json"` in the binding.
+
+Emit one line that starts with `CAAC_OBSERVATION ` followed by a JSON value. Emit the line before any assertion about the value. `caac evidence run` compares the observed value with the value declared in the contract. A mismatch fails the run even if the test exits successfully. A missing, malformed, or repeated observation blocks the run with an execution error.
+
+The report and receipt include `observation.expected` and `observation.actual`. `caac evidence check` validates the observation against the retained test log. A binding without `observation` reports the test verdict.
+
+## Replay the batch examples
+
+| Clause | Input | Expected result |
+| --- | --- | --- |
+| `BATCH-006` · Continue after error | `[(1, 0), (9, 2)]` | `Completed([Error(ZeroDivisor), Ok(4)])` |
+| `DIV-002` · Negative numerator | `[(-7, 2)]` | `Completed([Ok(-3)])` |
+
+[Contract cases](../examples/batch-division.md) · [BATCH-006 binding](../examples/batch-006-evidence.json) · [DIV-002 binding](../examples/div-002-evidence.json) · [Workflow JSON](execution-evidence.json)
+
+### Run the case
+
+Run these commands from the repository root on a Unix system with Python 3.9 or later. Pick a new output directory for every run. Cargo uses the locked dependencies in its local cache. Run `cargo fetch --locked` first if the cache is empty.
+
+```sh
+mkdir -p target
+python3 scripts/batch-evidence.py run --out target/batch-006-first
+python3 scripts/batch-evidence.py check --run target/batch-006-first --trace BATCH-006
+python3 scripts/batch-evidence.py run --clause DIV-002 --out target/div-002-first
+python3 scripts/batch-evidence.py check --run target/div-002-first --trace DIV-002
+```
+
+Use a clause ID, test name, `src/batch.rs`, or `tests/batch.rs` as the trace query. The receipt identifies the specific case if the paths serve both cases.
+
+## Feature map
+
+| Task | Output |
+| --- | --- |
+| Run the case | `snapshot.json` identifies the staged inputs. `receipt.json` and its logs retain the execution and actual result. |
+| Check a run | Read the receipt and compare its inputs with the current files. A historical pass can be stale. |
+| Trace a result | Find the same case by clause ID, implementation path, or test path. |
+| Replay the acceptance cases | Reproduce a late result, a behavior failure, stale results after edits, and a missing binding. |
+
+`result` describes the historical execution. `freshness` describes its applicability to the selected files at check time. A pass requires both `result: passed` and `freshness: current`. Exit code `0` permits the pass, `1` blocks it for a failed, stale, or missing result, and `2` reports invalid evidence, an unavailable current input, or an execution error.
+
+The runner accepts registered batch fixtures. It checks the fixture digest, and the linter requires the bound clause text and one visible case with the declared inputs and expected result. The snapshot includes both fixtures because the batch test executable embeds both. It also includes the contract, source tree, test, runner, and Cargo inputs. Each run owns its source copy and build directory. The receipt records the executable digest and toolchain. Owner acceptance remains a separate decision.
+
+## Flowchart
+
+```mermaid
+flowchart LR
+    inputs["Capture selected input bytes"] --> build["Build the linter and test in a private directory"]
+    build --> binding["Check the clause and case binding"]
+    binding --> run["Run the bound test"]
+    binding -->|Invalid| blocked["Block the current pass"]
+    run --> record["Keep the historical result and logs"]
+    record --> compare["Compare the receipt with current inputs"]
+    compare -->|Matching inputs and passing result| passed["Current pass"]
+    compare -->|Stale or failed| blocked
+```
+
+## Replay the acceptance cases
+
+```sh
+mkdir -p target
+python3 scripts/test-batch-evidence.py --out target/batch-006-acceptance
+```
+
+The replay edits only a temporary copy of the project. It pauses the running `BATCH-006` test, changes the implementation, and then releases the test. It also shows that a fresh `DIV-002` build fails when `-7 ÷ 2` returns `-4`.

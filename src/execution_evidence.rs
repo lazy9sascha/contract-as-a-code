@@ -1,0 +1,682 @@
+use crate::{candidate::digest, checker, source_intake::read_regular};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Component, Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
+
+const FORMAT: &str = "caac-cargo-evidence-v1";
+const FILE_LIMIT: usize = 128 * 1024 * 1024;
+const OBSERVATION_PREFIX: &[u8] = b"CAAC_OBSERVATION ";
+
+pub enum Action {
+    Run,
+    Check,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    contract: String,
+    clause: String,
+    clause_text: String,
+    case: String,
+    input: String,
+    expected: String,
+    test_file: String,
+    target: String,
+    test: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observation: Option<ObservationFormat>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ObservationFormat {
+    Json,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Observation {
+    expected: Value,
+    actual: Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum ResultKind {
+    Passed,
+    Failed,
+    NotRun,
+    ExecutionError,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct FileRevision {
+    sha256: String,
+    executable: bool,
+    symlink: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gitlink: Option<String>,
+}
+
+type Snapshot = BTreeMap<String, FileRevision>;
+
+#[derive(Serialize, Deserialize)]
+struct TestRecord {
+    executable_sha256: String,
+    stdout_sha256: String,
+    stderr_sha256: String,
+    exit_status: Option<i32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    format: String,
+    binding_path: String,
+    binding: Binding,
+    revisions: Snapshot,
+    result: ResultKind,
+    reason: Option<String>,
+    test: Option<TestRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observation: Option<Observation>,
+}
+
+#[derive(Serialize)]
+pub struct Report {
+    clause: Option<String>,
+    test: Option<String>,
+    result: ResultKind,
+    freshness: &'static str,
+    verdict: &'static str,
+    changed_paths: Vec<String>,
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observation: Option<Observation>,
+}
+
+impl Report {
+    pub fn exit_code(&self) -> i32 {
+        match (self.verdict, self.result) {
+            ("pass", _) => 0,
+            (_, ResultKind::ExecutionError) => 2,
+            _ => 1,
+        }
+    }
+}
+
+fn path_inside(path: &str) -> Result<&Path, String> {
+    let name = Path::new(path);
+    if path.is_empty()
+        || path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".." | ".git"))
+        || !name
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        || path.contains('\\')
+    {
+        return Err(format!("Use a repository-relative file path: {path}"));
+    }
+    Ok(name)
+}
+
+fn command_output(command: &mut Command) -> Result<Output, String> {
+    command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = command_output(Command::new("git").current_dir(root).args(args))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(output.stdout)
+}
+
+fn executable(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+fn link_target(root: &Path, source: &Path) -> Result<PathBuf, String> {
+    let target = fs::read_link(source).map_err(|error| error.to_string())?;
+    let resolved = source.canonicalize().map_err(|error| error.to_string())?;
+    if target.is_absolute()
+        || !resolved.starts_with(root)
+        || resolved.starts_with(root.join(".git"))
+    {
+        return Err(format!(
+            "Link must stay inside the checkout: {}",
+            source.display()
+        ));
+    }
+    Ok(target)
+}
+
+fn stage_link(target: &Path, destination: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, destination).map_err(|error| error.to_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        Err(format!(
+            "Cannot stage a symbolic link on this platform: {}",
+            destination.display()
+        ))
+    }
+}
+
+fn index_gitlinks(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let data = git(root, &["ls-files", "--stage", "-z"])?;
+    let data = std::str::from_utf8(&data).map_err(|_| "Evidence paths must use UTF-8")?;
+    let mut links = BTreeMap::new();
+    for entry in data.split_terminator('\0') {
+        let (metadata, name) = entry.split_once('\t').ok_or("Invalid Git index entry")?;
+        let mut fields = metadata.split_whitespace();
+        if let (Some("160000"), Some(commit), Some(stage)) =
+            (fields.next(), fields.next(), fields.next())
+        {
+            if stage != "0" {
+                return Err(format!("Resolve the submodule index conflict at {name}"));
+            }
+            links.insert(name.to_owned(), commit.to_owned());
+        }
+    }
+    Ok(links)
+}
+
+fn capture_gitlink(
+    source: &Path,
+    staged: Option<&Path>,
+    name: &str,
+    commit: &str,
+) -> Result<FileRevision, String> {
+    let state = match fs::symlink_metadata(source) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "absent",
+        Err(error) => return Err(format!("{name}: {error}")),
+        Ok(meta) => {
+            if !meta.is_dir()
+                || source.canonicalize().ok().as_deref() != Some(source)
+                || fs::read_dir(source)
+                    .map_err(|error| format!("{name}: {error}"))?
+                    .next()
+                    .is_some()
+            {
+                return Err(format!(
+                    "Evidence cannot capture a populated Git submodule: {name}"
+                ));
+            }
+            if let Some(staged) = staged {
+                fs::create_dir_all(staged).map_err(|error| format!("{name}: {error}"))?;
+            }
+            "empty"
+        }
+    };
+    Ok(FileRevision {
+        sha256: digest(format!("gitlink {commit} {state}").as_bytes()),
+        executable: false,
+        symlink: false,
+        gitlink: Some(commit.to_owned()),
+    })
+}
+
+fn snapshot(root: &Path, destination: Option<&Path>) -> Result<Snapshot, String> {
+    let gitlinks = index_gitlinks(root)?;
+    let files = git(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    let files = std::str::from_utf8(&files).map_err(|_| "Evidence paths must use UTF-8")?;
+    let mut revisions = Snapshot::new();
+    for name in files
+        .split_terminator('\0')
+        .chain(gitlinks.keys().map(String::as_str))
+        .collect::<BTreeSet<_>>()
+    {
+        let relative = path_inside(name)?;
+        let source = root.join(relative);
+        let staged = destination.map(|destination| destination.join(relative));
+        if let Some(commit) = gitlinks.get(name) {
+            revisions.insert(
+                name.to_owned(),
+                capture_gitlink(&source, staged.as_deref(), name, commit)?,
+            );
+            continue;
+        }
+        let meta = match fs::symlink_metadata(&source) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("{name}: {error}")),
+        };
+        let parent = source.parent().unwrap();
+        if parent.canonicalize().ok().as_deref() != Some(parent) {
+            return Err(format!(
+                "File parent must stay inside the checkout without links: {name}"
+            ));
+        }
+        if let Some(staged) = &staged {
+            fs::create_dir_all(staged.parent().unwrap()).map_err(|error| error.to_string())?;
+        }
+        let symlink = meta.is_symlink();
+        let bytes = if symlink {
+            let target = link_target(root, &source)?;
+            if let Some(staged) = &staged {
+                stage_link(&target, staged)?;
+            }
+            target.as_os_str().as_encoded_bytes().to_vec()
+        } else {
+            let bytes =
+                read_regular(&source, FILE_LIMIT).map_err(|error| format!("{name}: {error}"))?;
+            if let Some(staged) = &staged {
+                fs::write(staged, &bytes).map_err(|error| error.to_string())?;
+                fs::set_permissions(staged, meta.permissions())
+                    .map_err(|error| error.to_string())?;
+            }
+            bytes
+        };
+        revisions.insert(
+            name.to_owned(),
+            FileRevision {
+                sha256: digest(&bytes),
+                executable: !symlink && executable(&meta),
+                symlink,
+                gitlink: None,
+            },
+        );
+    }
+    if let Some(destination) = destination {
+        for (path, revision) in &revisions {
+            if revision.symlink {
+                link_target(destination, &destination.join(path))?;
+            }
+        }
+    }
+    Ok(revisions)
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
+    let bytes =
+        read_regular(path, FILE_LIMIT).map_err(|error| format!("{}: {error}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn assess_test(test: &str, exit_status: Option<i32>, stdout: &[u8]) -> Result<ResultKind, String> {
+    let lines: Vec<_> = stdout.split(|byte| *byte == b'\n').collect();
+    let passed = format!("test {test} ... ok");
+    let failed = format!("test {test} ... FAILED");
+    if lines
+        .iter()
+        .filter(|line| **line == b"running 1 test")
+        .count()
+        == 1
+    {
+        if exit_status == Some(0) && lines.contains(&passed.as_bytes()) {
+            return Ok(ResultKind::Passed);
+        }
+        if exit_status == Some(101) && lines.contains(&failed.as_bytes()) {
+            return Ok(ResultKind::Failed);
+        }
+    }
+    Err(format!(
+        "Expected exactly one executed test named {test}. See test.stdout."
+    ))
+}
+
+fn expected_observation(binding: &Binding) -> Result<Option<Value>, String> {
+    match binding.observation {
+        None => Ok(None),
+        Some(ObservationFormat::Json) => {
+            let text = binding.expected.trim();
+            let json = text
+                .strip_prefix('`')
+                .and_then(|text| text.strip_suffix('`'))
+                .ok_or(
+                    "Write the expected JSON as inline code in the case's Expected result cell",
+                )?;
+            serde_json::from_str(json)
+                .map(Some)
+                .map_err(|error| format!("Invalid expected JSON: {error}"))
+        }
+    }
+}
+
+fn assess_run(
+    binding: &Binding,
+    exit_status: Option<i32>,
+    stdout: &[u8],
+) -> Result<(ResultKind, Option<Observation>), String> {
+    let result = assess_test(&binding.test, exit_status, stdout)?;
+    let Some(expected) = expected_observation(binding)? else {
+        return Ok((result, None));
+    };
+    let mut observations = stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| line.strip_prefix(OBSERVATION_PREFIX));
+    let actual = match (observations.next(), observations.next()) {
+        (Some(line), None) => serde_json::from_slice(line)
+            .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}"))?,
+        _ => return Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
+    };
+    let result = if expected == actual {
+        result
+    } else {
+        ResultKind::Failed
+    };
+    Ok((result, Some(Observation { expected, actual })))
+}
+
+fn test_binary(
+    output: &[u8],
+    binding: &Binding,
+    source: &Path,
+    target: &Path,
+) -> Result<PathBuf, String> {
+    let expected_source = source.join(&binding.test_file);
+    let mut matches = Vec::new();
+    for line in output
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let entry: Value = serde_json::from_slice(line).map_err(|error| error.to_string())?;
+        if entry["reason"] == "compiler-artifact"
+            && entry["target"]["name"] == binding.target
+            && entry["target"]["kind"] == serde_json::json!(["test"])
+            && entry["profile"]["test"] == true
+            && entry["target"]["src_path"].as_str().map(Path::new)
+                == Some(expected_source.as_path())
+            && let Some(path) = entry["executable"].as_str()
+        {
+            let path = Path::new(path)
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            if !path.starts_with(target) {
+                return Err(
+                    "Cargo reported a test binary outside the private build directory".into(),
+                );
+            }
+            matches.push(path);
+        }
+    }
+    match matches.as_slice() {
+        [path] => Ok(path.clone()),
+        _ => Err(format!(
+            "Cargo did not build exactly one {} test target from {}",
+            binding.target, binding.test_file
+        )),
+    }
+}
+
+fn write_logs(out: &Path, step: &str, output: &Output) -> Result<(), String> {
+    fs::write(out.join(format!("{step}.stdout")), &output.stdout)
+        .and_then(|_| fs::write(out.join(format!("{step}.stderr")), &output.stderr))
+        .map_err(|error| error.to_string())
+}
+
+fn run_test(
+    source: &Path,
+    private: &Path,
+    out: &Path,
+    receipt: &mut Receipt,
+) -> Result<ResultKind, String> {
+    let binding = &receipt.binding;
+    let contract =
+        fs::read_to_string(source.join(&binding.contract)).map_err(|error| error.to_string())?;
+    let diagnostics = checker::lint_required_case_text(
+        &binding.contract,
+        &contract,
+        &binding.clause,
+        &binding.clause_text,
+        &binding.case,
+        &binding.input,
+        &binding.expected,
+    );
+    if !diagnostics.is_empty() {
+        fs::write(
+            out.join("lint.json"),
+            serde_json::to_vec_pretty(&diagnostics).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        receipt.reason = Some("Contract or case binding failed. See lint.json.".into());
+        return Ok(ResultKind::NotRun);
+    }
+
+    let target = private.join("target");
+    let temporary_files = private.join("temp");
+    fs::create_dir(&temporary_files).map_err(|error| error.to_string())?;
+    let temp_env = ["TMPDIR", "TMP", "TEMP"].map(|name| (name, temporary_files.as_path()));
+    let build = command_output(
+        Command::new("cargo")
+            .current_dir(source)
+            .envs(temp_env)
+            .env("CARGO_TARGET_DIR", &target)
+            .env("CARGO_BUILD_BUILD_DIR", &target)
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .args([
+                "test",
+                "--offline",
+                "--locked",
+                "--test",
+                &binding.target,
+                "--no-run",
+                "--message-format=json",
+            ]),
+    )?;
+    write_logs(out, "build", &build)?;
+    if !build.status.success() {
+        return Err("Cargo could not build the test. See build.stderr and build.stdout.".into());
+    }
+    let binary = test_binary(&build.stdout, binding, source, &target)?;
+    let executable_sha256 = digest(&read_regular(&binary, FILE_LIMIT)?);
+    let mut command = Command::new(&binary);
+    command
+        .current_dir(source)
+        .envs(temp_env)
+        .args(["--exact", &binding.test]);
+    if binding.observation.is_some() {
+        command.arg("--show-output");
+    }
+    let test = command_output(&mut command)?;
+    write_logs(out, "test", &test)?;
+    receipt.test = Some(TestRecord {
+        executable_sha256,
+        stdout_sha256: digest(&test.stdout),
+        stderr_sha256: digest(&test.stderr),
+        exit_status: test.status.code(),
+    });
+    let (result, observation) = assess_run(binding, test.status.code(), &test.stdout)?;
+    receipt.observation = observation;
+    Ok(result)
+}
+
+fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
+    if receipt.format != FORMAT {
+        return Err("Unsupported evidence receipt format".into());
+    }
+    if matches!(receipt.result, ResultKind::Passed | ResultKind::Failed) {
+        let record = receipt.test.as_ref().ok_or("Receipt has no test record")?;
+        let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
+        let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
+        let (result, observation) = assess_run(&receipt.binding, record.exit_status, &stdout)?;
+        if digest(&stdout) != record.stdout_sha256
+            || digest(&stderr) != record.stderr_sha256
+            || result != receipt.result
+            || observation != receipt.observation
+        {
+            return Err("Test logs do not match the recorded run".into());
+        }
+    } else if receipt.observation.is_some() {
+        return Err("Receipt records an observation without a completed run".into());
+    }
+    Ok(())
+}
+
+fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
+    let current = snapshot(root, None)?;
+    let changed_paths: Vec<_> = current
+        .keys()
+        .chain(receipt.revisions.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|path| current.get(*path) != receipt.revisions.get(*path))
+        .cloned()
+        .collect();
+    let clean = changed_paths.is_empty();
+    Ok(Report {
+        clause: Some(receipt.binding.clause),
+        test: Some(receipt.binding.test),
+        result: receipt.result,
+        freshness: if clean { "current" } else { "stale" },
+        verdict: if clean && receipt.result == ResultKind::Passed {
+            "pass"
+        } else {
+            "blocked"
+        },
+        changed_paths,
+        reason: receipt.reason,
+        observation: receipt.observation,
+    })
+}
+
+pub fn execute(
+    action: Action,
+    root: &Path,
+    binding_path: &str,
+    out: &Path,
+) -> Result<Report, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let binding_file = path_inside(binding_path)?;
+    if git(&root, &["rev-parse", "--show-prefix"])? != b"\n" {
+        return Err("Set --root to the Git checkout root".into());
+    }
+    let receipt_path = out.join("receipt.json");
+    if matches!(action, Action::Check) {
+        if !receipt_path
+            .try_exists()
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(Report {
+                clause: None,
+                test: None,
+                result: ResultKind::NotRun,
+                freshness: "unavailable",
+                verdict: "blocked",
+                changed_paths: Vec::new(),
+                reason: Some("No execution receipt has been published".into()),
+                observation: None,
+            });
+        }
+        let receipt: Receipt = read_json(&receipt_path)?;
+        if receipt.binding_path != binding_path {
+            return Err("Receipt was created for a different binding path".into());
+        }
+        verify_receipt(out, &receipt)?;
+        return report(&root, receipt);
+    }
+
+    let out = std::path::absolute(out).map_err(|error| error.to_string())?;
+    let out_parent = out
+        .parent()
+        .ok_or("Provide a new evidence directory")?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if out_parent.starts_with(&root) {
+        return Err("Put the evidence directory outside the source checkout".into());
+    }
+    let private = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let private_root = private
+        .path()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if private_root.starts_with(&root) {
+        return Err("Set the temporary directory outside the source checkout".into());
+    }
+    let source = private_root.join("source");
+    let revisions = snapshot(&root, Some(&source))?;
+    if revisions != snapshot(&root, None)? {
+        return Err("Source changed during capture. Retry from stable inputs.".into());
+    }
+    let binding: Binding = read_json(&source.join(binding_file))?;
+    for name in [
+        binding.contract.as_str(),
+        binding.test_file.as_str(),
+        "Cargo.toml",
+        "Cargo.lock",
+    ] {
+        path_inside(name)?;
+        if !revisions.contains_key(name) {
+            return Err(format!(
+                "Required input is missing from the source snapshot: {name}"
+            ));
+        }
+    }
+    if !checker::valid_id(&binding.clause)
+        || [
+            &binding.clause_text,
+            &binding.case,
+            &binding.input,
+            &binding.expected,
+            &binding.test,
+        ]
+        .iter()
+        .any(|field| field.trim().is_empty())
+        || binding.target.is_empty()
+        || !binding
+            .target
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        || binding.test.starts_with('-')
+    {
+        return Err(
+            "Use a valid clause, nonempty case fields, and a named Cargo integration test".into(),
+        );
+    }
+    expected_observation(&binding)?;
+    fs::create_dir(&out).map_err(|error| error.to_string())?;
+    let mut receipt = Receipt {
+        format: FORMAT.into(),
+        binding_path: binding_path.into(),
+        binding,
+        revisions,
+        result: ResultKind::NotRun,
+        reason: None,
+        test: None,
+        observation: None,
+    };
+    receipt.result = match run_test(&source, &private_root, &out, &mut receipt) {
+        Ok(result) => result,
+        Err(error) => {
+            receipt.reason = Some(error);
+            ResultKind::ExecutionError
+        }
+    };
+    let pending = out.join("receipt.pending");
+    let bytes = serde_json::to_vec_pretty(&receipt).map_err(|error| error.to_string())?;
+    fs::write(&pending, bytes)
+        .and_then(|_| fs::rename(&pending, &receipt_path))
+        .map_err(|error| error.to_string())?;
+    report(&root, receipt)
+}

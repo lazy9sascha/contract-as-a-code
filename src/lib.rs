@@ -21,6 +21,9 @@ pub mod contract_discovery;
 
 pub mod review_packet;
 
+pub mod execution_evidence;
+pub mod review_check;
+
 pub mod review_findings;
 
 pub mod crawk_evidence;
