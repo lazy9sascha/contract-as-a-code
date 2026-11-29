@@ -4,6 +4,15 @@ use std::path::PathBuf;
 
 use crate::markdown::{Kind, Line, table_cells};
 
+pub(crate) const COMPACT_LAYOUT: &str = "Layout: compact.";
+
+#[derive(Clone, Copy)]
+pub enum LintLayout {
+    Declared,
+    Compact,
+    Structured,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 pub struct Diagnostic {
     pub path: String,
@@ -13,11 +22,15 @@ pub struct Diagnostic {
 }
 
 pub fn check(paths: &[PathBuf]) -> Result<Vec<Diagnostic>, String> {
-    analyze(paths, false)
+    analyze(paths, None)
 }
 
 pub fn lint(paths: &[PathBuf]) -> Result<Vec<Diagnostic>, String> {
-    analyze(paths, true)
+    lint_with_layout(paths, LintLayout::Declared)
+}
+
+pub fn lint_with_layout(paths: &[PathBuf], layout: LintLayout) -> Result<Vec<Diagnostic>, String> {
+    analyze(paths, Some(layout))
 }
 
 pub fn lint_documents<'a>(
@@ -25,17 +38,137 @@ pub fn lint_documents<'a>(
 ) -> Vec<Diagnostic> {
     let mut analysis = Analysis::default();
     for (name, contents) in documents {
-        analysis.inspect(name, contents, true);
+        analysis.inspect(
+            name,
+            crate::markdown::project(contents),
+            Some(LintLayout::Declared),
+            |_, _, _, _, _| {},
+        );
     }
     analysis.finish()
 }
 
-fn analyze(paths: &[PathBuf], lint_cases: bool) -> Result<Vec<Diagnostic>, String> {
+pub fn lint_required_case(
+    path: &std::path::Path,
+    clause: &str,
+    clause_text: &str,
+    case_name: &str,
+    case_input: &str,
+    case_expected: &str,
+) -> Result<Vec<Diagnostic>, String> {
+    let name = path.display().to_string();
+    let contents = fs::read_to_string(path).map_err(|error| format!("{name}: {error}"))?;
+    Ok(lint_required_case_text(
+        &name,
+        &contents,
+        clause,
+        clause_text,
+        case_name,
+        case_input,
+        case_expected,
+    ))
+}
+
+pub(crate) fn lint_required_case_text(
+    name: &str,
+    contents: &str,
+    clause: &str,
+    clause_text: &str,
+    case_name: &str,
+    case_input: &str,
+    case_expected: &str,
+) -> Vec<Diagnostic> {
+    let projection = crate::markdown::project(contents);
+    let declaration = projection.lines.iter().find_map(|line| {
+        let (id, body) = parse_definition(&line.text)?;
+        (id == clause).then_some((line.number, body.trim_end() == clause_text))
+    });
+    let mut analysis = Analysis::default();
+    let mut case_line = None;
+    let mut case_problem = None;
+    analysis.inspect(
+        name,
+        projection,
+        Some(LintLayout::Declared),
+        |line, case, input, expected, binding| {
+            if case != case_name {
+                return;
+            }
+            if let Some(first) = case_line {
+                case_problem = Some((
+                    line,
+                    format!("Use one {case_name} case. The first row is at line {first}"),
+                ));
+                return;
+            }
+            case_line = Some(line);
+            let bound = binding
+                .split(',')
+                .any(|entry| case_clause_reference(entry) == clause);
+            let changed = [
+                (input != case_input, "Input"),
+                (expected != case_expected, "Expected result"),
+                (!bound, "Clauses"),
+            ]
+            .into_iter()
+            .filter_map(|(changed, column)| changed.then_some(column))
+            .collect::<Vec<_>>();
+            if !changed.is_empty() {
+                case_problem = Some((
+                    line,
+                    format!(
+                        "Review {} in the {case_name} case for {clause}",
+                        changed.join(", ")
+                    ),
+                ));
+            }
+        },
+    );
+    let mut diagnostics = analysis.finish();
+    match declaration {
+        None => report(
+            &mut diagnostics,
+            name,
+            1,
+            "required-clause",
+            &format!("Add the visible clause {clause}"),
+        ),
+        Some((line, false)) => report(
+            &mut diagnostics,
+            name,
+            line,
+            "required-clause-text",
+            &format!("Review the changed text of {clause} before binding the case"),
+        ),
+        Some((line, true)) if case_line.is_none() => report(
+            &mut diagnostics,
+            name,
+            line,
+            "required-case",
+            &format!(
+                "Bind one visible {case_name} case to {clause} with the declared input and expected result"
+            ),
+        ),
+        Some(_) => {
+            if let Some((line, problem)) = case_problem {
+                report(&mut diagnostics, name, line, "required-case", &problem);
+            }
+        }
+    }
+    diagnostics
+}
+
+fn analyze(paths: &[PathBuf], layout: Option<LintLayout>) -> Result<Vec<Diagnostic>, String> {
     let mut analysis = Analysis::default();
     for path in paths {
         let path_text = path.display().to_string();
         let contents = fs::read_to_string(path).map_err(|error| format!("{path_text}: {error}"))?;
-        analysis.inspect(&path_text, &contents, lint_cases);
+        analysis.inspect(
+            &path_text,
+            crate::markdown::project(&contents),
+            layout,
+            |_, _, _, _, _| {},
+        );
     }
     Ok(analysis.finish())
 }
@@ -48,15 +181,20 @@ struct Analysis {
 }
 
 impl Analysis {
-    fn inspect(&mut self, path_text: &str, contents: &str, lint_cases: bool) {
+    fn inspect(
+        &mut self,
+        path_text: &str,
+        projection: crate::markdown::Projection,
+        layout: Option<LintLayout>,
+        visit_case: impl FnMut(usize, &str, &str, &str, &str),
+    ) {
         let Self {
             diagnostics,
             definitions,
             references,
         } = self;
         let mut clause_count = 0;
-        let projection = crate::markdown::project(contents);
-        for issue in projection.issues {
+        for issue in &projection.issues {
             report(
                 diagnostics,
                 path_text,
@@ -65,8 +203,24 @@ impl Analysis {
                 issue.message,
             );
         }
-        if lint_cases {
-            check_cases(&projection.lines, path_text, diagnostics, references);
+        if let Some(layout) = layout {
+            if matches!(layout, LintLayout::Compact)
+                || matches!(layout, LintLayout::Declared)
+                    && projection
+                        .lines
+                        .iter()
+                        .take_while(|line| !matches!(line.kind, Kind::Heading { level: 2.., .. }))
+                        .any(|line| line.text == COMPACT_LAYOUT)
+            {
+                check_compact_layout(&projection, path_text, diagnostics);
+            }
+            check_cases(
+                &projection.lines,
+                path_text,
+                diagnostics,
+                references,
+                visit_case,
+            );
         }
         for record in projection.lines {
             let line_number = record.number;
@@ -191,21 +345,118 @@ impl Analysis {
     }
 }
 
+fn check_compact_layout(
+    projection: &crate::markdown::Projection,
+    path: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut saw_title = false;
+    for heading in &projection.headings {
+        let extra_title = heading.level == 1 && std::mem::replace(&mut saw_title, true);
+        if heading.level > 2
+            || extra_title
+            || heading.level == 2 && numbered_group(heading.title.trim())
+        {
+            report(
+                diagnostics,
+                path,
+                heading.line,
+                "compact-layout",
+                "Keep one title and flat topic headings. Use the structured layout for numbered groups.",
+            );
+        }
+    }
+    for &line in &projection.nested_ordered_lists {
+        report(
+            diagnostics,
+            path,
+            line,
+            "compact-layout",
+            "Use a flat list or a topic heading in a compact contract.",
+        );
+    }
+}
+
+fn numbered_group(title: &str) -> bool {
+    let title = match title.split_once(char::is_whitespace) {
+        Some((prefix, rest))
+            if prefix.strip_suffix(['.', ')']).is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            }) =>
+        {
+            rest.trim_start()
+        }
+        _ => title,
+    };
+    if let Some(rest) = title.strip_prefix('제') {
+        let number = rest.trim_start();
+        let suffix = number.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        if suffix.len() < number.len()
+            && suffix
+                .trim_start()
+                .starts_with(['편', '장', '절', '관', '조', '항', '호', '목'])
+        {
+            return true;
+        }
+    }
+    let mut parts = title.split_whitespace();
+    let Some(kind) = parts.next() else {
+        return false;
+    };
+    if !matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "part"
+            | "chapter"
+            | "section"
+            | "subsection"
+            | "article"
+            | "paragraph"
+            | "item"
+            | "subitem"
+    ) {
+        return false;
+    }
+    let number = match parts.next() {
+        Some(prefix) if prefix.eq_ignore_ascii_case("no.") => parts.next(),
+        number => number,
+    };
+    number.is_some_and(|number| {
+        let label = number.split([':', '–', '—']).next().unwrap_or_default();
+        let number = label.trim_matches(['(', ')', '.']);
+        number.starts_with(|ch: char| ch.is_ascii_digit())
+            && number
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            || !number.is_empty() && number.bytes().all(|byte| b"IVXLCDM".contains(&byte))
+            || matches!(
+                number,
+                "i" | "ii" | "iii" | "iv" | "v" | "vi" | "vii" | "viii" | "ix" | "x"
+            )
+    })
+}
+
+pub(crate) fn is_case_section(title: &str) -> bool {
+    matches!(title, "Contract cases" | "Acceptance cases" | "Cases")
+}
+
+pub(crate) fn case_clause_reference(entry: &str) -> &str {
+    let entry = entry.trim();
+    entry.strip_prefix('@').unwrap_or(entry)
+}
+
 fn check_cases(
     lines: &[Line],
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
     references: &mut Vec<(String, String, usize)>,
+    mut visit_case: impl FnMut(usize, &str, &str, &str, &str),
 ) {
     let mut sections = 0;
     for (index, heading) in lines.iter().enumerate() {
         let Kind::Heading { level, title } = &heading.kind else {
             continue;
         };
-        if !matches!(
-            title.as_str(),
-            "Contract cases" | "Acceptance cases" | "Cases"
-        ) {
+        if !is_case_section(title) {
             continue;
         }
         sections += 1;
@@ -305,8 +556,9 @@ fn check_cases(
                 );
                 continue;
             }
+            visit_case(row.number, case, input, expected, binding);
             for entry in binding.split(',').map(str::trim) {
-                let id = entry.strip_prefix('@').unwrap_or(entry);
+                let id = case_clause_reference(entry);
                 if !valid_id(id) {
                     report(
                         diagnostics,

@@ -486,6 +486,35 @@ fn expression_profiles_reject_apply_and_revise_with_valid_operation_controls() {
 }
 
 #[test]
+fn expression_cases_cannot_disagree_on_the_same_input() {
+    let d = tempfile::tempdir().unwrap();
+    let mut base = draft();
+    let mut other = base["semantic"]["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entity| entity["id"] == EXPRESSION_CASE)
+        .unwrap()
+        .clone();
+    other["id"] = json!("case-less-than-other");
+    other["expected"] = json!(false);
+    let mut distinct_input = other.clone();
+    distinct_input["input"]["left"] = json!(4);
+    place(&mut base, distinct_input);
+    success(apply(d.path(), &base, "different-input"));
+    verify(d.path(), "different-input");
+
+    other["id"] = json!("case-less-than-conflict");
+    place(&mut base, other);
+    rejection(
+        d.path(),
+        apply(d.path(), &base, "conflict"),
+        "conflict",
+        "Cases case-less-than and case-less-than-conflict have conflicting expected results for expression expression-less-than",
+    );
+}
+
+#[test]
 fn expression_case_validates_types_clause_membership_and_exception_refs() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

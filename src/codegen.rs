@@ -146,14 +146,30 @@ pub fn generate_rust_trait(schema: &ContractSchema) -> Result<String, String> {
 
 /// Generate a Markdown contract from a JSON schema.
 pub fn generate_markdown(schema: &ContractSchema) -> Result<String, String> {
+    render_markdown(schema, true)
+}
+
+pub(crate) fn matches_embedded_markdown(
+    schema: &ContractSchema,
+    content: &str,
+) -> Result<bool, String> {
+    Ok(generate_markdown(schema)? == content || render_markdown(schema, false)? == content)
+}
+
+fn render_markdown(schema: &ContractSchema, compact: bool) -> Result<String, String> {
     validate_schema(schema)?;
     let mut out = format!("<!-- caac-schema-v1:{} -->\n", schema_hex(schema));
     out.push_str(&format!("---\ntitle: {}\ndoc_type: \"contract\"\naudience: \"users\"\nstatus: \"maintained\"\npublication: \"review-required\"\n---\n\n", serde_json::to_string(&schema.name).expect("string serialization")));
     out.push_str(&format!("# {}\n\n", markdown_text(&schema.name)));
     out.push_str(&format!(
-        "Revision: {}. Status: draft. Owner acceptance: pending.\n\n",
+        "Revision: {}. Status: draft. Owner acceptance: pending.\n",
         markdown_text(&schema.version)
     ));
+    if compact {
+        out.push_str(crate::checker::COMPACT_LAYOUT);
+        out.push('\n');
+    }
+    out.push('\n');
 
     if !schema.description.is_empty() {
         out.push_str("## Description (non-normative)\n\n");
@@ -177,7 +193,7 @@ pub fn generate_markdown(schema: &ContractSchema) -> Result<String, String> {
     }
 
     // Operations
-    if !schema.operations.is_empty() {
+    if !compact && !schema.operations.is_empty() {
         out.push_str("## Operation signatures\n\n");
         for op in &schema.operations {
             out.push_str(&format!(
@@ -189,10 +205,19 @@ pub fn generate_markdown(schema: &ContractSchema) -> Result<String, String> {
     }
 
     // Clauses grouped by operation
-    out.push_str("## Clauses\n\n");
+    if !compact {
+        out.push_str("## Clauses\n\n");
+    }
     let mut emitted = std::collections::HashSet::new();
     for op in &schema.operations {
-        out.push_str(&format!("### {}\n\n", op.name));
+        if compact {
+            out.push_str(&format!(
+                "## Operation {}\n\n`{}({})` -> `{}`\n\n",
+                op.name, op.name, op.params, op.returns
+            ));
+        } else {
+            out.push_str(&format!("### {}\n\n", op.name));
+        }
         for cid in &op.clauses {
             if !emitted.insert(cid) {
                 out.push_str(&format!("Applies: @{}\n", cid));
@@ -221,7 +246,11 @@ pub fn generate_markdown(schema: &ContractSchema) -> Result<String, String> {
         .filter(|c| !op_clause_ids.contains(c.id.as_str()))
         .collect();
     if !standalone.is_empty() {
-        out.push_str("### Invariants\n\n");
+        out.push_str(if compact {
+            "## Invariants\n\n"
+        } else {
+            "### Invariants\n\n"
+        });
         for c in &standalone {
             out.push_str(&format!(
                 "{} | {} {}\n",

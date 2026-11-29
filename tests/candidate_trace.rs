@@ -168,6 +168,104 @@ fn shared_retry_rule_has_one_address_and_both_modules_can_trace_to_it() {
 }
 
 #[test]
+fn shared_retry_case_must_match_its_cited_exception() {
+    let d = tempfile::tempdir().unwrap();
+    let control = apply_snapshot(d.path(), SHARED_RETRY_DRAFT, "control");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+
+    for (destination, priority, expected, diagnostic) in [
+        ("wrong-result", true, 4, "replace-result"),
+        ("false-predicate", false, 5, "input-equals"),
+    ] {
+        let mut candidate: Value = serde_json::from_slice(SHARED_RETRY_DRAFT).unwrap();
+        let replay = candidate["semantic"]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entity| entity["id"] == "test-replay-priority")
+            .unwrap();
+        replay["input"]["priority"] = json!(priority);
+        replay["expected"] = json!(expected);
+        let output = apply_snapshot(
+            d.path(),
+            &serde_json::to_vec(&candidate).unwrap(),
+            destination,
+        );
+        assert_eq!(output.status.code(), Some(2), "{destination}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        for detail in ["test-replay-priority", "except-priority", diagnostic] {
+            assert!(error.contains(detail), "{destination}: {error}");
+        }
+        assert!(output.stdout.is_empty());
+        assert!(!d.path().join(destination).exists());
+    }
+}
+
+#[test]
+fn shared_retry_cases_cannot_disagree_on_the_same_operation_and_input() {
+    let d = tempfile::tempdir().unwrap();
+    let mut candidate: Value = serde_json::from_slice(SHARED_RETRY_DRAFT).unwrap();
+    let entities = candidate["semantic"]["entities"].as_array_mut().unwrap();
+    let mut exception = entities
+        .iter()
+        .find(|entity| entity["id"] == "except-priority")
+        .unwrap()
+        .clone();
+    exception["id"] = json!("except-priority-other");
+    let mut replay = entities
+        .iter()
+        .find(|entity| entity["id"] == "test-replay-priority")
+        .unwrap()
+        .clone();
+    replay["id"] = json!("test-replay-priority-other");
+    replay["exception_refs"] = json!(["except-priority-other"]);
+    let exception_index = entities.len();
+    entities.extend([exception, replay]);
+    candidate["presentation"]["nodes"][0]["articles"][0]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("except-priority-other"));
+    candidate["presentation"]["nodes"][1]["articles"][0]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("test-replay-priority-other"));
+
+    let control = apply_snapshot(d.path(), &serde_json::to_vec(&candidate).unwrap(), "source");
+    assert_eq!(control.status.code(), Some(0), "{control:?}");
+    assert_eq!(
+        report(d.path(), "test-replay-priority-other")["selected"]["body"]["expected"],
+        5
+    );
+
+    candidate["semantic"]["entities"][exception_index]["effect"]["value"] = json!(6);
+    candidate["semantic"]["entities"][exception_index + 1]["expected"] = json!(6);
+    let output = apply_snapshot(
+        d.path(),
+        &serde_json::to_vec(&candidate).unwrap(),
+        "conflict",
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    for detail in [
+        "conflicting expected results",
+        "operation-replay",
+        "test-replay-priority and test-replay-priority-other",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+    assert!(output.stdout.is_empty());
+    assert!(!d.path().join("conflict").exists());
+
+    candidate["semantic"]["entities"][exception_index + 1]["operation"] = json!("operation-intake");
+    let independent = apply_snapshot(
+        d.path(),
+        &serde_json::to_vec(&candidate).unwrap(),
+        "other-operation",
+    );
+    assert_eq!(independent.status.code(), Some(0), "{independent:?}");
+}
+
+#[test]
 fn shared_retry_draft_rejects_a_broken_replay_reference_before_publication() {
     let d = tempfile::tempdir().unwrap();
     let mut candidate: Value = serde_json::from_slice(SHARED_RETRY_DRAFT).unwrap();

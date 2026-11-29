@@ -1,8 +1,8 @@
 use caac::{author, checker};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] FILE...\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac --help";
+const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac --help";
 
 pub fn run<I>(args: I) -> i32
 where
@@ -763,7 +763,7 @@ fn run_sync_cmd(args: &[String]) -> i32 {
 fn run_check(command: &str, args: &[String]) -> i32 {
     let (usage, summary, field) = if command == "lint" {
         (
-            "Usage: caac lint [--json] FILE...",
+            "Usage: caac lint [--json] [--profile compact|structured] FILE...\n       caac lint --json --require-case CLAUSE CLAUSE_TEXT CASE INPUT EXPECTED -- FILE",
             "declared syntax and case bindings",
             "lint",
         )
@@ -774,10 +774,38 @@ fn run_check(command: &str, args: &[String]) -> i32 {
             "syntax",
         )
     };
+    if let [
+        json_flag,
+        requirement,
+        clause,
+        clause_text,
+        case,
+        input,
+        expected,
+        separator,
+        file,
+    ] = args
+        && command == "lint"
+        && json_flag == "--json"
+        && requirement == "--require-case"
+        && separator == "--"
+    {
+        let result = checker::lint_required_case(
+            Path::new(file),
+            clause,
+            clause_text,
+            case,
+            input,
+            expected,
+        );
+        return print_check_result(result, field, summary, true);
+    }
     let mut json_output = false;
     let mut positional_only = false;
     let mut files = Vec::new();
-    for argument in args {
+    let mut layout = checker::LintLayout::Declared;
+    let mut arguments = args.iter();
+    while let Some(argument) = arguments.next() {
         if positional_only {
             files.push(PathBuf::from(argument));
         } else if argument == "--" {
@@ -788,6 +816,15 @@ fn run_check(command: &str, args: &[String]) -> i32 {
             return 0;
         } else if argument == "--json" {
             json_output = true;
+        } else if command == "lint" && argument == "--profile" {
+            if !matches!(layout, checker::LintLayout::Declared) {
+                return argument_error("Specify --profile once", usage);
+            }
+            layout = match arguments.next().map(String::as_str) {
+                Some("compact") => checker::LintLayout::Compact,
+                Some("structured") => checker::LintLayout::Structured,
+                _ => return argument_error("Choose compact or structured for --profile", usage),
+            };
         } else if argument.starts_with('-') {
             return argument_error(&format!("Unknown option: {argument}"), usage);
         } else {
@@ -800,28 +837,26 @@ fn run_check(command: &str, args: &[String]) -> i32 {
     }
 
     let result = if command == "lint" {
-        checker::lint(&files)
+        checker::lint_with_layout(&files, layout)
     } else {
         checker::check(&files)
     };
+    print_check_result(result, field, summary, json_output)
+}
+
+fn print_check_result(
+    result: Result<Vec<checker::Diagnostic>, String>,
+    field: &str,
+    summary: &str,
+    json_output: bool,
+) -> i32 {
     match result {
         Ok(diagnostics) => {
             if json_output {
-                let diagnostic_values = diagnostics
-                    .iter()
-                    .map(|diagnostic| {
-                        json!({
-                            "path": diagnostic.path.as_str(),
-                            "line": diagnostic.line,
-                            "code": diagnostic.code.as_str(),
-                            "message": diagnostic.message.as_str(),
-                        })
-                    })
-                    .collect::<Vec<_>>();
                 print_json(&json!({
                     (field): if diagnostics.is_empty() { "passed" } else { "failed" },
                     "semantic_review": "pending",
-                    "diagnostics": diagnostic_values,
+                    "diagnostics": diagnostics,
                 }));
             } else {
                 for diagnostic in &diagnostics {
@@ -855,7 +890,7 @@ fn run_check(command: &str, args: &[String]) -> i32 {
     }
 }
 
-fn print_json(value: &Value) {
+fn print_json(value: &impl serde::Serialize) {
     match serde_json::to_string_pretty(value) {
         Ok(text) => println!("{text}"),
         Err(error) => {
@@ -911,7 +946,7 @@ fn run_baseline(args: &[String]) -> i32 {
 }
 
 fn run_candidate(args: &[String]) -> i32 {
-    let usage = "Usage: caac candidate schema\n       caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n       caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n       caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n       caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n       caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY";
+    let usage = "Usage: caac candidate schema\n       caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n       caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n       caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n       caac candidate view --candidate FILE --provenance FILE --review FILE\n       caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n       caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY";
     if args.first().map(String::as_str) == Some("apply")
         && args[1..].iter().step_by(2).any(|a| {
             matches!(
@@ -1059,7 +1094,7 @@ fn run_candidate(args: &[String]) -> i32 {
             }
         };
     }
-    if args.first().is_some_and(|a| a == "verify") {
+    if let Some(mode @ ("verify" | "view")) = args.first().map(String::as_str) {
         if !matches!(args.len(), 7 | 9) {
             return argument_error("Expected candidate, provenance and review paths", usage);
         }
@@ -1080,12 +1115,28 @@ fn run_candidate(args: &[String]) -> i32 {
         if !["--candidate", "--provenance", "--review"]
             .iter()
             .all(|key| paths.contains_key(key))
-            || (args.len() == 9 && !paths.contains_key("--trace"))
+            || (args.len() == 9 && (mode == "view" || !paths.contains_key("--trace")))
         {
             return argument_error(
                 "Verification requires source triple and optional exact --trace ID",
                 usage,
             );
+        }
+        if mode == "view" {
+            return match caac::candidate::compact_view(
+                Path::new(paths["--candidate"]),
+                Path::new(paths["--provenance"]),
+                Path::new(paths["--review"]),
+            ) {
+                Ok(markdown) => {
+                    print!("{markdown}");
+                    0
+                }
+                Err(error) => {
+                    eprintln!("ERROR: {}", caac::suggest::safe_json(&error));
+                    2
+                }
+            };
         }
         if let Some(id) = paths.get("--trace") {
             return match caac::candidate::verify_trace(

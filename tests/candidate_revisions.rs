@@ -330,6 +330,13 @@ fn exception_change_is_not_erased_by_unchanged_clause_body() {
     let mut c = candidate();
     let old = manifest(&c);
     c["semantic"]["entities"][3]["applicability"]["value"] = json!(1);
+    let matching_case = c["semantic"]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entity| entity["id"] == "case-zero")
+        .unwrap();
+    matching_case["input"]["value"] = json!(1);
     let new = manifest(&c);
     assert_eq!(
         object(&old, "rule-echo")["revision"],

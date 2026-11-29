@@ -22,7 +22,7 @@ For an independent review of an existing draft, use [caac-review](../caac-review
 
 State whether the user asked for a project or a component. For a project request, map existing product promises before writing a draft. Retain each promise in a clause, an explicit exclusion, or an open decision. Record any component-only result as incomplete at project scope.
 
-When asked to generate a draft from an existing project, execute the complete [scan-to-draft procedure](../../../docs/scan-to-draft.md). You are the LLM author: generate the intermediate typed base and answers, call the tools, inspect failures and deliver verified candidate JSON plus Markdown. Do not hand the user blank inputs to complete. Keep source facts, inferred requirements and human acceptance separate. This is assistant orchestration, not an embedded model-provider CLI.
+When asked to generate a draft from an existing project, execute the complete [scan-to-draft procedure](../../../docs/scan-to-draft.md). Generate the typed base and answers, apply them, and verify the candidate. Lead with the [readable contract](../../../docs/scan-to-draft.md#deliver-a-readable-contract), with links to the verified artifacts and available execution evidence. Keep source facts, inferred requirements, and human acceptance separate.
 
 For an existing project, start with source scanning even when no contract exists. Collect existing contracts separately from source observations. Preserve their exact UTF-8 text and byte hashes. Collection records caller-selected roles as unverified; embedded revision declarations remain text, not validated revision metadata. Retain original artifacts when external revision history matters. A README introduction or contract index is not a root contract.
 
@@ -84,6 +84,7 @@ Before writing, estimate the contract scope using T-shirt sizing:
 
 Sizing authority is CAAC-040 through CAAC-045 in [CONTRACT.md](../../../CONTRACT.md).
 The table gives scope examples, not independent requirements or clause-count quotas.
+Start a small handwritten contract with a title, scope, stable clause IDs, and cases. Use ordinary topic headings. Use the [compact layout check](../../../docs/contract-lint.md#compact-contracts) and add numbered groups when the reader needs them to navigate.
 Changing size does not remove canonical content. CAAC-009 preserves clause IDs during resizing. The XL module-splitting rule remains in force.
 Typed candidates support one operation or expression in a flat XS article. A candidate with an expression uses XS or flat S. Operation-only S/M presentations also support grouped articles. Use the documented paragraph profile; grouping does not create normative applicability or precedence. Automatic size proposals remain open.
 

@@ -476,7 +476,9 @@ enum Type {
     Bool,
     String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(untagged)]
 enum Literal {
     Integer(#[schemars(range(min = i32::MIN, max = i32::MAX))] i32),
@@ -669,6 +671,8 @@ pub fn validate(candidate: &Candidate) -> Result<(), String> {
     }
     let mut operation_names = BTreeSet::new();
     let mut expression_count = 0;
+    let mut cases_by_target_and_input = BTreeMap::new();
+    let mut case_replacements = Vec::new();
     for entity in es.values() {
         match entity {
             Entity::Definition { text, .. } => nonblank(text)?,
@@ -757,14 +761,16 @@ pub fn validate(candidate: &Candidate) -> Result<(), String> {
                     return Err("Exception target must be used by an operation".into());
                 }
             }
-            Entity::Case(Case {
-                target,
-                input,
-                expected,
-                clause_refs,
-                exception_refs,
-                ..
-            }) => {
+            Entity::Case(
+                case @ Case {
+                    target,
+                    input,
+                    expected,
+                    clause_refs,
+                    exception_refs,
+                    ..
+                },
+            ) => {
                 let (target_id, kind) = match target {
                     CaseTarget::Operation(id) => (id, "operation"),
                     CaseTarget::Expression(id) => (id, "expression"),
@@ -801,7 +807,13 @@ pub fn validate(candidate: &Candidate) -> Result<(), String> {
                 }
                 refs(&es, exception_refs, "exception")?;
                 for r in exception_refs {
-                    let Entity::Exception { target, .. } = reference(&es, r, "exception")? else {
+                    let Entity::Exception {
+                        target,
+                        applicability,
+                        effect,
+                        ..
+                    } = reference(&es, r, "exception")?
+                    else {
                         unreachable!()
                     };
                     if !clause_refs.contains(target) {
@@ -809,6 +821,16 @@ pub fn validate(candidate: &Candidate) -> Result<(), String> {
                             "Case exception target must be among its clause references".into()
                         );
                     }
+                    case_replacements.push((case, r, applicability, effect));
+                }
+                let first = cases_by_target_and_input
+                    .entry((target_id, input))
+                    .or_insert(case);
+                if first.expected != *expected {
+                    return Err(format!(
+                        "Cases {} and {} have conflicting expected results for {kind} {target_id} with the same input",
+                        first.id, case.id
+                    ));
                 }
             }
             Entity::Annex {
@@ -854,6 +876,26 @@ pub fn validate(candidate: &Candidate) -> Result<(), String> {
             {
                 return Err("Decision proposal references missing entity".into());
             }
+        }
+    }
+    for (
+        case,
+        exception,
+        Applicability::InputEquals { field, value },
+        Effect::ReplaceResult { value: replacement },
+    ) in case_replacements
+    {
+        if case.input.get(field) != Some(value) {
+            return Err(format!(
+                "Case {} input {field} must match input-equals of cited exception {exception}",
+                case.id
+            ));
+        }
+        if &case.expected != replacement {
+            return Err(format!(
+                "Case {} expected result must match replace-result of cited exception {exception}",
+                case.id
+            ));
         }
     }
     Ok(())
@@ -1624,6 +1666,26 @@ pub fn verify(
     provenance_path: &Path,
     review_path: &Path,
 ) -> Result<(), String> {
+    verified_candidate(candidate_path, provenance_path, review_path).map(|_| ())
+}
+
+pub fn compact_view(
+    candidate_path: &Path,
+    provenance_path: &Path,
+    review_path: &Path,
+) -> Result<String, String> {
+    render::compact_view(&verified_candidate(
+        candidate_path,
+        provenance_path,
+        review_path,
+    )?)
+}
+
+fn verified_candidate(
+    candidate_path: &Path,
+    provenance_path: &Path,
+    review_path: &Path,
+) -> Result<Candidate, String> {
     let candidate_bytes = crate::source_intake::read_regular(candidate_path, MAX_INPUT)?;
     let provenance_bytes = crate::source_intake::read_regular(provenance_path, MAX_ARTIFACT)?;
     let review_bytes = crate::source_intake::read_regular(review_path, MAX_ARTIFACT)?;
@@ -1639,7 +1701,7 @@ pub fn verify(
         return Err("Input changed during artifact verification".into());
     }
     modules.verify(review_path)?;
-    Ok(())
+    Ok(candidate)
 }
 
 fn verify_bytes(

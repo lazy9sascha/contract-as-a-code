@@ -97,6 +97,9 @@ fn all_authoring_modes_create_reviewable_drafts_without_running_sources() {
         let baseline_path = destination.join("baseline.json");
         if mode == "scratch" {
             assert!(!baseline_path.exists());
+            assert!(text.contains("Layout: compact."));
+            assert!(text.contains("## Behavior"));
+            assert!(!text.contains("## Results and failures"));
         } else {
             let baseline: Value =
                 serde_json::from_slice(&fs::read(&baseline_path).expect("read source baseline"))
@@ -688,6 +691,157 @@ fn lint_requires_explicit_case_inputs_and_existing_clause_bindings() {
             assert_eq!(report["diagnostics"], json!([]));
         }
     }
+}
+
+#[test]
+fn required_case_uses_the_visible_contract() {
+    let directory = tempdir().unwrap();
+    let visible = "OTHER-001 | The queue must keep its item.\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Other | Item | Kept | @OTHER-001 |\n";
+    let masked = format!(
+        "---\n{VALID}\n## Contract cases\n| Continue | Failure then item | Retained | @RULE-001 |\n---\n\n{visible}"
+    );
+    let ordinary = format!("{VALID}\n{visible}");
+    let changed = ordinary.replace("must return", "must keep");
+    for (index, (contract, diagnostic)) in [
+        (masked, "required-clause"),
+        (ordinary, "required-case"),
+        (changed, "required-clause-text"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = write_file(
+            directory.path(),
+            &format!("binding-{index}.md"),
+            contract.as_bytes(),
+        );
+        let ordinary_check = caac().args(["lint", "--json"]).arg(&path).output().unwrap();
+        assert_eq!(ordinary_check.status.code(), Some(0), "{contract}");
+        let binding_check = caac()
+            .args([
+                "lint",
+                "--json",
+                "--require-case",
+                "RULE-001",
+                "The processor must return the result.",
+                "Continue",
+                "Failure then item",
+                "Retained",
+                "--",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert_eq!(binding_check.status.code(), Some(1));
+        assert_code(&json_output(&binding_check), diagnostic);
+    }
+}
+
+#[test]
+fn compact_lint_checks_the_declared_layout_or_explicit_profile() {
+    let directory = tempdir().unwrap();
+    let flat = format!(
+        "# Article 1 summary\n\nLayout: compact.\n\n## Sending\n\n{VALID}\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Send | Request | Result | @RULE-001 |\n"
+    );
+    let file = write_file(directory.path(), "compact.md", flat.as_bytes());
+    let lint = |options: &[&str]| {
+        caac()
+            .args(["lint", "--json"])
+            .args(options)
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(lint(&[]).status.code(), Some(0));
+    fs::write(
+        &file,
+        flat.replace("## Sending", "## Item mix\n\n## Section 2FA"),
+    )
+    .unwrap();
+    assert_eq!(lint(&[]).status.code(), Some(0));
+
+    let nested = flat.replace("## Sending", "## Article 1\n\n### 제 1 항");
+    fs::write(&file, &nested).unwrap();
+    let marked = lint(&[]);
+    assert_eq!(marked.status.code(), Some(1));
+    let diagnostics = json_output(&marked);
+    let lines: Vec<_> = diagnostics["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["code"] == "compact-layout")
+        .map(|row| row["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [5, 7]);
+    assert_eq!(lint(&["--profile", "structured"]).status.code(), Some(0));
+
+    let visible_guide = flat.replace(
+        "## Sending",
+        "## Article No. &#49;\n\n## Guide (non-normative)\n\n### Detail\n\n## Sending",
+    );
+    fs::write(&file, visible_guide).unwrap();
+    let guide = lint(&[]);
+    assert_eq!(guide.status.code(), Some(1));
+    let guide = json_output(&guide);
+    let lines: Vec<_> = guide["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["code"] == "compact-layout")
+        .map(|row| row["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [5, 9]);
+
+    let outline = flat.replace("## Sending", "## Sending\n\n1. Send\n   1. Retry");
+    fs::write(&file, outline).unwrap();
+    assert_code(&json_output(&lint(&[])), "compact-layout");
+
+    fs::write(&file, nested.replace("Layout: compact.\n\n", "")).unwrap();
+    assert_eq!(lint(&[]).status.code(), Some(0));
+    assert_eq!(lint(&["--profile", "compact"]).status.code(), Some(1));
+}
+
+#[test]
+fn candidate_view_renders_verified_content_without_repeating_raw_json() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("package");
+    let apply = caac()
+        .args([
+            "candidate",
+            "apply",
+            "--base",
+            "examples/candidate/itoa/draft.json",
+            "--answers",
+            "examples/candidate/itoa/answers.json",
+            "--output",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(apply.status.code(), Some(0), "{apply:?}");
+    let view = || {
+        caac()
+            .args(["candidate", "view", "--candidate"])
+            .arg(path.join("candidate.json"))
+            .arg("--provenance")
+            .arg(path.join("provenance.json"))
+            .arg("--review")
+            .arg(path.join("review.md"))
+            .output()
+            .unwrap()
+    };
+    let output = view();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let markdown = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(markdown.matches("rule-format-128").count(), 1);
+    assert!(markdown.contains("Formatting the unsigned 64-bit integer 128"));
+    assert!(markdown.contains("Which other integer inputs should this draft cover?"));
+    assert!(!markdown.contains("```json"));
+
+    fs::write(path.join("review.md"), "# Changed review").unwrap();
+    let invalid = view();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::checker::valid_id;
+use crate::checker::{COMPACT_LAYOUT, case_clause_reference, is_case_section, valid_id};
 use crate::codegen::{Case, Clause, ContractSchema, Operation};
 use crate::markdown::table_cells;
 
@@ -11,7 +11,7 @@ use crate::markdown::table_cells;
 pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
     if let Some(schema) = crate::codegen::embedded_schema(content, "<!-- caac-schema-v1:", " -->")?
     {
-        if crate::codegen::generate_markdown(&schema)? != content {
+        if !crate::codegen::matches_embedded_markdown(&schema, content)? {
             return Err("generated Markdown differs from its embedded schema; edit the schema and regenerate".to_owned());
         }
         return Ok(schema);
@@ -31,6 +31,8 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
     let mut current_op: Option<String> = None;
     let mut saw_title = false;
     let mut description_done = false;
+    let mut last_case_row = None;
+    let mut case_notes_started = false;
     let projection = crate::markdown::project(content);
     if let Some(issue) = projection.issues.first() {
         return Err(format!("line {}: {}", issue.line, issue.message));
@@ -54,6 +56,8 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
                 if level <= 2 {
                     section = title.to_owned();
                     current_op = None;
+                    last_case_row = None;
+                    case_notes_started = false;
                 } else if level == 3 {
                     if section == "Clauses"
                         && title != "Invariants"
@@ -73,10 +77,17 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
             }
             continue;
         }
-        if let Some(revision) = line.strip_prefix("Revision:") {
+        let revision = line.strip_prefix("Revision:").or_else(|| {
+            let (mode, revision) = line.strip_prefix("Mode: ")?.split_once(". Revision: ")?;
+            matches!(mode, "scratch" | "plugin" | "migration").then_some(revision)
+        });
+        if let Some(revision) = revision {
             if let Some(value) = revision.split_whitespace().next() {
                 schema.version = value.trim_end_matches('.').to_owned();
             }
+            continue;
+        }
+        if !description_done && line == COMPACT_LAYOUT {
             continue;
         }
         if let Some((left, _)) = line.split_once('|')
@@ -139,7 +150,7 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
             ));
         }
         // Resolved answers remain annotations, not table rows or signatures.
-        if matches!(section.as_str(), "Operation signatures" | "Contract cases")
+        if (section == "Operation signatures" || is_case_section(&section))
             && line.starts_with("DECISION:")
         {
             continue;
@@ -178,8 +189,11 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
                     return Err(fail("unsupported operation signature syntax"));
                 }
             }
-            "Contract cases" => {
+            heading if is_case_section(heading) => {
                 if line.starts_with('|') {
+                    if case_notes_started {
+                        return Err(fail("case rows must precede the notes after the table"));
+                    }
                     let cells =
                         table_cells(&line).ok_or_else(|| fail("malformed case table row"))?;
                     if cells.len() != 4 {
@@ -195,17 +209,25 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
                     {
                         continue;
                     }
+                    let clauses = cells[3]
+                        .split(',')
+                        .map(case_clause_reference)
+                        .map(|id| {
+                            valid_id(id)
+                                .then(|| id.to_owned())
+                                .ok_or_else(|| fail("case requires valid clause IDs"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     schema.cases.push(Case {
                         name: cells[0].clone(),
                         input: cells[1].clone(),
                         expected: cells[2].clone(),
-                        clauses: cells[3]
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .collect(),
+                        clauses,
                     });
+                    last_case_row = Some(number);
+                } else if last_case_row.is_some_and(|last_row| number > last_row + 1) {
+                    case_notes_started = true;
+                    append_description(&mut schema.description, &line);
                 } else {
                     return Err(fail("unsupported case table syntax"));
                 }
@@ -219,6 +241,9 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
                 } else {
                     return Err(fail("unsupported base reference syntax"));
                 }
+            }
+            "Scope" => {
+                append_description(&mut schema.description, &line);
             }
             "Exclusions" => {
                 if let Some(value) = line.strip_prefix("- ") {
@@ -255,6 +280,13 @@ pub fn parse_markdown(content: &str) -> Result<ContractSchema, String> {
         }
     }
     Ok(schema)
+}
+
+fn append_description(description: &mut String, line: &str) {
+    if !description.is_empty() {
+        description.push('\n');
+    }
+    description.push_str(line);
 }
 
 fn parse_op_sig(line: &str) -> Option<Operation> {
