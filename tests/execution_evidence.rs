@@ -7,6 +7,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn fixture_command(program: &str) -> Command {
+    let environment = Command::new("git")
+        .args(["rev-parse", "--local-env-vars"])
+        .output()
+        .unwrap();
+    assert!(environment.status.success());
+
+    let mut command = Command::new(program);
+    for variable in std::str::from_utf8(&environment.stdout).unwrap().lines() {
+        command.env_remove(variable);
+    }
+    command
+}
+
 fn fixture(root: &Path) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir(root.join("tests")).unwrap();
@@ -62,7 +76,7 @@ fn accepts_input() {
         "test_file":"tests/case.rs","target":"case","test":"accepts_input",
     }).to_string()).unwrap();
     assert!(
-        Command::new("git")
+        fixture_command("git")
             .args(["init", "-q", "--template="])
             .current_dir(root)
             .status()
@@ -70,7 +84,7 @@ fn accepts_input() {
             .success()
     );
     assert!(
-        Command::new("git")
+        fixture_command("git")
             .args(["add", "."])
             .current_dir(root)
             .status()
@@ -84,7 +98,7 @@ fn accepts_input() {
 fn set_theme_revision(root: &Path, digit: char) {
     let revision = digit.to_string().repeat(40);
     assert!(
-        Command::new("git")
+        fixture_command("git")
             .args([
                 "update-index",
                 "--add",
@@ -99,7 +113,7 @@ fn set_theme_revision(root: &Path, digit: char) {
 }
 
 fn evidence(root: &Path, out: &Path, action: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_caac"));
+    let mut command = fixture_command(env!("CARGO_BIN_EXE_caac"));
     command
         .args(["evidence", action, "evidence.json", "--out"])
         .arg(out)

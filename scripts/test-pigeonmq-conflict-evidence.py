@@ -17,8 +17,7 @@ def git(repo, *args):
 
 
 def commit(repo):
-    git(repo, "-c", "user.name=CAAC", "-c", "user.email=caac@example.invalid",
-        "-c", "commit.gpgSign=false", "commit", "-qm", "Pin fixture")
+    git(repo, "-c", "commit.gpgSign=false", "commit", "-qm", "Pin fixture")
     return git(repo, "rev-parse", "HEAD").decode().strip()
 
 
@@ -37,6 +36,8 @@ def replay(root):
     repo = root / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "--template=")
+    git(repo, "config", "--local", "user.name", "CAAC")
+    git(repo, "config", "--local", "user.email", "caac@example.invalid")
     nested = "src/nested.bin"
     executable = "tools/replay"
     expected = {
