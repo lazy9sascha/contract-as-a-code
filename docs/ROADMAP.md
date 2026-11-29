@@ -67,6 +67,8 @@ The first cases bind `BATCH-006` to a zero divisor followed by one valid pair an
 
 Candidate traces cover declared relationships and document locations. The experimental comparator identifies fixed and regressed cases in [caller-supplied observations](observation-comparison.md). The batch evidence workflow covers `BATCH-006` and `DIV-002`. The Cargo workflow binds a clause to one existing integration test and checks its receipt against the checkout. General dependency tracing remains planned.
 
+Project-level review covers public and internal code. The [source scope check](source-scope.md) inventories the exact Git tree and reports changed paths without declared clause links. Reviewers still check each link for applicability and identify uncovered duties.
+
 ## Backlog
 
 Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign individual items to a release during planning. Before writing general-purpose tooling, try a maintained library on a passing case and a failing case.

@@ -26,6 +26,8 @@ When asked to generate a draft from an existing project, execute the complete [s
 
 For an existing project, start with source scanning even when no contract exists. Collect existing contracts separately from source observations. Preserve their exact UTF-8 text and byte hashes. Collection records caller-selected roles as unverified; embedded revision declarations remain text, not validated revision metadata. Retain original artifacts when external revision history matters. A README introduction or contract index is not a root contract.
 
+For a project-level draft, [account for all code](../../../docs/scan-to-draft.md#account-for-all-code) before claiming coverage. Include private modules, build and release logic, and tests. Record clause links and unresolved responsibilities against the exact tree. Use shared clauses for shared invariants. Keep the root readable by linking to responsibility contracts.
+
 Use deterministic tools for observations and integrity checks. Use the evidence to propose, not certify, missing coverage, implementation mismatches and unverified relationships. Keep code-derived facts, contract requirements, user intent and inference distinct. Unknown intent remains a question. A missing root contract is an unresolved result requirement, not a prerequisite to scanning.
 
 Use a [review evidence packet](../../../docs/review-packet.md) to cite exact collection/document/source/observation identities. Repeat authorized input selections; never follow collection-embedded paths as new authority. Syntax excerpts may contain signatures only. Read separately authorized, hash-checked source bodies when needed, and label static reasoning versus executed evidence. Packet prompts are unresolved review tasks, not detected defects.

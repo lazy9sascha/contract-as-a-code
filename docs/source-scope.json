@@ -1,0 +1,33 @@
+{
+  "title": "Project source scope",
+  "scope": ["public code", "internal code", "build and release logic", "tests"],
+  "features": [
+    {"id": "inventory", "input": "Git revision or staged tree", "output": "Tracked paths, modes, and object IDs"},
+    {"id": "links", "input": "JSON object from exact Git paths to clause IDs", "output": "Declared links and unlinked paths"},
+    {"id": "changes", "input": "Base revision and current or staged tree", "output": "Changed paths and their declared links"}
+  ],
+  "examples": {
+    "inventory": "python3 scripts/scan-contract-scope.py --root /path/to/project --revision HEAD",
+    "check_staged": "python3 scripts/scan-contract-scope.py --root /path/to/project --staged --base HEAD --links /path/to/links.json",
+    "links": {"src/queue.rs": ["QUEUE-001"], "tests/queue.rs": ["QUEUE-001"]}
+  },
+  "exit_codes": {
+    "0": "Inventory succeeded and a requested comparison found no changed paths without links",
+    "1": "A changed path has no declared links",
+    "2": "Invalid input or unavailable Git tree"
+  },
+  "limits": [
+    "The comparison includes every tracked change, including documentation changes.",
+    "The tool does not classify paths, validate clause applicability, or check execution evidence.",
+    "Untracked files are outside the selected Git tree.",
+    "A submodule appears as a single Git link."
+  ],
+  "flow": [
+    ["select_tree", "inventory"],
+    ["inventory", "review_responsibilities"],
+    ["review_responsibilities", "link_clauses"],
+    ["review_responsibilities", "record_gaps_or_exclusions"],
+    ["link_clauses", "review_and_run_cases"]
+  ],
+  "guide": "source-scope.md"
+}

@@ -14,6 +14,14 @@ A supplied project directory means a project-level contract draft by default, no
 
 Start the project review with an overview. Name the intended users, the problem the project solves, and its public entry points. Map the major responsibilities to parts or articles. Link each executed case to the clause it exercises.
 
+## Account for all code
+
+A project contract governs the entire codebase. Include public interfaces, internal modules, build and release code, and test code. Give shared invariants one place in the contract. Link each internal responsibility to the rules it implements or must preserve. Specify internal state, effects, and failure rules where other code relies on them. Leave implementation choices free within those rules.
+
+Start with one exact repository revision. Account for all tracked paths and identify any additional authorized inputs. For each code path, record its applicable clauses, an unresolved contract gap, or the reason for an explicit scope exclusion. Identify non-code paths separately. Do not use file extensions or a public API list to drop paths from the inventory. Record unsupported formats and opaque submodule entries as unresolved unless separately assessed.
+
+Use [the source scope check](source-scope.md) to enumerate tracked paths and report changes without declared clause links. A link establishes traceability for review. Inspect the code and its dependents to determine whether the linked clauses cover its responsibilities. Connect cases and execution evidence after that review.
+
 ## Deliver a readable contract
 
 Put `CONTRACT.md` in the new output directory and link to it first. In that file, give the project overview, the scope, the guarantees with their clause IDs, and cases with concrete expected results. A contract with separate modules can link to their files from this entry point. Link the exact candidate, generated review, provenance, and execution evidence for readers who need to verify a claim.
@@ -34,7 +42,7 @@ Include these selections when constructing the project collection and repeat the
 
 For a repeated authoring comparison, retain the common neutral task, enumerated guides, source evidence and tool identities before authoring. Record per-run differences, extra inputs and path clarifications. Keep initial outputs, failed attempts, actual checks, independent findings and any repaired revisions. Do not replace initial evidence with the repaired result.
 
-Apply CAAC-038 to the review record: identify the exact candidate revision, reviewer identity or stable run-local identifier and role, named cases, findings and remaining limits. Map each reviewed source API or scope requirement to a proposed clause, retained question or explicit omission. Cite its evidence. This is a bounded coverage review, not an exhaustive acceptance rubric. Do not substitute clause counts or matching size labels for preserved requirements. Keep language checks, semantic review and implementation execution separate under CAAC-039.
+Apply CAAC-038 to the review record: identify the exact candidate revision, reviewer identity or stable run-local identifier and role, named cases, findings and remaining limits. Reconcile the repository inventory with the proposed scope and record unreviewed responsibilities. Map each reviewed public or internal responsibility to a proposed clause, retained question or explicit omission. Cite its evidence. Do not substitute clause counts or matching size labels for preserved requirements. Keep language checks, semantic review and implementation execution separate under CAAC-039.
 
 Distinguish verified file equality, caller-declared settings and unobserved host/model context. Equal retained inputs do not prove actual model consumption or complete equivalent conditions. Report the actual attempts without statistical claims from a small exercise. Required coverage and owner acceptance remain open unless separately established.
 
