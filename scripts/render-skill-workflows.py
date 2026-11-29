@@ -32,6 +32,18 @@ def render(data, source):
     for role in data["implementation_roles"]:
         lines.append("| {role} | {responsibility} |".format(**role))
 
+    case = data["case_review"]
+    lines += [
+        "", "## Check a reviewed case", "", case["invocation"], "", case["method"], "", case["example"],
+        "", "```sh", case["command"], "```", "",
+        "```json", json.dumps(case["manifest"], indent=2), "```", "",
+        case["inputs"], "", case["results"],
+        "", "### Recheck in CI", "", case["ci"]["description"],
+        "", "```sh", case["ci"]["command"], "```",
+        "", "### Check before committing", "", case["pre_commit"]["description"],
+        "", "```sh", case["pre_commit"]["command"], "```",
+    ]
+
     mcp = data["mcp_review"]
     lines += ["", "## Local MCP review", "", mcp["scope"], "", mcp["input"], "", mcp["result"], ""]
     lines += [mcp["verification"], "", "```json", json.dumps(mcp["client_configuration"], indent=2), "```", ""]

@@ -1,0 +1,28 @@
+{
+  "title": "Contract as a Code (CAAC)",
+  "purpose": "Draft and check software contracts with stable clause IDs and case expectations.",
+  "example": {
+    "clause": "SEND-004",
+    "contract": "examples/pigeonmq-conflict.md",
+    "binding": "examples/pigeonmq-conflict/binding.json",
+    "expected_original_message_preserved": true,
+    "observed_after_regression": {
+      "error": "Conflict",
+      "original_message_preserved": false
+    }
+  },
+  "quickstart": {
+    "command": "cargo run --locked -- lint examples/batch-division.md",
+    "expected_output": "PASS: declared syntax and case bindings. Semantic review pending."
+  },
+  "feature_map": {
+    "draft": "docs/quickstart.md",
+    "agent": "docs/skill-workflows.md",
+    "verify": "docs/execution-evidence.md"
+  },
+  "workflow": ["draft", "lint", "run", "compare", "review"],
+  "releases": {
+    "0.10.1": "released",
+    "0.11.0": "in development"
+  }
+}

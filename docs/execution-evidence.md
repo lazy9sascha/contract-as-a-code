@@ -54,7 +54,7 @@ Put the expected JSON value in inline code in the Markdown case's **Expected res
 
 Emit one line that starts with `CAAC_OBSERVATION ` followed by a JSON value. Emit the line before any assertion about the value. `caac evidence run` compares the observed value with the value declared in the contract. A mismatch fails the run even if the test exits successfully. A missing, malformed, or repeated observation blocks the run with an execution error.
 
-The report and receipt include `observation.expected` and `observation.actual`. `caac evidence check` validates the observation against the retained test log. A binding without `observation` reports the test verdict.
+The report and receipt include `observation.expected` and `observation.actual`. `caac evidence check` validates the observation against the retained test log. A binding without `observation` reports the test verdict. See the [PigeonMQ case](../examples/pigeonmq-conflict.md) for a contract, JSON binding, and Rust test.
 
 ## Replay the batch examples
 
@@ -113,4 +113,8 @@ mkdir -p target
 python3 scripts/test-batch-evidence.py --out target/batch-006-acceptance
 ```
 
-The replay edits only a temporary copy of the project. It pauses the running `BATCH-006` test, changes the implementation, and then releases the test. It also shows that a fresh `DIV-002` build fails when `-7 ÷ 2` returns `-4`.
+The replay edits only a temporary copy of the project. It pauses the running `BATCH-006` test, changes the implementation, and then releases the test. It also shows that a fresh `DIV-002` build fails when `-7 ÷ 2` returns `-4`. GitHub CI runs the same command and retains its output as `batch-execution-evidence`.
+
+## Check a failure and its state
+
+The [PigeonMQ replay case](../examples/pigeonmq-conflict.md) checks the error returned by a conflicting send and the message that remains deliverable after that send. CI runs the case on the pinned checkout. CI then applies a patch that acknowledges the original message early and checks that the same CLI reports a mismatch. Both runs retain their receipts and logs.

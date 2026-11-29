@@ -1,0 +1,26 @@
+{
+  "source_commit": "35deadba4837d7ed488335e3c08f4d0f3848e358",
+  "contract": "examples/pigeonmq-conflict.md",
+  "clauses": {
+    "SEND-003": "For a conflicting replay, the queue must return `Error::Conflict`.",
+    "SEND-004": "After a conflicting replay, the queue must preserve the stored message for that key."
+  },
+  "case": "Conflict preserves the message",
+  "case_expected": "`{\"error\":\"Conflict\",\"before_body\":\"original\",\"after_body\":\"original\",\"original_message_preserved\":true,\"another_delivery\":false}`",
+  "test_file": "examples/pigeonmq-conflict/test.rs",
+  "test": "conflicting_replay_preserves_the_stored_message",
+  "input": { "original_body": "original", "replay_body": "changed" },
+  "expected": {
+    "error": "Conflict",
+    "before_body": "original",
+    "after_body": "original",
+    "original_message_preserved": true,
+    "another_delivery": false
+  },
+  "workflow": [
+    "Store the original",
+    "Send changed body with the same key",
+    "Receive after the conflict",
+    "Compare the error and delivered message"
+  ]
+}
