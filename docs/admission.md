@@ -11,13 +11,14 @@ Use `caac admit` to check one proposed action against an accepted contract case 
 | Scope | The owner's `acceptance.accepted_scope` contains the requested scope and any parent scope. The parent scope also contains the requested scope. An expansion gives `scope-expansion-denied`. |
 | Duplicate action | The latest journal state gives `already-admitted`, `reconciliation-required`, or `already-completed`. |
 | Enter | A successful command checks the request and records `admitted` before returning the basis digest. |
+| Execute | `admit exec` records admission, starts a trusted command, and records `completed` or `uncertain` before reporting the result. |
 | Recovery journal | A locked update records one allowed transition for an action ID and its original basis digest. |
 
 ## Check the request
 
 Save the request, acceptance manifest, receipt, and journal outside the source checkout. Use a journal directory shared by the callers for that action, with write access limited to those callers. [Acceptance and evidence storage](acceptance-gate.md#prepare-the-manifest)
 
-Configure the trusted runner to select the owner-controlled manifest, checkout, receipt, and shared journal. Give request authors write access only to their request. The runner authenticates the caller and authorizes access to the selected manifest.
+Configure a trusted caller to select the owner-controlled manifest, checkout, receipt, shared journal, and command. Give request authors write access only to their request. The trusted caller authenticates request authors and authorizes access to the selected manifest. The command runs with the caller's filesystem and process permissions. Choose a command that obeys the declared targets and scope.
 
 Save a request as `request.json`.
 
@@ -52,9 +53,25 @@ caac admit enter --request /tmp/request.json --manifest /tmp/acceptance.json \
 
 The command validates the accepted basis and policy, then acquires the journal lock to check the action ID and write its first record. Only one concurrent caller can record admission for that ID. The runner applies the effect after the command returns success.
 
+## Run a trusted command
+
+Use `admit exec` to check admission and run the effect in one invocation.
+
+```sh
+caac admit exec --request /tmp/request.json --manifest /tmp/acceptance.json \
+  --evidence-run /tmp/caac-run --journal /tmp/admissions.json --root . \
+  -- /path/to/trusted-command
+```
+
+Supply a command after `--`. CAAC forwards the following arguments to the command and starts it in the validated checkout with `CAAC_ACTION_ID` and `CAAC_BASIS_SHA256`. The child starts only after admission is recorded. Child output goes to stderr so stdout contains the JSON report.
+
+An exit code of `0` from the child records `completed`. A nonzero exit code, signal, or process error records `uncertain` with the reason. If a final journal update fails, the report includes `journal_error` and returns `execution: uncertain`. Inspect the journal and the effect before reconciling.
+
+Keep the action ID and shared journal for retries. A recorded action blocks a second launch even if the first effect made the receipt stale. A caller interrupted before the final update can leave an `admitted` record. Inspect the effect before reconciling that record.
+
 ## Record and reconcile the action
 
-Use `admit journal` to record recovery state. Supply the same action ID and the `basis_sha256` from `admit enter`. Save an optional recovery detail with `--note`. The journal preserves the transition history and uses a companion `.lock` file. Keep the lock file in place while callers use the journal.
+Use `admit journal` to record recovery state. Supply the same action ID and `basis_sha256` from `admit enter` or `admit exec`. Save an optional recovery detail with `--note`. The journal preserves the transition history and uses a companion `.lock` file. Keep the lock file in place while callers use the journal.
 
 ```sh
 caac admit journal --journal /tmp/admissions.json --action-id batch-maintenance-42 \
@@ -68,12 +85,12 @@ caac admit journal --journal /tmp/admissions.json --action-id batch-maintenance-
 | `uncertain` | `completed` after reconciliation |
 | `completed` | None |
 
-Record `completed` after confirming the effect. Use `uncertain` when an interruption leaves the effect unclear. Inspect the destination before recording `completed`. A retry with the same action ID remains blocked during recovery. The runner manages changes between admission and the effect. Use the exit status from `admit enter` to authorize effect execution.
+Record `completed` after confirming the effect. Use `uncertain` when an interruption leaves the effect unclear. Inspect the destination before recording `completed`. A retry with the same action ID remains blocked during recovery.
 
 | Exit | Result |
 | --- | --- |
-| `0` | JSON with `decision: admitted` for a check or entry, or `decision: recorded` for a journal update. |
-| `1` | JSON with `decision: blocked` and a reason code. Journal reasons include `invalid-journal-transition` and `basis-revision-mismatch`. |
+| `0` | JSON with `decision: admitted` for a check or entry, or `decision: recorded` for a journal update. A successful execution also reports `execution: completed`. |
+| `1` | JSON with `decision: blocked` and a reason code, or `decision: admitted` with `execution: uncertain`. |
 | `2` | Stderr reports an argument, schema, path, or file access error. |
 
 ## Flowchart
@@ -85,12 +102,13 @@ flowchart LR
     Targets --> Scope["Check the requested and parent scope"]
     Scope --> Mode{"Command"}
     Mode -->|check| Inspect["Read journal if provided"]
-    Mode -->|enter| Record["Check action ID and record admission under lock"]
+    Mode -->|enter or exec| Record["Check action ID and record admission under lock"]
     Basis & Targets & Scope & Inspect & Record --> Block["Return blocked when rejected"]
     Inspect --> Preview["Return read-only result"]
-    Record --> Effect["Return success and let the runner apply the effect"]
-    Effect --> Uncertain["Record uncertain after interruption"]
-    Effect --> Complete["Record completed after confirmation"]
+    Record -->|enter| Entry["Return admitted"]
+    Record -->|exec| Effect["Start the trusted command"]
+    Effect -->|Failure| Uncertain["Record uncertain"]
+    Effect -->|Success| Complete["Record completed"]
     Uncertain --> Complete
 ```
 
