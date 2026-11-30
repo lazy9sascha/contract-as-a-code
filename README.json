@@ -24,6 +24,9 @@
   "workflow": ["draft", "lint", "run", "compare", "review"],
   "releases": {
     "0.10.1": "released",
-    "0.11.0": "release preparation"
+    "0.11.0": "released"
+  },
+  "release_links": {
+    "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0"
   }
 }

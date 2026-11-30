@@ -52,7 +52,7 @@ flowchart LR
 ## Roadmap
 
 - **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
-- **[0.11.0 · Release preparation](docs/ROADMAP.md#0110-execution-evidence).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files.
+- **[0.11.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files. [Verification scope](docs/ROADMAP.md#0110-execution-evidence)
 
 ## Run
 
