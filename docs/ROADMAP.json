@@ -9,7 +9,8 @@
     "0.12.0": {
       "name": "Revision-bound acceptance and admission",
       "tickets": ["CAAC-14", "CAAC-15", "CAAC-35"],
-      "status": "verified scope complete",
+      "status": "released",
+      "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0",
       "feature_map": {
         "CAAC-14": "Four independent checks bind review, evidence, and acceptance to an exact revision. External approval edits preserve freshness.",
         "CAAC-15": "Owner policy bounds paths and scope. The shared recovery journal admits one caller per action ID and blocks uncertain retries.",
@@ -27,6 +28,19 @@
         ["check_independently", "check_owner_policy"],
         ["check_owner_policy", "record_admission_under_lock"],
         ["record_admission_under_lock", "confirm_or_reconcile_effect"]
+      ]
+    },
+    "0.13.0": {
+      "name": "Local verification and trusted execution",
+      "status": "in development",
+      "feature_map": {
+        "local_mcp": "Read evidence, acceptance, and admission decisions without writing a journal.",
+        "caac admit exec": "A trusted runner records admission and applies the bounded effect only after admission succeeds."
+      },
+      "workflow": [
+        ["check_evidence_acceptance_and_admission", "use_trusted_runner"],
+        ["use_trusted_runner", "record_admission_before_effect"],
+        ["record_admission_before_effect", "confirm_effect_or_record_uncertainty"]
       ]
     }
   },

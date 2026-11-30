@@ -15,7 +15,10 @@ jobs:
         run: python3 -I scripts/test-pigeonmq-conflict-evidence.py
       - name: skill workflow documentation
         run: python3 scripts/render-skill-workflows.py --check
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt
         run: cargo fmt --all -- --check
@@ -47,7 +50,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Build CAAC
         run: cargo build --locked --bin caac
@@ -81,7 +87,10 @@ jobs:
           ref: 35deadba4837d7ed488335e3c08f4d0f3848e358
           path: pigeonmq-source
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
       - name: Verify the PigeonMQ replay contract
         run: |
           cp examples/pigeonmq-conflict.md pigeonmq-source/caac-contract.md
