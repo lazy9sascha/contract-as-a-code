@@ -3,6 +3,7 @@
   "commands": {
     "check": "caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]",
     "enter": "caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]",
+    "exec": "caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]",
     "journal": "caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]"
   },
   "request": {
@@ -33,22 +34,23 @@
     "allowed_targets": ["use exact repository-relative target paths from acceptance.allowed_targets", "reject paths that escape the checkout or use symbolic links"],
     "scope": ["keep requested scope and optional parent scope within acceptance.accepted_scope", "keep requested scope within parent scope when provided"],
     "enter": ["the trusted runner selects the owner-controlled manifest and shared journal", "check basis and owner policy", "check action ID and record admission under lock", "apply the effect only after enter exits with code 0"],
+    "exec": ["record admission before starting the trusted command", "start in the validated checkout", "pass CAAC_ACTION_ID and CAAC_BASIS_SHA256", "send child output to stderr", "record completed after child success or uncertain after child failure", "report journal_error and uncertain when the final journal update fails", "block a second launch for the same action ID even if the receipt is stale"],
     "journal": ["block duplicate action IDs", "serialize updates with a companion lock", "replace the journal atomically", "preserve transition history and the initial basis digest"]
   },
   "flowchart": {
     "request": ["accepted_basis"],
     "accepted_basis": ["allowed_targets", "blocked"],
     "allowed_targets": ["scope", "blocked"],
-    "scope": ["check_or_enter", "blocked"],
-    "check_or_enter": ["inspect_journal", "record_admitted"],
+    "scope": ["command", "blocked"],
+    "command": ["inspect_journal", "record_admitted"],
     "inspect_journal": ["read_only_result", "blocked"],
-    "record_admitted": ["apply_effect", "blocked"],
-    "apply_effect": ["record_uncertain", "record_completed"],
+    "record_admitted": ["return_admitted", "start_trusted_command", "blocked"],
+    "start_trusted_command": ["record_uncertain", "record_completed"],
     "record_uncertain": ["record_completed"]
   },
   "exit_codes": {
-    "0": "JSON. Admission or journal update succeeded.",
-    "1": "JSON. Admission or journal update was blocked.",
+    "0": "JSON. Admission, execution, or journal update succeeded.",
+    "1": "JSON. Admission or journal update was blocked, or execution is uncertain.",
     "2": "Stderr. Argument, schema, path, or file access error."
   },
   "guide": "admission.md"

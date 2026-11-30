@@ -8,7 +8,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 const REQUEST_FORMAT: &str = "caac-admission-request-v1";
@@ -211,6 +212,40 @@ impl Report {
     }
 }
 
+#[derive(Serialize)]
+pub struct ExecutionReport {
+    #[serde(flatten)]
+    admission: Report,
+    #[serde(flatten)]
+    outcome: Option<ExecutionOutcome>,
+}
+
+impl ExecutionReport {
+    pub fn exit_code(&self) -> i32 {
+        self.outcome.as_ref().map_or_else(
+            || self.admission.exit_code(),
+            |outcome| i32::from(!matches!(outcome.execution, Execution::Completed)),
+        )
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Execution {
+    Completed,
+    Uncertain,
+}
+
+#[derive(Serialize)]
+struct ExecutionOutcome {
+    execution: Execution,
+    child_exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journal_error: Option<String>,
+}
+
 enum JournalUse<'a> {
     Inspect(&'a Path),
     Enter(&'a Path),
@@ -246,6 +281,93 @@ pub fn enter(
         evidence_run,
         Some(JournalUse::Enter(journal)),
     )
+}
+
+pub fn execute(
+    root: &Path,
+    request: &Path,
+    manifest: &Path,
+    evidence_run: &Path,
+    journal: &Path,
+    command: &[String],
+) -> Result<ExecutionReport, String> {
+    let (program, args) = command
+        .split_first()
+        .filter(|(program, _)| !program.is_empty())
+        .ok_or("Provide a nonempty COMMAND after --.")?;
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", root.display()))?;
+    let journal = journal_location(journal)?;
+    let mut admission = enter(&root, request, manifest, evidence_run, &journal)?;
+    let Report::Admitted {
+        action_id,
+        basis_sha256,
+        ..
+    } = &admission
+    else {
+        if let Report::Blocked { action_id, code } = &mut admission
+            && *code == "basis-not-accepted"
+            && let Some(entry) = Journal::read(&journal)?.latest(action_id)
+        {
+            *code = entry.state.reentry_code();
+        }
+        return Ok(ExecutionReport {
+            admission,
+            outcome: None,
+        });
+    };
+
+    let program = Path::new(program);
+    let program = if program.is_relative() && program.components().count() > 1 {
+        root.join(program)
+    } else {
+        program.to_path_buf()
+    };
+    let child = Command::new(program)
+        .args(args)
+        .current_dir(&root)
+        .env("CAAC_ACTION_ID", action_id)
+        .env("CAAC_BASIS_SHA256", basis_sha256)
+        .stdout(Stdio::from(io::stderr()))
+        .status();
+    let (child_exit_code, reason) = match child {
+        Ok(status) if status.success() => (status.code(), None),
+        Ok(status) => (status.code(), Some(format!("Command ended with {status}."))),
+        Err(error) => (
+            None,
+            Some(format!("Could not start or wait for the command: {error}.")),
+        ),
+    };
+    let state = if reason.is_none() {
+        State::Completed
+    } else {
+        State::Uncertain
+    };
+    let entry = Entry {
+        action_id: action_id.clone(),
+        state,
+        basis_sha256: basis_sha256.clone(),
+        note: reason.clone(),
+    };
+    let journal_error = match update_journal(&journal, entry, Entry::rejected_after) {
+        Ok(conflict) => conflict.map(str::to_owned),
+        Err(error) => Some(error),
+    };
+    let execution = if reason.is_none() && journal_error.is_none() {
+        Execution::Completed
+    } else {
+        Execution::Uncertain
+    };
+    Ok(ExecutionReport {
+        admission,
+        outcome: Some(ExecutionOutcome {
+            execution,
+            child_exit_code,
+            reason,
+            journal_error,
+        }),
+    })
 }
 
 fn decide(
@@ -332,11 +454,7 @@ fn lock_journal(path: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-fn update_journal(
-    path: &Path,
-    entry: Entry,
-    conflict: impl FnOnce(&Entry, Option<&Entry>) -> Option<&'static str>,
-) -> Result<Option<&'static str>, String> {
+fn journal_location(path: &Path) -> Result<PathBuf, String> {
     let name = path.file_name().ok_or("Provide a journal file path.")?;
     let parent = path
         .parent()
@@ -344,7 +462,16 @@ fn update_journal(
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    let path = parent.join(name);
+    Ok(parent.join(name))
+}
+
+fn update_journal(
+    path: &Path,
+    entry: Entry,
+    conflict: impl FnOnce(&Entry, Option<&Entry>) -> Option<&'static str>,
+) -> Result<Option<&'static str>, String> {
+    let path = journal_location(path)?;
+    let parent = path.parent().expect("canonical journal parent");
     let _lock = lock_journal(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut journal = Journal::read(&path)?;
     if let Some(code) = conflict(&entry, journal.latest(&entry.action_id)) {
@@ -352,7 +479,7 @@ fn update_journal(
     }
     journal.entries.push(entry);
     journal
-        .replace(&path, &parent)
+        .replace(&path, parent)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(None)
 }

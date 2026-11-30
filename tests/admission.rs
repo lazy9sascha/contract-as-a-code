@@ -415,3 +415,291 @@ fn journal_serializes_writers_and_preserves_basis_and_history() {
     input_error(record("admitted", &basis), "unknown field");
     assert_eq!(fs::read(&path).unwrap(), invalid);
 }
+
+const MARKER: &str = "action-marker";
+const APPEND_MARKER: &str = "printf 'applied\n' >> action-marker";
+
+struct ExecFixture {
+    temporary: tempfile::TempDir,
+    root: std::path::PathBuf,
+    out: std::path::PathBuf,
+    manifest: std::path::PathBuf,
+    request: std::path::PathBuf,
+    journal: std::path::PathBuf,
+}
+
+impl ExecFixture {
+    fn new() -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let (root, out, mut approval) = start(temporary.path());
+        let manifest = temporary.path().join("acceptance.json");
+        let request_path = temporary.path().join("request.json");
+        let journal = temporary.path().join("journal.json");
+        let mut request = request();
+        request["target_paths"] = json!([MARKER]);
+        approval["acceptance"]["allowed_targets"] = json!([MARKER]);
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        fs::write(&manifest, serde_json::to_vec(&approval).unwrap()).unwrap();
+        Self {
+            temporary,
+            root,
+            out,
+            manifest,
+            request: request_path,
+            journal,
+        }
+    }
+
+    fn set_request(&self, key: &str, value: Value) {
+        let mut request: Value = serde_json::from_slice(&fs::read(&self.request).unwrap()).unwrap();
+        request[key] = value;
+        fs::write(&self.request, serde_json::to_vec(&request).unwrap()).unwrap();
+    }
+
+    fn command(&self) -> Command {
+        let mut caac = caac();
+        caac.current_dir(self.temporary.path())
+            .args(admit_args("exec", &self.request, &self.manifest, &self.out))
+            .arg("--root")
+            .arg(&self.root)
+            .arg("--journal")
+            .arg(&self.journal);
+        caac
+    }
+
+    fn exec(&self, child: &[&str]) -> Output {
+        self.command().arg("--").args(child).output().unwrap()
+    }
+
+    fn entries(&self) -> Vec<Value> {
+        let journal: Value = serde_json::from_slice(&fs::read(&self.journal).unwrap()).unwrap();
+        journal["entries"].as_array().unwrap().clone()
+    }
+
+    fn marker(&self) -> std::path::PathBuf {
+        self.root.join(MARKER)
+    }
+}
+
+#[test]
+fn exec_records_completion_before_reporting_success_and_blocks_a_retry() {
+    let fixture = ExecFixture::new();
+    let basis = digest(&fixture.manifest);
+    let mut output = fixture.exec(&[
+        "sh",
+        "-c",
+        r#"
+            test "$CAAC_ACTION_ID" = "$1" &&
+            test "$CAAC_BASIS_SHA256" = "$2" &&
+            grep -q '"state": "admitted"' "$3" &&
+            printf '%s\n' "$4" >> action-marker &&
+            printf 'child output\n'
+        "#,
+        "effect",
+        ACTION,
+        &basis,
+        fixture.journal.to_str().unwrap(),
+        "--literal-argument",
+    ]);
+    assert_eq!(output.stderr, b"child output\n");
+    output.stderr.clear();
+    let report = expect(output, 0, "admitted", None);
+    assert_eq!(report["execution"], "completed");
+    assert_eq!(report["child_exit_code"], 0);
+    assert_eq!(report["basis_sha256"], basis);
+    assert_eq!(
+        fixture.entries(),
+        json!([
+            {"action_id": ACTION, "state": "admitted", "basis_sha256": basis},
+            {"action_id": ACTION, "state": "completed", "basis_sha256": basis}
+        ])
+        .as_array()
+        .unwrap()
+        .clone()
+    );
+    expect(
+        fixture.exec(&["sh", "-c", APPEND_MARKER]),
+        1,
+        "blocked",
+        Some("already-completed"),
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.marker()).unwrap(),
+        "--literal-argument\n"
+    );
+}
+
+#[test]
+fn exec_does_not_spawn_for_stale_evidence_or_denied_inputs() {
+    let fixture = ExecFixture::new();
+    let command = ["sh", "-c", APPEND_MARKER];
+    for invalid in [
+        fixture.command().output().unwrap(),
+        fixture.exec(&[]),
+        fixture.exec(&[""]),
+    ] {
+        input_error(invalid, "COMMAND");
+    }
+    for name in [CONTRACT, "src/batch.rs"] {
+        let file = fixture.root.join(name);
+        let original = fs::read(&file).unwrap();
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(&file, changed).unwrap();
+        expect(
+            fixture.exec(&command),
+            1,
+            "blocked",
+            Some("basis-not-accepted"),
+        );
+        assert!(!fixture.marker().exists());
+        fs::write(&file, original).unwrap();
+    }
+    fixture.set_request("target_paths", json!(["outside-policy"]));
+    expect(
+        fixture.exec(&command),
+        1,
+        "blocked",
+        Some("out-of-scope-target"),
+    );
+    fixture.set_request("force_approve", json!(true));
+    input_error(fixture.exec(&command), "unknown field");
+    assert!(!fixture.marker().exists());
+    assert!(!fixture.journal.exists());
+}
+
+#[test]
+fn exec_requires_reconciliation_after_a_partial_effect_and_rejects_a_duplicate() {
+    let fixture = ExecFixture::new();
+    let command = ["sh", "-c", APPEND_MARKER];
+    let report = expect(
+        fixture.exec(&["sh", "-c", "printf 'applied\n' >> action-marker; exit 17"]),
+        1,
+        "admitted",
+        None,
+    );
+    assert_eq!(report["execution"], "uncertain");
+    assert_eq!(report["child_exit_code"], 17);
+    let entries = fixture.entries();
+    assert_eq!(entries[0]["state"], "admitted");
+    assert_eq!(entries[1]["state"], "uncertain");
+    assert!(entries[1]["note"].as_str().unwrap().contains("17"));
+    expect(
+        fixture.exec(&command),
+        1,
+        "blocked",
+        Some("reconciliation-required"),
+    );
+    assert_eq!(fs::read_to_string(fixture.marker()).unwrap(), "applied\n");
+
+    let basis = report["basis_sha256"].as_str().unwrap();
+    expect(
+        journal(&fixture.journal, ACTION, "completed", basis)
+            .output()
+            .unwrap(),
+        0,
+        "recorded",
+        None,
+    );
+    expect(
+        fixture.exec(&command),
+        1,
+        "blocked",
+        Some("already-completed"),
+    );
+    assert_eq!(fixture.entries().last().unwrap()["state"], "completed");
+    assert_eq!(fs::read_to_string(fixture.marker()).unwrap(), "applied\n");
+
+    fs::remove_file(fixture.marker()).unwrap();
+    fixture.set_request("action_id", json!("missing-executable"));
+    let missing = fixture.temporary.path().join("missing-executable");
+    let report = expect(
+        fixture.exec(&[missing.to_str().unwrap()]),
+        1,
+        "admitted",
+        None,
+    );
+    assert_eq!(report["execution"], "uncertain");
+    assert!(report["child_exit_code"].is_null());
+    assert!(
+        fixture.entries().last().unwrap()["note"]
+            .as_str()
+            .unwrap()
+            .contains("Could not start or wait")
+    );
+
+    #[cfg(unix)]
+    {
+        fixture.set_request("action_id", json!("signal-exit"));
+        let report = expect(
+            fixture.exec(&["sh", "-c", "kill -TERM $$"]),
+            1,
+            "admitted",
+            None,
+        );
+        assert_eq!(report["execution"], "uncertain");
+        assert!(report["child_exit_code"].is_null());
+        assert!(
+            fixture.entries().last().unwrap()["note"]
+                .as_str()
+                .unwrap()
+                .contains("signal")
+        );
+        expect(
+            fixture.exec(&command),
+            1,
+            "blocked",
+            Some("reconciliation-required"),
+        );
+    }
+    assert!(!fixture.marker().exists());
+}
+
+#[test]
+fn concurrent_exec_invocations_apply_the_effect_once() {
+    use std::time::{Duration, Instant};
+
+    let fixture = ExecFixture::new();
+    let release = fixture.temporary.path().join("finish-child");
+    let first = fixture
+        .command()
+        .args([
+            "--",
+            "sh",
+            "-c",
+            r#"
+            printf 'applied\n' >> action-marker
+            attempts=0
+            until test -f "$1"; do
+                attempts=$((attempts + 1))
+                test "$attempts" -lt 400 || exit 19
+                sleep 0.05
+            done
+        "#,
+            "effect",
+        ])
+        .arg(&release)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !fixture.marker().exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let first_applied = fixture.marker().exists();
+    let competing = fixture.exec(&["sh", "-c", APPEND_MARKER]);
+    fs::write(release, []).unwrap();
+    let first_report = first.wait_with_output().unwrap();
+    assert!(first_applied, "{first_report:?}");
+    expect(competing, 1, "blocked", Some("already-admitted"));
+    assert_eq!(
+        expect(first_report, 0, "admitted", None)["execution"],
+        "completed"
+    );
+    assert_eq!(fs::read_to_string(fixture.marker()).unwrap(), "applied\n");
+    let entries = fixture.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["state"], "admitted");
+    assert_eq!(entries[1]["state"], "completed");
+}
