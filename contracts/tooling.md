@@ -12,6 +12,8 @@ Current command inventory note (non-normative). The experimental 0.10 line also 
 
 `caac gate check` reports four acceptance checks for one contract revision and one case. [Acceptance gate guide](../docs/acceptance-gate.md) · [Acceptance command inventory JSON](../docs/acceptance-gate.json)
 
+`caac admit check` checks one action against an accepted basis, a path allowlist, and scope limits. `caac admit journal` records its recovery state. [Admission guide](../docs/admission.md) · [Admission command inventory JSON](../docs/admission.json)
+
 ## Authoring modes
 
 Each authoring command takes an output directory and a required `--title`. The title defines the selected scope.

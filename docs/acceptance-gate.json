@@ -11,9 +11,11 @@
     "syntax_and_binding": ["contract digest matches", "exact clause and case pass lint"],
     "semantic_review": ["same revision", "nonblank distinct identities after trimming and lowercasing", "accepted review", "zero open findings"],
     "execution_evidence": ["current passing execution", "binding and case match", "contract digest matches", "receipt digest matches"],
-    "owner_acceptance": ["nonblank owner", "accepted status", "same revision"]
+    "owner_acceptance": ["nonblank owner", "accepted status", "same revision"],
+    "storage": ["keep the approval manifest and execution receipt outside the checkout or inside a boundary the source snapshot already excludes", "updates to external approval records preserve source freshness", "one changed byte in an included contract or source makes the receipt stale", "receipt edits change the digest the manifest must name"]
   },
   "flowchart": {
+    "storage": ["manifest"],
     "manifest": ["syntax_and_binding", "semantic_review", "execution_evidence", "owner_acceptance"],
     "syntax_and_binding": ["report"],
     "semantic_review": ["report"],

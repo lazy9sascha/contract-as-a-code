@@ -2,7 +2,7 @@ use caac::{author, checker};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac review-check MANIFEST [--root DIR]\n  caac evidence <run|check> BINDING --out DIR [--root DIR]\n  caac gate check --manifest FILE --evidence-run DIR [--root DIR]\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac compare-observations --before FILE --after FILE\n  caac --help";
+const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac review-check MANIFEST [--root DIR]\n  caac evidence <run|check> BINDING --out DIR [--root DIR]\n  caac gate check --manifest FILE --evidence-run DIR [--root DIR]\n  caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]\n  caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac compare-observations --before FILE --after FILE\n  caac --help";
 
 pub fn run<I>(args: I) -> i32
 where
@@ -28,6 +28,7 @@ where
         "review-check" => run_review_check(rest),
         "evidence" => run_execution_evidence(rest),
         "gate" => run_acceptance_gate(rest),
+        "admit" => run_admission(rest),
         "check" | "lint" => run_check(command, rest),
         "mcp" => run_mcp(rest),
         "baseline" => run_baseline(rest),
@@ -130,6 +131,107 @@ fn run_acceptance_gate(args: &[String]) -> i32 {
         );
     }
     match caac::acceptance_gate::check(Path::new(root), Path::new(manifest), Path::new(evidence)) {
+        Ok(report) => {
+            let exit = report.exit_code();
+            print_json(&report);
+            exit
+        }
+        Err(error) => {
+            eprintln!("ERROR: {error}");
+            2
+        }
+    }
+}
+
+fn run_admission(args: &[String]) -> i32 {
+    use caac::admission::{self, State};
+    use std::collections::BTreeMap;
+
+    let usage = "Usage: caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]\n       caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]";
+    let Some((command, options)) = args.split_first() else {
+        return argument_error("Expected admit check or admit journal", usage);
+    };
+    if matches!(command.as_str(), "--help" | "-h") && options.is_empty() {
+        println!("{usage}");
+        return 0;
+    }
+    let allowed: &[&str] = match command.as_str() {
+        "check" => &[
+            "--request",
+            "--manifest",
+            "--evidence-run",
+            "--journal",
+            "--root",
+        ],
+        "journal" => &[
+            "--journal",
+            "--action-id",
+            "--state",
+            "--basis-sha256",
+            "--note",
+        ],
+        _ => return argument_error("Expected admit check or admit journal", usage),
+    };
+    if matches!(options, [help] if matches!(help.as_str(), "--help" | "-h")) {
+        println!("{usage}");
+        return 0;
+    }
+    let mut values = BTreeMap::new();
+    for option in options.chunks(2) {
+        let [flag, value] = option else {
+            return argument_error("Each admission option needs a value", usage);
+        };
+        let flag = flag.as_str();
+        if value.is_empty() && flag != "--note" {
+            return argument_error("Admission options need nonempty values", usage);
+        }
+        if !allowed.contains(&flag) || values.insert(flag, value.as_str()).is_some() {
+            return argument_error("Unknown or duplicate admission option", usage);
+        }
+    }
+    let path = |flag| values.get(flag).map(Path::new);
+    let result = match command.as_str() {
+        "check" => {
+            let (Some(request), Some(manifest), Some(evidence_run)) = (
+                path("--request"),
+                path("--manifest"),
+                path("--evidence-run"),
+            ) else {
+                return argument_error("Provide a request, manifest, and evidence run", usage);
+            };
+            admission::check(
+                path("--root").unwrap_or(Path::new(".")),
+                request,
+                manifest,
+                evidence_run,
+                path("--journal"),
+            )
+        }
+        _ => {
+            let (Some(journal), Some(&action_id), Some(&state), Some(&basis)) = (
+                path("--journal"),
+                values.get("--action-id"),
+                values.get("--state"),
+                values.get("--basis-sha256"),
+            ) else {
+                return argument_error(
+                    "Provide a journal, action ID, state, and basis SHA-256",
+                    usage,
+                );
+            };
+            let Some(state) = State::parse(state) else {
+                return argument_error("Use state admitted, uncertain, or completed", usage);
+            };
+            admission::record(
+                journal,
+                action_id,
+                state,
+                basis,
+                values.get("--note").copied(),
+            )
+        }
+    };
+    match result {
         Ok(report) => {
             let exit = report.exit_code();
             print_json(&report);

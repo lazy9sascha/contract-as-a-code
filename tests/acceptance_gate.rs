@@ -1,69 +1,16 @@
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Output,
-};
+use std::{fs, path::Path, process::Output};
 
-#[path = "support/fixture_command.rs"]
-mod commands;
-use commands::fixture_command;
+#[path = "support/batch_basis.rs"]
+mod batch_basis;
+use batch_basis::{CONTRACT, RECEIPT, digest, evidence, fixture_command, manifest, start};
 
-const CONTRACT: &str = "examples/batch-division.md";
-const BINDING: &str = "batch-gate-evidence.json";
-const RECEIPT: &str = "receipt.json";
 const GATES: [&str; 4] = [
     "syntax_and_binding",
     "semantic_review",
     "execution_evidence",
     "owner_acceptance",
 ];
-
-fn write(root: &Path, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
-    let path = root.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, content).unwrap();
-    path
-}
-
-fn binding() -> Value {
-    json!({
-        "contract": CONTRACT,
-        "clause": "BATCH-006",
-        "clause_text": "`BatchProcessor` must continue with the next item after an `Error` result.",
-        "case": "Continue after error",
-        "input": "`[(1, 0), (9, 2)]`",
-        "expected": "`Completed([Error(ZeroDivisor), Ok(4)])`",
-        "test_file": "tests/batch.rs",
-        "target": "batch",
-        "test": "batch_006_continues_after_zero_divisor"
-    })
-}
-
-fn digest(path: &Path) -> String {
-    Sha256::digest(fs::read(path).unwrap())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn manifest(contract_sha256: &str, receipt_sha256: &str) -> Value {
-    let binding = binding();
-    json!({
-        "format": "caac-acceptance-gate-v1",
-        "contract": binding["contract"],
-        "contract_sha256": contract_sha256,
-        "scope": "Only the batch continuation case",
-        "clause": binding["clause"],
-        "clause_text": binding["clause_text"],
-        "case": binding["case"],
-        "input": binding["input"],
-        "expected": binding["expected"],
-        "review": {"author": "Mina", "reviewer": "Hana", "verdict": "accepted", "open_findings": 0, "contract_sha256": contract_sha256},
-        "acceptance": {"owner": "Project owner", "status": "accepted", "contract_sha256": contract_sha256, "evidence_binding": BINDING, "evidence_receipt_sha256": receipt_sha256}
-    })
-}
 
 fn gate(root: &Path, out: &Path, manifest_path: &Path, manifest: &Value) -> Output {
     fs::write(manifest_path, serde_json::to_vec_pretty(manifest).unwrap()).unwrap();
@@ -121,64 +68,12 @@ fn has_code(report: &Value, gate: &str, code: &str) {
     );
 }
 
-fn prepare_batch(root: &Path) {
-    write(
-        root,
-        "Cargo.toml",
-        "[package]\nname = \"caac\"\nversion = \"0.11.0\"\nedition = \"2024\"\n\n[dependencies]\nserde_json = \"=1.0.154\"\n",
-    );
-    write(root, "src/lib.rs", "pub mod batch;\n");
-    write(root, "src/batch.rs", include_bytes!("../src/batch.rs"));
-    write(root, "tests/batch.rs", include_bytes!("batch.rs"));
-    write(
-        root,
-        CONTRACT,
-        include_bytes!("../examples/batch-division.md"),
-    );
-    write(
-        root,
-        "examples/batch-006-evidence.json",
-        include_bytes!("../examples/batch-006-evidence.json"),
-    );
-    write(
-        root,
-        "examples/div-002-evidence.json",
-        include_bytes!("../examples/div-002-evidence.json"),
-    );
-    write(root, BINDING, serde_json::to_vec(&binding()).unwrap());
-    let lockfile = fixture_command("cargo")
-        .current_dir(root)
-        .args(["generate-lockfile", "--offline"])
-        .output()
-        .unwrap();
-    assert!(lockfile.status.success(), "{lockfile:?}");
-    for args in [&["init", "-q", "--template="][..], &["add", "."][..]] {
-        let git = fixture_command("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(git.status.success(), "{git:?}");
-    }
-}
-
 #[test]
 fn batch_acceptance_checks_each_gate_against_a_real_receipt() {
     let temporary = tempfile::tempdir().unwrap();
-    let root = temporary.path().join("source");
-    let out = temporary.path().join("run");
+    let (root, out, baseline) = start(temporary.path());
     let manifest_path = temporary.path().join("acceptance.json");
-    prepare_batch(&root);
-    let run = fixture_command(env!("CARGO_BIN_EXE_caac"))
-        .args(["evidence", "run", BINDING, "--out"])
-        .arg(&out)
-        .arg("--root")
-        .arg(&root)
-        .output()
-        .unwrap();
-    assert!(run.status.success(), "{run:?}");
     let receipt = out.join(RECEIPT);
-    let baseline = manifest(&digest(&root.join(CONTRACT)), &digest(&receipt));
     let check = |manifest: &Value| gate(&root, &out, &manifest_path, manifest);
     expect(check(&baseline), &[]);
 
@@ -325,4 +220,40 @@ fn acceptance_input_errors_exit_two_without_a_gate_report() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unknown field"));
+}
+
+#[test]
+fn editing_approval_outside_checkout_keeps_evidence_current() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, out, mut approval) = start(temporary.path());
+    let manifest_path = temporary.path().join("acceptance.json");
+    assert!(!manifest_path.exists());
+
+    let freshness = |expected: &str| {
+        let output = evidence("check", &root, &out);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["freshness"], expected, "{output:?}");
+        assert_eq!(output.status.code(), Some(i32::from(expected == "stale")));
+        report
+    };
+    freshness("current");
+    expect(gate(&root, &out, &manifest_path, &approval), &[]);
+    freshness("current");
+    let original_approval = fs::read(&manifest_path).unwrap();
+    approval["scope"] = json!("Review copy of the same accepted batch case");
+    expect(gate(&root, &out, &manifest_path, &approval), &[]);
+    assert_ne!(fs::read(&manifest_path).unwrap(), original_approval);
+    freshness("current");
+
+    for name in [CONTRACT, "src/batch.rs"] {
+        let path = root.join(name);
+        let original = fs::read(&path).unwrap();
+        let mut modified = original.clone();
+        modified[0] ^= 1;
+        fs::write(&path, modified).unwrap();
+        let report = freshness("stale");
+        assert_eq!(report["changed_paths"], json!([name]));
+        fs::write(&path, original).unwrap();
+        freshness("current");
+    }
 }

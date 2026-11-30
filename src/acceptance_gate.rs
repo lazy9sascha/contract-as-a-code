@@ -63,6 +63,8 @@ impl Gate {
 
 #[derive(Serialize)]
 pub struct Report {
+    #[serde(skip)]
+    pub(crate) manifest_sha256: String,
     overall: &'static str,
     contract: String,
     contract_sha256: String,
@@ -73,6 +75,13 @@ pub struct Report {
     semantic_review: Gate,
     execution_evidence: Gate,
     owner_acceptance: Gate,
+}
+
+pub(crate) fn valid_sha256(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl Report {
@@ -134,11 +143,7 @@ impl Manifest {
                 &self.acceptance.evidence_receipt_sha256,
             ),
         ] {
-            if hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            {
+            if !valid_sha256(hash) {
                 return Err(format!("Use a lowercase SHA-256 digest for {field}"));
             }
         }
@@ -350,6 +355,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
         "blocked"
     };
     Ok(Report {
+        manifest_sha256: digest(&bytes),
         overall,
         contract: manifest.contract,
         contract_sha256: manifest.contract_sha256,

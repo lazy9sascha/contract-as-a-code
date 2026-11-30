@@ -1,0 +1,54 @@
+{
+  "title": "Admit one bounded action",
+  "commands": {
+    "check": "caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]",
+    "journal": "caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]"
+  },
+  "request": {
+    "format": "caac-admission-request-v1",
+    "required": ["format", "action_id", "actor", "target_paths", "allowed_targets", "requested_scope", "accepted_scope"],
+    "optional": ["parent_scope"],
+    "example": {
+      "format": "caac-admission-request-v1",
+      "action_id": "batch-maintenance-42",
+      "actor": "batch maintainer",
+      "target_paths": ["src/batch.rs"],
+      "allowed_targets": ["src/batch.rs", "tests/batch.rs"],
+      "requested_scope": ["edit-code"],
+      "accepted_scope": ["edit-code", "edit-tests"],
+      "parent_scope": ["edit-code"]
+    }
+  },
+  "journal": {
+    "format": "caac-admission-journal-v1",
+    "entry_fields": ["action_id", "state", "basis_sha256", "note"],
+    "transitions": {
+      "no_record": ["admitted"],
+      "admitted": ["uncertain", "completed"],
+      "uncertain": ["completed"],
+      "completed": []
+    }
+  },
+  "feature_map": {
+    "accepted_basis": ["pass all four acceptance checks", "use the exact acceptance manifest SHA-256"],
+    "allowed_targets": ["use exact repository-relative target paths", "reject paths that escape the checkout or use symbolic links"],
+    "scope": ["stay within the accepted scope", "stay within the parent scope when provided"],
+    "journal": ["block duplicate action IDs", "serialize updates with a companion lock", "replace the journal atomically", "preserve transition history and the initial basis digest"]
+  },
+  "flowchart": {
+    "request": ["accepted_basis"],
+    "accepted_basis": ["allowed_targets", "blocked"],
+    "allowed_targets": ["scope", "blocked"],
+    "scope": ["journal", "blocked"],
+    "journal": ["admitted", "blocked"],
+    "admitted": ["record_admitted"],
+    "record_admitted": ["record_uncertain", "record_completed"],
+    "record_uncertain": ["record_completed"]
+  },
+  "exit_codes": {
+    "0": "JSON. Admission or journal update succeeded.",
+    "1": "JSON. Admission or journal update was blocked.",
+    "2": "Stderr. Argument, schema, path, or file access error."
+  },
+  "guide": "admission.md"
+}

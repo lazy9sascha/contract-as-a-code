@@ -10,6 +10,7 @@
 | `semantic_review` | An accepted review names distinct author and reviewer identities after trimming and lowercasing. The review names the selected contract SHA-256 and has no open findings. |
 | `execution_evidence` | The run matches the current binding and the selected contract revision and case. The runner reports a current pass, and the receipt's SHA-256 matches the accepted value. |
 | `owner_acceptance` | A named owner records `accepted` for the selected contract SHA-256. |
+| Storage | Keep approval and execution records outside the source snapshot so updates to these records preserve evidence freshness. |
 
 Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
 
@@ -19,6 +20,8 @@ Each check returns its own status and diagnostics. A check can pass while anothe
 2. Run the bound case and keep the output outside the checkout. Use `caac evidence run caac-evidence.json --out /tmp/caac-run`.
 3. Obtain a semantic review and owner acceptance for the exact contract revision. Record the contract and receipt SHA-256 values with `shasum -a 256` or `sha256sum`.
 4. Save the manifest outside the checkout. Include the evidence binding as a repository-relative path.
+
+Keep the approval manifest and execution receipt outside the checkout or inside a boundary the source snapshot already excludes. Changes to external approval records preserve source freshness. A change to one byte of an included contract or source file makes the old receipt stale. Changing the receipt itself changes the digest the manifest must name.
 
 Replace the example digests with the measured values. The manifest, review, and acceptance must use the same contract digest.
 
@@ -70,7 +73,8 @@ The gate checks caller-supplied review and approval records. Identity authentica
 
 ```mermaid
 flowchart LR
-    Manifest["Read the manifest"] --> Syntax["Check syntax and binding"]
+    Storage["Store approval and receipt outside the source snapshot"] --> Manifest["Read the manifest"]
+    Manifest --> Syntax["Check syntax and binding"]
     Manifest --> Review["Check semantic review"]
     Manifest --> Evidence["Check execution evidence"]
     Manifest --> Owner["Check owner acceptance"]
