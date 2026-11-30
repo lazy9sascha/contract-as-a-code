@@ -73,6 +73,7 @@ fn root_help_and_argument_errors_share_command_usage() {
     let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
     assert_eq!(usage, error_usage);
     assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
+    assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
 
     for command in [
         "sync",
@@ -81,6 +82,7 @@ fn root_help_and_argument_errors_share_command_usage() {
         "mcp",
         "review-check",
         "evidence",
+        "gate",
     ] {
         assert_eq!(
             usage

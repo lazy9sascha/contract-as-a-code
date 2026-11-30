@@ -1,3 +1,4 @@
+pub mod acceptance_gate;
 pub mod author;
 pub mod batch;
 pub mod candidate;

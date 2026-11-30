@@ -1,0 +1,29 @@
+{
+  "title": "Check acceptance for a contract revision",
+  "command": "caac gate check --manifest FILE --evidence-run DIR [--root DIR]",
+  "format": "caac-acceptance-gate-v1",
+  "required": {
+    "manifest": ["format", "contract", "contract_sha256", "scope", "clause", "clause_text", "case", "input", "expected", "review", "acceptance"],
+    "review": ["author", "reviewer", "verdict", "open_findings", "contract_sha256"],
+    "acceptance": ["owner", "status", "contract_sha256", "evidence_binding", "evidence_receipt_sha256"]
+  },
+  "feature_map": {
+    "syntax_and_binding": ["contract digest matches", "exact clause and case pass lint"],
+    "semantic_review": ["same revision", "nonblank distinct identities after trimming and lowercasing", "accepted review", "zero open findings"],
+    "execution_evidence": ["current passing execution", "binding and case match", "contract digest matches", "receipt digest matches"],
+    "owner_acceptance": ["nonblank owner", "accepted status", "same revision"]
+  },
+  "flowchart": {
+    "manifest": ["syntax_and_binding", "semantic_review", "execution_evidence", "owner_acceptance"],
+    "syntax_and_binding": ["report"],
+    "semantic_review": ["report"],
+    "execution_evidence": ["report"],
+    "owner_acceptance": ["report"]
+  },
+  "exit_codes": {
+    "0": "JSON. All four checks pass.",
+    "1": "JSON. One or more checks block.",
+    "2": "Stderr. Argument or input error."
+  },
+  "guide": "acceptance-gate.md"
+}

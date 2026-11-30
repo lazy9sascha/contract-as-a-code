@@ -17,15 +17,15 @@ pub enum Action {
     Check,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Binding {
-    contract: String,
-    clause: String,
-    clause_text: String,
-    case: String,
-    input: String,
-    expected: String,
+pub(crate) struct Binding {
+    pub(crate) contract: String,
+    pub(crate) clause: String,
+    pub(crate) clause_text: String,
+    pub(crate) case: String,
+    pub(crate) input: String,
+    pub(crate) expected: String,
     test_file: String,
     target: String,
     test: String,
@@ -33,7 +33,7 @@ struct Binding {
     observation: Option<ObservationFormat>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum ObservationFormat {
     Json,
@@ -107,9 +107,36 @@ impl Report {
             _ => 1,
         }
     }
+
+    pub(crate) fn is_stale(&self) -> bool {
+        self.freshness == "stale"
+    }
+
+    pub(crate) fn test_passed(&self) -> bool {
+        self.result == ResultKind::Passed
+    }
 }
 
-fn path_inside(path: &str) -> Result<&Path, String> {
+pub(crate) struct CheckedReceipt {
+    pub(crate) report: Report,
+    pub(crate) sha256: String,
+    pub(crate) binding: Binding,
+    pub(crate) contract_sha256: Option<String>,
+    pub(crate) binding_sha256: Option<String>,
+}
+
+pub(crate) enum CheckError {
+    WrongBinding,
+    Input(String),
+}
+
+impl From<String> for CheckError {
+    fn from(error: String) -> Self {
+        Self::Input(error)
+    }
+}
+
+pub(crate) fn path_inside(path: &str) -> Result<&Path, String> {
     let name = Path::new(path);
     if path.is_empty()
         || path
@@ -318,9 +345,24 @@ fn snapshot(root: &Path, destination: Option<&Path>) -> Result<Snapshot, String>
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
-    let bytes =
-        read_regular(path, FILE_LIMIT).map_err(|error| format!("{}: {error}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))
+    let bytes = read_input(path)?;
+    parse_json(path, &bytes)
+}
+
+fn read_input(path: &Path) -> Result<Vec<u8>, String> {
+    read_regular(path, FILE_LIMIT).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn parse_json<T: for<'de> Deserialize<'de>>(path: &Path, bytes: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+pub(crate) fn read_binding(path: &Path) -> Result<(Binding, String), String> {
+    let bytes = read_input(path)?;
+    let binding: Binding = parse_json(path, &bytes)?;
+    path_inside(&binding.contract)?;
+    path_inside(&binding.test_file)?;
+    Ok((binding, digest(&bytes)))
 }
 
 fn assess_test(test: &str, exit_status: Option<i32>, stdout: &[u8]) -> Result<ResultKind, String> {
@@ -561,24 +603,62 @@ fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
     })
 }
 
+fn checkout_selection<'a>(
+    root: &Path,
+    binding_path: &'a str,
+) -> Result<(PathBuf, &'a Path), String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let binding_file = path_inside(binding_path)?;
+    if git(&root, &["rev-parse", "--show-prefix"])? != b"\n" {
+        return Err("Set --root to the Git checkout root".into());
+    }
+    Ok((root, binding_file))
+}
+
+fn regular_revision(receipt: &Receipt, path: &str) -> Option<String> {
+    receipt
+        .revisions
+        .get(path)
+        .filter(|revision| !revision.symlink && revision.gitlink.is_none())
+        .map(|revision| revision.sha256.clone())
+}
+
+pub(crate) fn check(
+    root: &Path,
+    binding_path: &str,
+    out: &Path,
+) -> Result<Option<CheckedReceipt>, CheckError> {
+    let (root, _) = checkout_selection(root, binding_path)?;
+    let path = out.join("receipt.json");
+    if !path.try_exists().map_err(|error| error.to_string())? {
+        return Ok(None);
+    }
+    let bytes = read_input(&path)?;
+    let receipt: Receipt = parse_json(&path, &bytes)?;
+    if receipt.binding_path != binding_path {
+        return Err(CheckError::WrongBinding);
+    }
+    verify_receipt(out, &receipt)?;
+    let checked = CheckedReceipt {
+        sha256: digest(&bytes),
+        binding: receipt.binding.clone(),
+        contract_sha256: regular_revision(&receipt, &receipt.binding.contract),
+        binding_sha256: regular_revision(&receipt, binding_path),
+        report: report(&root, receipt)?,
+    };
+    Ok(Some(checked))
+}
+
 pub fn execute(
     action: Action,
     root: &Path,
     binding_path: &str,
     out: &Path,
 ) -> Result<Report, String> {
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let binding_file = path_inside(binding_path)?;
-    if git(&root, &["rev-parse", "--show-prefix"])? != b"\n" {
-        return Err("Set --root to the Git checkout root".into());
-    }
-    let receipt_path = out.join("receipt.json");
     if matches!(action, Action::Check) {
-        if !receipt_path
-            .try_exists()
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(Report {
+        return match check(root, binding_path, out) {
+            Ok(Some(checked)) => Ok(checked.report),
+            Ok(None) => Ok(Report {
                 clause: None,
                 test: None,
                 result: ResultKind::NotRun,
@@ -587,16 +667,16 @@ pub fn execute(
                 changed_paths: Vec::new(),
                 reason: Some("No execution receipt has been published".into()),
                 observation: None,
-            });
-        }
-        let receipt: Receipt = read_json(&receipt_path)?;
-        if receipt.binding_path != binding_path {
-            return Err("Receipt was created for a different binding path".into());
-        }
-        verify_receipt(out, &receipt)?;
-        return report(&root, receipt);
+            }),
+            Err(CheckError::WrongBinding) => {
+                Err("Receipt was created for a different binding path".into())
+            }
+            Err(CheckError::Input(error)) => Err(error),
+        };
     }
 
+    let (root, binding_file) = checkout_selection(root, binding_path)?;
+    let receipt_path = out.join("receipt.json");
     let out = std::path::absolute(out).map_err(|error| error.to_string())?;
     let out_parent = out
         .parent()
