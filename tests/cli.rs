@@ -75,6 +75,7 @@ fn root_help_and_argument_errors_share_command_usage() {
     assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
     assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
     assert!(usage.contains("caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]"));
+    assert!(usage.contains("caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]"));
     assert!(usage.contains("caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]"));
 
     for command in [

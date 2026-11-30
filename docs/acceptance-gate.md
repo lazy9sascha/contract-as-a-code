@@ -10,6 +10,7 @@
 | `semantic_review` | An accepted review names distinct author and reviewer identities after trimming and lowercasing. The review names the selected contract SHA-256 and has no open findings. |
 | `execution_evidence` | The run matches the current binding and the selected contract revision and case. The runner reports a current pass, and the receipt's SHA-256 matches the accepted value. |
 | `owner_acceptance` | A named owner records `accepted` for the selected contract SHA-256. |
+| Admission policy | The acceptance block lists exact allowed targets and scope. The gate rejects empty lists, blank scope entries, and paths outside the checkout or through symbolic links. |
 | Storage | Keep approval and execution records outside the source snapshot so updates to these records preserve evidence freshness. |
 
 Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
@@ -19,7 +20,7 @@ Each check returns its own status and diagnostics. A check can pass while anothe
 1. Create a Cargo evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test)
 2. Run the bound case and keep the output outside the checkout. Use `caac evidence run caac-evidence.json --out /tmp/caac-run`.
 3. Obtain a semantic review and owner acceptance for the exact contract revision. Record the contract and receipt SHA-256 values with `shasum -a 256` or `sha256sum`.
-4. Save the manifest outside the checkout. Include the evidence binding as a repository-relative path.
+4. Set `acceptance.allowed_targets` and `acceptance.accepted_scope` to the owner's approved paths and scope. Save the manifest outside the checkout. Include the evidence binding as a repository-relative path.
 
 Keep the approval manifest and execution receipt outside the checkout or inside a boundary the source snapshot already excludes. Changes to external approval records preserve source freshness. A change to one byte of an included contract or source file makes the old receipt stale. Changing the receipt itself changes the digest the manifest must name.
 
@@ -48,7 +49,9 @@ Replace the example digests with the measured values. The manifest, review, and 
     "status": "accepted",
     "contract_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "evidence_binding": "caac-evidence.json",
-    "evidence_receipt_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    "evidence_receipt_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "allowed_targets": ["src/batch.rs", "tests/batch.rs"],
+    "accepted_scope": ["edit-code", "edit-tests"]
   }
 }
 ```
@@ -59,7 +62,7 @@ Replace the example digests with the measured values. The manifest, review, and 
 caac gate check --manifest /tmp/acceptance.json --evidence-run /tmp/caac-run --root .
 ```
 
-The default checkout root is the current directory. A valid manifest requires nonblank scope and lowercase SHA-256 digests. Unknown fields are input errors, including in the review and acceptance objects.
+The default checkout root is the current directory. A valid manifest requires nonblank scope and lowercase SHA-256 digests. Unknown fields are input errors, including in the review and acceptance objects. Have the owner add both required policy fields to older manifests before reuse.
 
 | Exit | Result |
 | --- | --- |
@@ -67,17 +70,19 @@ The default checkout root is the current directory. A valid manifest requires no
 | `1` | JSON reports `overall: blocked`. Each failed check has diagnostics such as `same-author-reviewer`, `evidence-stale`, or `owner-not-accepted`. |
 | `2` | The error goes to stderr. Check the arguments, input format, paths, and file access. |
 
-The gate checks caller-supplied review and approval records. Identity authentication and admission policy are separate from this consistency check.
+Use a trusted runner to select the owner-controlled manifest and protect it from request authors. The gate checks the records and policy in that file. The runner authenticates the owner and supplies the manifest path. [Admission workflow](admission.md)
 
 ## Flowchart
 
 ```mermaid
 flowchart LR
-    Storage["Store approval and receipt outside the source snapshot"] --> Manifest["Read the manifest"]
-    Manifest --> Syntax["Check syntax and binding"]
-    Manifest --> Review["Check semantic review"]
-    Manifest --> Evidence["Check execution evidence"]
-    Manifest --> Owner["Check owner acceptance"]
+    Storage["Store approval and receipt outside the source snapshot"] --> Manifest["Read the owner manifest"]
+    Manifest --> Policy["Validate allowed targets and scope"]
+    Policy --> InputError["Reject invalid policy"]
+    Policy --> Syntax["Check syntax and binding"]
+    Policy --> Review["Check semantic review"]
+    Policy --> Evidence["Check execution evidence"]
+    Policy --> Owner["Check owner acceptance"]
     Syntax --> Report["Report all four checks and the overall result"]
     Review --> Report
     Evidence --> Report
