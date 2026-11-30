@@ -55,7 +55,13 @@ pub fn manifest(contract_sha256: &str, receipt_sha256: &str) -> Value {
         "input": binding["input"],
         "expected": binding["expected"],
         "review": {"author": "Mina", "reviewer": "Hana", "verdict": "accepted", "open_findings": 0, "contract_sha256": contract_sha256},
-        "acceptance": {"owner": "Project owner", "status": "accepted", "contract_sha256": contract_sha256, "evidence_binding": BINDING, "evidence_receipt_sha256": receipt_sha256}
+        "acceptance": {
+            "owner": "Project owner", "status": "accepted",
+            "contract_sha256": contract_sha256, "evidence_binding": BINDING,
+            "evidence_receipt_sha256": receipt_sha256,
+            "allowed_targets": ["src/batch.rs", "tests/batch.rs"],
+            "accepted_scope": ["edit-code", "edit-tests"]
+        }
     })
 }
 

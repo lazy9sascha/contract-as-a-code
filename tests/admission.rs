@@ -49,6 +49,35 @@ fn journal(path: &Path, action: &str, state: &str, basis: &str) -> Command {
     command
 }
 
+fn request() -> Value {
+    json!({
+        "format": "caac-admission-request-v1",
+        "action_id": ACTION,
+        "actor": "batch maintainer",
+        "target_paths": ["src/batch.rs"],
+        "requested_scope": ["edit-code"],
+        "parent_scope": ["edit-code"]
+    })
+}
+
+fn admit_args<'a>(
+    action: &'a str,
+    request: &'a Path,
+    manifest: &'a Path,
+    out: &'a Path,
+) -> [&'a std::ffi::OsStr; 8] {
+    [
+        "admit".as_ref(),
+        action.as_ref(),
+        "--request".as_ref(),
+        request.as_os_str(),
+        "--manifest".as_ref(),
+        manifest.as_os_str(),
+        "--evidence-run".as_ref(),
+        out.as_os_str(),
+    ]
+}
+
 #[test]
 fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
     let temporary = tempfile::tempdir().unwrap();
@@ -58,26 +87,11 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
     let journal_path = temporary.path().join("journal.json");
     fs::write(&approval_path, serde_json::to_vec(&approval).unwrap()).unwrap();
     let basis = digest(&approval_path);
-    let baseline = json!({
-        "format": "caac-admission-request-v1",
-        "action_id": ACTION,
-        "actor": "batch maintainer",
-        "target_paths": ["src/batch.rs"],
-        "allowed_targets": ["src/batch.rs", "tests/batch.rs"],
-        "requested_scope": ["edit-code"],
-        "accepted_scope": ["edit-code", "edit-tests"],
-        "parent_scope": ["edit-code"]
-    });
+    let baseline = request();
     let check = |request: &Value, with_journal: bool| {
         fs::write(&request_path, serde_json::to_vec(request).unwrap()).unwrap();
         let mut command = caac();
-        command
-            .args(["admit", "check", "--request"])
-            .arg(&request_path)
-            .arg("--manifest")
-            .arg(&approval_path)
-            .arg("--evidence-run")
-            .arg(&out);
+        command.args(admit_args("check", &request_path, &approval_path, &out));
         if with_journal {
             command
                 .arg("--journal")
@@ -113,6 +127,14 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
     approval["acceptance"]["status"] = json!("pending");
     fs::write(&approval_path, serde_json::to_vec(&approval).unwrap()).unwrap();
     blocked(&baseline, "basis-not-accepted");
+    approval["acceptance"]["status"] = json!("accepted");
+    approval["acceptance"]["allowed_targets"] = json!(["src"]);
+    fs::write(&approval_path, serde_json::to_vec(&approval).unwrap()).unwrap();
+    blocked(&baseline, "out-of-scope-target");
+    approval["acceptance"]["allowed_targets"] = json!(["src/batch.rs"]);
+    approval["acceptance"]["accepted_scope"] = json!(["edit-tests"]);
+    fs::write(&approval_path, serde_json::to_vec(&approval).unwrap()).unwrap();
+    blocked(&baseline, "scope-expansion-denied");
     fs::write(&approval_path, approved_bytes).unwrap();
 
     for (key, value, code) in [
@@ -121,15 +143,9 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
             json!(["src/batch.rs", "Cargo.toml"]),
             "out-of-scope-target",
         ),
-        ("allowed_targets", json!(["src"]), "out-of-scope-target"),
         (
             "requested_scope",
             json!(["edit-code", "edit-tests"]),
-            "scope-expansion-denied",
-        ),
-        (
-            "accepted_scope",
-            json!(["edit-tests"]),
             "scope-expansion-denied",
         ),
     ] {
@@ -154,16 +170,6 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
         let mut request = baseline.clone();
         request[key] = value;
         input_error(check(&request, true), message);
-    }
-    #[cfg(unix)]
-    {
-        fs::create_dir_all(root.join(".git/info")).unwrap();
-        fs::write(root.join(".git/info/exclude"), "linked-target\n").unwrap();
-        std::os::unix::fs::symlink(temporary.path(), root.join("linked-target")).unwrap();
-        let mut linked = baseline.clone();
-        linked["target_paths"] = json!(["linked-target/new-file"]);
-        linked["allowed_targets"] = json!(["linked-target/new-file"]);
-        input_error(check(&linked, true), "without symbolic links");
     }
     assert!(!journal_path.exists());
 
@@ -192,6 +198,139 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
     record(direct, "admitted");
     record(direct, "completed");
     blocked(&request, "already-completed");
+}
+
+#[test]
+fn caller_cannot_add_owner_policy_to_an_admission_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, out, approval) = start(temp.path());
+    let manifest = temp.path().join("acceptance.json");
+    let request_path = temp.path().join("request.json");
+    let journal = temp.path().join("journal.json");
+    fs::write(&manifest, serde_json::to_vec(&approval).unwrap()).unwrap();
+    for (field, value) in [
+        ("allowed_targets", json!(["Cargo.toml"])),
+        ("accepted_scope", json!(["release"])),
+    ] {
+        let mut request = request();
+        request[field] = value;
+        fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let output = caac()
+            .args(admit_args("enter", &request_path, &manifest, &out))
+            .arg("--root")
+            .arg(&root)
+            .arg("--journal")
+            .arg(&journal)
+            .output()
+            .unwrap();
+        input_error(output, &format!("unknown field `{field}`"));
+    }
+    assert!(!journal.exists());
+}
+
+#[test]
+fn parent_scope_cannot_exceed_owner_policy_even_for_an_allowed_action() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, out, approval) = start(temp.path());
+    let manifest = temp.path().join("acceptance.json");
+    let request_path = temp.path().join("request.json");
+    let journal = temp.path().join("journal.json");
+    fs::write(&manifest, serde_json::to_vec(&approval).unwrap()).unwrap();
+    let mut request = request();
+    let enter = |request: &Value| {
+        fs::write(&request_path, serde_json::to_vec(request).unwrap()).unwrap();
+        caac()
+            .args(admit_args("enter", &request_path, &manifest, &out))
+            .arg("--root")
+            .arg(&root)
+            .arg("--journal")
+            .arg(&journal)
+            .output()
+            .unwrap()
+    };
+    request["parent_scope"] = json!(["edit-code", "release"]);
+    expect(
+        enter(&request),
+        1,
+        "blocked",
+        Some("scope-expansion-denied"),
+    );
+    assert!(!journal.exists());
+    request["parent_scope"] = json!(["edit-code", "edit-tests"]);
+    expect(enter(&request), 0, "admitted", None);
+    assert!(journal.is_file());
+}
+
+#[test]
+fn concurrent_enter_allows_only_the_recorded_caller_to_apply_an_effect() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, out, mut approval) = start(temp.path());
+    let manifest = temp.path().join("acceptance.json");
+    let request_path = temp.path().join("request.json");
+    let journal = temp.path().join("journal.json");
+    let effect = root.join("effect.txt");
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "effect.txt\n").unwrap();
+    approval["acceptance"]["allowed_targets"] = json!(["effect.txt"]);
+    let mut request = request();
+    request["target_paths"] = json!(["effect.txt"]);
+    fs::write(&manifest, serde_json::to_vec(&approval).unwrap()).unwrap();
+    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let args = admit_args("enter", &request_path, &manifest, &out);
+    input_error(
+        caac().args(args).arg("--root").arg(&root).output().unwrap(),
+        "Provide --journal FILE to enter",
+    );
+    let start = || {
+        fixture_command("sh")
+            .args([
+                "-c",
+                r#"
+                effect=$1
+                journal=$2
+                shift 2
+                if "$@"; then
+                    test -s "$journal" && printf 'applied\n' >> "$effect"
+                else
+                    exit "$?"
+                fi
+            "#,
+                "effect-runner",
+            ])
+            .arg(&effect)
+            .arg(&journal)
+            .arg(env!("CARGO_BIN_EXE_caac"))
+            .args(args)
+            .arg("--root")
+            .arg(&root)
+            .arg("--journal")
+            .arg(&journal)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = start();
+    let second = start();
+    let mut attempts = [
+        first.wait_with_output().unwrap(),
+        second.wait_with_output().unwrap(),
+    ];
+    attempts.sort_by_key(|output| output.status.code());
+    let [success, rejected] = attempts;
+    let admitted = expect(success, 0, "admitted", None);
+    expect(rejected, 1, "blocked", Some("already-admitted"));
+    assert_eq!(fs::read_to_string(effect).unwrap(), "applied\n");
+    let record: Value = serde_json::from_slice(&fs::read(journal).unwrap()).unwrap();
+    assert_eq!(
+        record["entries"],
+        json!([{
+            "action_id": ACTION,
+            "state": "admitted",
+            "basis_sha256": admitted["basis_sha256"]
+        }])
+    );
+    assert_eq!(admitted["basis_sha256"], digest(&manifest));
 }
 
 #[test]

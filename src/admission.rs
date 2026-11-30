@@ -23,9 +23,7 @@ struct Request {
     action_id: String,
     actor: String,
     target_paths: Vec<String>,
-    allowed_targets: BTreeSet<String>,
     requested_scope: Vec<String>,
-    accepted_scope: BTreeSet<String>,
     parent_scope: Option<BTreeSet<String>>,
 }
 
@@ -40,22 +38,18 @@ impl Request {
         if request.action_id.trim().is_empty() || request.actor.trim().is_empty() {
             return Err("Provide a nonblank action ID and actor.".into());
         }
-        if request.target_paths.is_empty()
-            || request.requested_scope.is_empty()
-            || request.accepted_scope.is_empty()
-        {
-            return Err("Provide target paths, requested scope, and accepted scope.".into());
+        if request.target_paths.is_empty() || request.requested_scope.is_empty() {
+            return Err("Provide target paths and requested scope.".into());
         }
         if request
             .requested_scope
             .iter()
-            .chain(&request.accepted_scope)
             .chain(request.parent_scope.iter().flatten())
             .any(|scope| scope.trim().is_empty())
         {
             return Err("Use nonblank scope entries.".into());
         }
-        for target in request.target_paths.iter().chain(&request.allowed_targets) {
+        for target in &request.target_paths {
             path_inside(target)?;
         }
         Ok(request)
@@ -67,24 +61,6 @@ impl Request {
             code,
         }
     }
-}
-
-fn check_target(root: &Path, target: &str) -> Result<(), String> {
-    let mut path = root.to_path_buf();
-    for component in Path::new(target).components() {
-        path.push(component);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(format!(
-                    "Use a target path without symbolic links: {target}"
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-            Err(error) => return Err(format!("{}: {error}", path.display())),
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -235,6 +211,11 @@ impl Report {
     }
 }
 
+enum JournalUse<'a> {
+    Inspect(&'a Path),
+    Enter(&'a Path),
+}
+
 pub fn check(
     root: &Path,
     request: &Path,
@@ -242,39 +223,86 @@ pub fn check(
     evidence_run: &Path,
     journal: Option<&Path>,
 ) -> Result<Report, String> {
+    decide(
+        root,
+        request,
+        manifest,
+        evidence_run,
+        journal.map(JournalUse::Inspect),
+    )
+}
+
+pub fn enter(
+    root: &Path,
+    request: &Path,
+    manifest: &Path,
+    evidence_run: &Path,
+    journal: &Path,
+) -> Result<Report, String> {
+    decide(
+        root,
+        request,
+        manifest,
+        evidence_run,
+        Some(JournalUse::Enter(journal)),
+    )
+}
+
+fn decide(
+    root: &Path,
+    request: &Path,
+    manifest: &Path,
+    evidence_run: &Path,
+    journal: Option<JournalUse<'_>>,
+) -> Result<Report, String> {
     let request = Request::read(request)?;
-    let basis = acceptance_gate::check(root, manifest, evidence_run)?;
-    if basis.exit_code() != 0 {
+    let Some(policy) = acceptance_gate::check(root, manifest, evidence_run)?.accepted_policy else {
         return Ok(request.blocked("basis-not-accepted"));
-    }
+    };
     if request
         .target_paths
         .iter()
-        .any(|path| !request.allowed_targets.contains(path))
+        .any(|path| !policy.allowed_targets.contains(path))
     {
         return Ok(request.blocked("out-of-scope-target"));
     }
-    for target in &request.target_paths {
-        check_target(root, target)?;
-    }
-    if request.requested_scope.iter().any(|scope| {
-        !request.accepted_scope.contains(scope)
-            || request
-                .parent_scope
-                .as_ref()
-                .is_some_and(|parent| !parent.contains(scope))
-    }) {
+    if request
+        .requested_scope
+        .iter()
+        .any(|scope| !policy.accepted_scope.contains(scope))
+        || request.parent_scope.as_ref().is_some_and(|parent| {
+            !parent.is_subset(&policy.accepted_scope)
+                || request
+                    .requested_scope
+                    .iter()
+                    .any(|scope| !parent.contains(scope))
+        })
+    {
         return Ok(request.blocked("scope-expansion-denied"));
     }
-    if let Some(path) = journal
-        && let Some(entry) = Journal::read(path)?.latest(&request.action_id)
-    {
-        return Ok(request.blocked(entry.state.reentry_code()));
+    let conflict = match journal {
+        Some(JournalUse::Inspect(path)) => Journal::read(path)?
+            .latest(&request.action_id)
+            .map(|entry| entry.state.reentry_code()),
+        Some(JournalUse::Enter(path)) => update_journal(
+            path,
+            Entry {
+                action_id: request.action_id.clone(),
+                state: State::Admitted,
+                basis_sha256: policy.manifest_sha256.clone(),
+                note: None,
+            },
+            |_, previous| previous.map(|entry| entry.state.reentry_code()),
+        )?,
+        None => None,
+    };
+    if let Some(code) = conflict {
+        return Ok(request.blocked(code));
     }
     Ok(Report::Admitted {
         action_id: request.action_id,
         actor: request.actor,
-        basis_sha256: basis.manifest_sha256,
+        basis_sha256: policy.manifest_sha256,
     })
 }
 
@@ -304,16 +332,11 @@ fn lock_journal(path: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-pub fn record(
+fn update_journal(
     path: &Path,
-    action_id: &str,
-    state: State,
-    basis_sha256: &str,
-    note: Option<&str>,
-) -> Result<Report, String> {
-    if action_id.trim().is_empty() || !valid_sha256(basis_sha256) {
-        return Err("Provide a nonblank action ID and a lowercase basis SHA-256.".into());
-    }
+    entry: Entry,
+    conflict: impl FnOnce(&Entry, Option<&Entry>) -> Option<&'static str>,
+) -> Result<Option<&'static str>, String> {
     let name = path.file_name().ok_or("Provide a journal file path.")?;
     let parent = path
         .parent()
@@ -324,22 +347,38 @@ pub fn record(
     let path = parent.join(name);
     let _lock = lock_journal(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     let mut journal = Journal::read(&path)?;
+    if let Some(code) = conflict(&entry, journal.latest(&entry.action_id)) {
+        return Ok(Some(code));
+    }
+    journal.entries.push(entry);
+    journal
+        .replace(&path, &parent)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(None)
+}
+
+pub fn record(
+    path: &Path,
+    action_id: &str,
+    state: State,
+    basis_sha256: &str,
+    note: Option<&str>,
+) -> Result<Report, String> {
+    if action_id.trim().is_empty() || !valid_sha256(basis_sha256) {
+        return Err("Provide a nonblank action ID and a lowercase basis SHA-256.".into());
+    }
     let entry = Entry {
         action_id: action_id.into(),
         state,
         basis_sha256: basis_sha256.into(),
         note: note.map(str::to_owned),
     };
-    if let Some(code) = entry.rejected_after(journal.latest(action_id)) {
+    if let Some(code) = update_journal(path, entry, Entry::rejected_after)? {
         return Ok(Report::Blocked {
-            action_id: entry.action_id,
+            action_id: action_id.into(),
             code,
         });
     }
-    journal.entries.push(entry);
-    journal
-        .replace(&path, &parent)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(Report::Recorded {
         action_id: action_id.into(),
         state,

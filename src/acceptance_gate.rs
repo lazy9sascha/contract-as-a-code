@@ -1,6 +1,14 @@
-use crate::{candidate::digest, checker, execution_evidence, source_intake::read_regular};
+use crate::{
+    candidate::digest, checker, execution_evidence, execution_evidence::path_inside,
+    source_intake::read_regular,
+};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 const FORMAT: &str = "caac-acceptance-gate-v1";
 const FILE_LIMIT: usize = 1024 * 1024;
@@ -39,6 +47,47 @@ struct Acceptance {
     contract_sha256: String,
     evidence_binding: String,
     evidence_receipt_sha256: String,
+    allowed_targets: BTreeSet<String>,
+    accepted_scope: BTreeSet<String>,
+}
+
+impl Acceptance {
+    fn validate_policy(&self, root: &Path) -> Result<(), String> {
+        if self.allowed_targets.is_empty() {
+            return Err("Provide at least one acceptance.allowed_targets path.".into());
+        }
+        if self.accepted_scope.is_empty()
+            || self
+                .accepted_scope
+                .iter()
+                .any(|scope| scope.trim().is_empty())
+        {
+            return Err("Provide nonblank acceptance.accepted_scope entries.".into());
+        }
+        for target in &self.allowed_targets {
+            let mut path = root.to_path_buf();
+            for component in path_inside(target)?.components() {
+                path.push(component);
+                match fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => {
+                        return Err(format!(
+                            "Use an allowed target without symbolic links: {target}"
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => break,
+                    Err(error) => return Err(format!("{}: {error}", path.display())),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct AcceptedPolicy {
+    pub(crate) manifest_sha256: String,
+    pub(crate) allowed_targets: BTreeSet<String>,
+    pub(crate) accepted_scope: BTreeSet<String>,
 }
 
 #[derive(Serialize)]
@@ -64,7 +113,7 @@ impl Gate {
 #[derive(Serialize)]
 pub struct Report {
     #[serde(skip)]
-    pub(crate) manifest_sha256: String,
+    pub(crate) accepted_policy: Option<AcceptedPolicy>,
     overall: &'static str,
     contract: String,
     contract_sha256: String,
@@ -100,7 +149,7 @@ fn diagnostic(path: &str, code: &str, message: impl Into<String>) -> checker::Di
 }
 
 fn checkout_file(root: &Path, selected: &str) -> Result<PathBuf, String> {
-    let file = root.join(execution_evidence::path_inside(selected)?);
+    let file = root.join(path_inside(selected)?);
     let parent = file.parent().expect("checkout file has a parent");
     let resolved = parent
         .canonicalize()
@@ -331,6 +380,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
     if !root.is_dir() {
         return Err(format!("Provide a checkout directory: {}", root.display()));
     }
+    manifest.acceptance.validate_policy(&root)?;
     if !out.is_dir() {
         return Err(format!(
             "Provide a readable evidence directory: {}",
@@ -341,22 +391,21 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
     let semantic_review = manifest.semantic_review(&selected);
     let execution_evidence = manifest.execution_evidence(&root, out)?;
     let owner_acceptance = manifest.owner_acceptance(&selected);
-    let overall = if [
+    let accepted = [
         &syntax_and_binding,
         &semantic_review,
         &execution_evidence,
         &owner_acceptance,
     ]
     .iter()
-    .all(|gate| gate.status == "passed")
-    {
-        "passed"
-    } else {
-        "blocked"
-    };
+    .all(|gate| gate.status == "passed");
     Ok(Report {
-        manifest_sha256: digest(&bytes),
-        overall,
+        accepted_policy: accepted.then(|| AcceptedPolicy {
+            manifest_sha256: digest(&bytes),
+            allowed_targets: manifest.acceptance.allowed_targets,
+            accepted_scope: manifest.acceptance.accepted_scope,
+        }),
+        overall: if accepted { "passed" } else { "blocked" },
         contract: manifest.contract,
         contract_sha256: manifest.contract_sha256,
         scope: manifest.scope,

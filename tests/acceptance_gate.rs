@@ -203,6 +203,31 @@ fn acceptance_input_errors_exit_two_without_a_gate_report() {
         ("/contract_sha256", json!("ABC"), "lowercase SHA-256"),
         ("/contract", json!("../outside.md"), "repository-relative"),
         ("/contract", json!("unavailable.md"), "unavailable.md"),
+        (
+            "/acceptance/allowed_targets",
+            json!([]),
+            "acceptance.allowed_targets",
+        ),
+        (
+            "/acceptance/allowed_targets",
+            json!(["../outside.rs"]),
+            "repository-relative",
+        ),
+        (
+            "/acceptance/allowed_targets",
+            json!([root.join(CONTRACT)]),
+            "repository-relative",
+        ),
+        (
+            "/acceptance/accepted_scope",
+            json!([]),
+            "acceptance.accepted_scope",
+        ),
+        (
+            "/acceptance/accepted_scope",
+            json!(["edit-code", " \t"]),
+            "acceptance.accepted_scope",
+        ),
     ] {
         let mut changed = baseline.clone();
         *changed.pointer_mut(pointer).unwrap() = value;
@@ -213,6 +238,32 @@ fn acceptance_input_errors_exit_two_without_a_gate_report() {
             String::from_utf8_lossy(&output.stderr).contains(diagnostic),
             "{output:?}"
         );
+    }
+    for field in ["allowed_targets", "accepted_scope"] {
+        let mut incomplete = baseline.clone();
+        incomplete["acceptance"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        let output = gate(root, root, &manifest_path, &incomplete);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(&format!("missing field `{field}`"))
+        );
+    }
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("linked-target")).unwrap();
+        for target in ["linked-target", "linked-target/new-file"] {
+            let mut linked = baseline.clone();
+            linked["acceptance"]["allowed_targets"] = json!([target]);
+            let output = gate(root, root, &manifest_path, &linked);
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("without symbolic links"));
+        }
     }
     let mut unknown = baseline;
     unknown["review"]["unsupported"] = json!(true);
