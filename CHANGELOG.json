@@ -1,0 +1,217 @@
+{
+  "title": "CAAC changelog",
+  "releases": {
+    "0.12.0": {
+      "feature_map": {
+        "CAAC-14": "Use `caac gate check` to check syntax and binding, independent review, current execution evidence, and owner acceptance for an exact contract revision. Store the approval and receipt outside the source snapshot. [Acceptance gate](docs/acceptance-gate.md)",
+        "CAAC-15": "Use `caac admit check` to inspect an action, `caac admit enter` to record admission before its effect, and `caac admit journal` to record recovery. The owner manifest defines the paths and scope. Requests cannot assign their own permissions or expand a delegation. A shared journal admits only one caller per action ID and blocks retries while the effect is uncertain. [Admission and recovery](docs/admission.md)",
+        "CAAC-35": "Use the shared `clap` parser in `collect`, `review-packet`, `review-findings`, and evidence-backed `candidate apply`. Both `--flag value` and `--flag=value` work. The same inputs produced matching artifact bytes before and after the change."
+      },
+      "sections": {
+        "compatibility": [
+          "Add `allowed_targets` and `accepted_scope` to the owner manifest's `acceptance` block. Remove those fields from admission requests."
+        ]
+      },
+      "workflow": [
+        [
+          "review",
+          "gate"
+        ],
+        [
+          "gate",
+          "enter"
+        ],
+        [
+          "enter",
+          "recover"
+        ]
+      ]
+    },
+    "0.11.0": {
+      "sections": {
+        "changes": [
+          "Check clause references, case bindings, and compact layouts with `caac lint`. Use `caac mcp` to lint supplied Markdown through a local MCP connection.",
+          "Use `review-check` to check a saved case and its artifact hashes. Record observed results with `evidence` and block receipts from counting as current when their inputs change.",
+          "Replay continuation after an item error (`BATCH-006`) and negative integer division (`DIV-002`). Check the PigeonMQ resend case against a pinned source revision and detect the loss of the original message in a regression run.",
+          "Inventory a complete Git tree and report changed paths without declared clause links. Use the shared CLI usage in help and argument errors. List `sync` once and include `compare-observations` in both outputs."
+        ]
+      },
+      "notes": [
+        "On 2026-11-30, local verification passed 342 Rust tests and 10 batch replay checks. Remote CI passed `check`, `contract-impact`, and `pigeonmq-contract` for the merged feature set. Exact revision approval and general dependency tracing remain follow-up work. [Verification scope](docs/ROADMAP.md#0110-execution-evidence) · [CI run](https://github.com/lazy9sascha/contract-as-a-code/actions/runs/46327347316)"
+      ]
+    },
+    "0.10.1": {
+      "sections": {
+        "changes": [
+          "Tag the checked commit only after its version and release checks pass. Keep staged and untracked files intact when release checks fail.",
+          "Correct the draft-sizing instructions and release status. Add a public replay for a pinned itoa formatting example.",
+          "Keep candidate fixture hashes stable when Git converts line endings on checkout."
+        ]
+      }
+    },
+    "0.10.0": {
+      "sections": {
+        "changes": [
+          "Create a typed contract draft from structured answers with `caac candidate apply`. Verify the generated review, trace clause and case references, and revise a draft while retaining its provenance.",
+          "Render XS through XL drafts, including typed expression cases in XS and flat S, and write each XL module to its own review file.",
+          "Collect source observations at pinned revisions and keep unresolved requirements visible for review."
+        ]
+      }
+    },
+    "0.9.1": {
+      "date": "2026-11-13",
+      "sections": {
+        "fixed": [
+          "Reject unsupported or unsafe pattern bindings rather than generating misleading output.",
+          "Preserve complete schema data in verified generated artifacts; reject altered metadata, lossy Markdown admission, ambiguous merges and malformed signatures.",
+          "Protect existing files and aliases during artifact publication and sync.",
+          "Preserve interview checkpoints and contract clauses, recheck answers immediately, and share checker decisions with the harness.",
+          "Parse Markdown structure with Comrak to distinguish code, comments, headings and normative text."
+        ],
+        "compatibility": [
+          "Rust library callers must handle `Result<String, String>` from `generate_rust_trait` and `generate_markdown`, and `Result<ContractSchema, String>` from `merge_schemas`. This is a source-incompatible API correction despite the patch version.",
+          "Unsupported inputs that previously produced partial output now fail explicitly. Generated-artifact recovery requires matching metadata and content."
+        ],
+        "scope": [
+          "This patch contains bounded integrity repairs, not source-intake baselines, candidate authoring/interviews, revision manifests or legal-style rendering. Those features remain on the separate 0.10 development line.",
+          "Syntax checks and regression tests do not establish semantic completion, executed contract evidence or owner acceptance. Existing authoring-role and review-gate gaps remain open."
+        ]
+      }
+    },
+    "0.9.0": {
+      "date": "2026-11-13",
+      "sections": {
+        "added": [
+          "`caac pattern list`: list available prepared patterns by family.",
+          "`caac pattern gen <ID> --output <file>`: generate Rust code from a pattern template.",
+          "`src/patterns.rs`: 5 prepared patterns (FLOW-SEQUENCE, VAL-LITERAL, FLOW-BRANCH, FAIL-RETRY, STATE-MACHINE).",
+          "TOOL-066 through TOOL-068: pattern rules."
+        ],
+        "changed": [
+          "Version bumped from 0.8.0 to 0.9.0."
+        ]
+      }
+    },
+    "0.8.0": {
+      "date": "2026-11-13",
+      "sections": {
+        "added": [
+          "`caac run` command: contract completion loop (check → interview → repair → re-check).",
+          "`--max-iterations` and `--source` flags for the harness.",
+          "`src/harness.rs`: upper controller combining check, interview, and watch.",
+          "TOOL-061 through TOOL-064: harness rules."
+        ],
+        "changed": [
+          "Version bumped from 0.7.0 to 0.8.0."
+        ]
+      }
+    },
+    "0.7.0": {
+      "date": "2026-11-13",
+      "sections": {
+        "added": [
+          "`caac interview --suggest [--source FILE]`: heuristic suggestions for open decisions.",
+          "`src/suggest.rs`: keyword-based suggestion engine reading source code.",
+          "TOOL-057 through TOOL-060: suggest rules."
+        ],
+        "changed": [
+          "Version bumped from 0.6.0 to 0.7.0."
+        ]
+      }
+    },
+    "0.6.0": {
+      "date": "2026-11-12",
+      "sections": {
+        "added": [
+          "`caac extract <source.rs> --output <schema.json>`: extract contract schema from Rust source.",
+          "`caac parse` improvements: round-trip with `caac md` verified.",
+          "Bidirectional conversion: schema ↔ Markdown ↔ Rust trait.",
+          "TOOL-051 through TOOL-056: parse and extract rules."
+        ],
+        "changed": [
+          "Version bumped from 0.5.0 to 0.6.0."
+        ],
+        "known_limitations": [
+          "Cases and terms are contract-only; not recoverable from code extraction.",
+          "Type mapping between contract and Rust types is basic."
+        ]
+      }
+    },
+    "0.5.0": {
+      "date": "2026-11-12",
+      "sections": {
+        "added": [
+          "Contract schema (JSON) as machine-readable contract format.",
+          "`caac gen <schema.json> --output <file.rs>`: generate Rust trait from schema.",
+          "`caac md <schema.json> --output <file.md>`: generate Markdown contract from schema.",
+          "Multi-file input support for gen and md (modular contracts).",
+          "TOOL-045 through TOOL-050: schema, gen, and md rules."
+        ],
+        "changed": [
+          "Version bumped from 0.4.0 to 0.5.0."
+        ]
+      }
+    },
+    "0.4.0": {
+      "date": "2026-11-12",
+      "sections": {
+        "added": [
+          "`caac interview` command: walk through open decisions, prompt owner for answers, record as `DECISION:` lines, save state for resumption.",
+          "`caac resume` command: continue a previous interview.",
+          "`--auto` flag for non-interactive mode.",
+          "TOOL-039 through TOOL-044: interview/resume rules."
+        ],
+        "changed": [
+          "Version bumped from 0.3.0 to 0.4.0."
+        ]
+      }
+    },
+    "0.3.0": {
+      "date": "2026-11-12",
+      "sections": {
+        "added": [
+          "`caac watch` command: repair loop that re-runs syntax checks on file changes.",
+          "`--interval` flag for watch polling (default 2 seconds)."
+        ],
+        "changed": [
+          "Version bumped from 0.2.0 to 0.3.0."
+        ]
+      }
+    },
+    "0.2.0": {
+      "date": "2026-11-12",
+      "sections": {
+        "added": [
+          "Community documentation: CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, SUPPORT.md, GOVERNANCE.md, LICENSE.",
+          "Git hooks for pre-commit checks and commit message validation.",
+          "Release script (`scripts/release.sh`).",
+          "CAAC-style contract for PigeonMQ common-queue.md (Q-001 through Q-082).",
+          "T15 task for public release preparation."
+        ],
+        "changed": [
+          "Version bumped from 0.1.0-dev to 0.2.0.",
+          "Pattern library expanded (control, values, state, abstraction, expressions, concurrency, failure, functions, effects, organization).",
+          "Concept document revised with CONCEPT-001 through CONCEPT-020.",
+          "Task lifecycle expanded (LIFE-001 through LIFE-079)."
+        ],
+        "fixed": [
+          "(none yet)"
+        ]
+      }
+    },
+    "0.1.0-dev": {
+      "date": "2026-11-11",
+      "sections": {
+        "added": [
+          "Initial prototype: author, batch, checker, CLI.",
+          "Batch division example contract and Rust implementation.",
+          "Method contract (CONTRACT.md) with CAAC-001 through CAAC-039.",
+          "Tooling contract with TOOL-001 through TOOL-033.",
+          "Task system with T01 through T14.",
+          "Pattern library (provisional)."
+        ]
+      }
+    }
+  },
+  "guide": "CHANGELOG.md"
+}

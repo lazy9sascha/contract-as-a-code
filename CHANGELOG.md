@@ -1,5 +1,28 @@
 # Changelog
 
+[Machine-readable changelog](CHANGELOG.json)
+
+## [0.12.0]
+
+### Feature map
+
+- **CAAC-14.** Use `caac gate check` to check syntax and binding, independent review, current execution evidence, and owner acceptance for an exact contract revision. Store the approval and receipt outside the source snapshot. [Acceptance gate](docs/acceptance-gate.md)
+- **CAAC-15.** Use `caac admit check` to inspect an action, `caac admit enter` to record admission before its effect, and `caac admit journal` to record recovery. The owner manifest defines the paths and scope. Requests cannot assign their own permissions or expand a delegation. A shared journal admits only one caller per action ID and blocks retries while the effect is uncertain. [Admission and recovery](docs/admission.md)
+- **CAAC-35.** Use the shared `clap` parser in `collect`, `review-packet`, `review-findings`, and evidence-backed `candidate apply`. Both `--flag value` and `--flag=value` work. The same inputs produced matching artifact bytes before and after the change.
+
+### Compatibility
+
+- Add `allowed_targets` and `accepted_scope` to the owner manifest's `acceptance` block. Remove those fields from admission requests.
+
+### Workflow
+
+```mermaid
+flowchart LR
+    Review["Collect and review evidence"] --> Gate["Check exact revision acceptance"]
+    Gate --> Enter["Check owner policy and record admission"]
+    Enter --> Recover["Confirm or reconcile the effect"]
+```
+
 ## [0.11.0]
 
 - Check clause references, case bindings, and compact layouts with `caac lint`. Use `caac mcp` to lint supplied Markdown through a local MCP connection.
