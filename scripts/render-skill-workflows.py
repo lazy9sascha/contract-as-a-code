@@ -45,7 +45,14 @@ def render(data, source):
     ]
 
     mcp = data["mcp_review"]
-    lines += ["", "## Local MCP review", "", mcp["scope"], "", mcp["input"], "", mcp["result"], ""]
+    lines += [
+        "", "## Local MCP review", "", mcp["scope"], "",
+        "| Tool | Arguments | Structured result |",
+        "| --- | --- | --- |",
+    ]
+    for tool in mcp["tools"]:
+        lines.append("| `{name}` | {arguments} | {result} |".format(**tool))
+    lines += ["", mcp["input"], "", mcp["result"], ""]
     lines += [mcp["verification"], "", "```json", json.dumps(mcp["client_configuration"], indent=2), "```", ""]
     lines += [mcp["follow_up"], ""]
     lines += ["## Flowchart", "", "```mermaid", "flowchart TD"]

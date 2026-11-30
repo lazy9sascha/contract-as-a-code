@@ -1,9 +1,11 @@
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use caac::candidate::digest;
 use caac::checker::{Diagnostic, lint_documents};
+use caac::{acceptance_gate, admission, execution_evidence};
 use rust_mcp_sdk::mcp_server::{McpServerOptions, ServerHandlerCore, server_runtime};
 use rust_mcp_sdk::schema::{
     CallToolRequestParams, CallToolResult, Implementation, InitializeResult,
@@ -12,10 +14,13 @@ use rust_mcp_sdk::schema::{
 };
 use rust_mcp_sdk::{McpServer, StdioTransport, ToMcpServerHandlerCore, TransportOptions};
 use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-const TOOL_NAME: &str = "caac_lint";
+const LINT: &str = "caac_lint";
+const EVIDENCE_CHECK: &str = "caac_evidence_check";
+const GATE_CHECK: &str = "caac_gate_check";
+const ADMIT_CHECK: &str = "caac_admit_check";
 const MAX_DOCUMENTS: usize = 8;
 const MAX_LABEL_CHARS: usize = 128;
 const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
@@ -121,24 +126,112 @@ impl LintRequest {
     }
 }
 
-struct LintService {
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EvidenceRequest {
+    root: Option<String>,
+    binding: String,
+    out: String,
+}
+
+impl EvidenceRequest {
+    fn check(self) -> Result<execution_evidence::CheckReport, String> {
+        path(&self.binding)?;
+        execution_evidence::check(
+            path(self.root.as_deref().unwrap_or("."))?,
+            &self.binding,
+            path(&self.out)?,
+        )
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GateRequest {
+    root: Option<String>,
+    manifest: String,
+    evidence_run: String,
+}
+
+impl GateRequest {
+    fn check(self) -> Result<acceptance_gate::Report, String> {
+        acceptance_gate::check(
+            path(self.root.as_deref().unwrap_or("."))?,
+            path(&self.manifest)?,
+            path(&self.evidence_run)?,
+        )
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AdmitRequest {
+    root: Option<String>,
+    request: String,
+    manifest: String,
+    evidence_run: String,
+    journal: Option<String>,
+}
+
+impl AdmitRequest {
+    fn check(self) -> Result<admission::Report, String> {
+        admission::check(
+            path(self.root.as_deref().unwrap_or("."))?,
+            path(&self.request)?,
+            path(&self.manifest)?,
+            path(&self.evidence_run)?,
+            self.journal.as_deref().map(path).transpose()?,
+        )
+    }
+}
+
+fn path(value: &str) -> Result<&Path, String> {
+    if value.is_empty() || value.contains('\0') {
+        return Err("Provide a nonempty path without NUL bytes.".into());
+    }
+    Ok(Path::new(value))
+}
+
+struct VerificationService {
     tool_catalog: RpcResult,
 }
 
-impl LintService {
+fn tool<Input: JsonSchema>(name: &str, description: &str) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": schema_for!(Input),
+        "annotations": {"readOnlyHint": true, "openWorldHint": false},
+    })
+}
+
+impl VerificationService {
     fn new() -> Self {
-        let tool = json!({
-            "name": TOOL_NAME,
-            "description": "Lint syntax and clause references in selected Markdown. Scope is caller-declared.",
-            "inputSchema": schema_for!(LintRequest),
-            "outputSchema": schema_for!(LintResponse),
-            "annotations": {"readOnlyHint": true, "openWorldHint": false},
-        });
+        let mut lint = tool::<LintRequest>(
+            LINT,
+            "Lint syntax and clause references in selected Markdown. Scope is caller-declared.",
+        );
+        lint["outputSchema"] = json!(schema_for!(LintResponse));
+        let tools = vec![
+            lint,
+            tool::<EvidenceRequest>(
+                EVIDENCE_CHECK,
+                "Check a recorded execution receipt against the current checkout.",
+            ),
+            tool::<GateRequest>(
+                GATE_CHECK,
+                "Check the four independent acceptance gates for one revision.",
+            ),
+            tool::<AdmitRequest>(
+                ADMIT_CHECK,
+                "Check bounded admission and read an optional recovery journal.",
+            ),
+        ];
         Self {
             tool_catalog: RpcResult {
                 meta: None,
                 extra: Some(
-                    [("tools".to_owned(), Value::Array(vec![tool]))]
+                    [("tools".to_owned(), Value::Array(tools))]
                         .into_iter()
                         .collect(),
                 ),
@@ -148,7 +241,7 @@ impl LintService {
 }
 
 #[async_trait]
-impl ServerHandlerCore for LintService {
+impl ServerHandlerCore for VerificationService {
     async fn handle_request(
         &self,
         request: RequestFromClient,
@@ -187,25 +280,36 @@ impl ServerHandlerCore for LintService {
 }
 
 fn call_tool(params: CallToolRequestParams) -> Result<CallToolResult, RpcError> {
-    if params.name != TOOL_NAME {
-        return Err(RpcError::invalid_params().with_message("Unknown tool.".to_owned()));
+    let arguments = Value::Object(params.arguments.unwrap_or_default());
+    match params.name.as_str() {
+        LINT => run_tool(arguments, |request: LintRequest| {
+            request.lint().map_err(str::to_owned)
+        }),
+        EVIDENCE_CHECK => run_tool(arguments, EvidenceRequest::check),
+        GATE_CHECK => run_tool(arguments, GateRequest::check),
+        ADMIT_CHECK => run_tool(arguments, AdmitRequest::check),
+        _ => Err(RpcError::invalid_params().with_message("Unknown tool.".to_owned())),
     }
-    let args =
-        serde_json::from_value::<LintRequest>(Value::Object(params.arguments.unwrap_or_default()));
-    let report = args
-        .map_err(|_| "Provide a valid scope and a list of named Markdown documents.")
-        .and_then(LintRequest::lint);
+}
+
+fn run_tool<Input: DeserializeOwned, Report: Serialize>(
+    arguments: Value,
+    check: impl FnOnce(Input) -> Result<Report, String>,
+) -> Result<CallToolResult, RpcError> {
+    let report = serde_json::from_value(arguments)
+        .map_err(|error| format!("Invalid tool arguments: {error}"))
+        .and_then(check);
     let structured = match report {
         Ok(report) => match serde_json::to_value(report) {
             Ok(Value::Object(object)) => object,
             _ => {
                 return Err(RpcError::internal_error()
-                    .with_message("Could not encode lint result.".to_owned()));
+                    .with_message("Could not encode verification result.".to_owned()));
             }
         },
         Err(message) => {
             return Ok(CallToolResult {
-                content: vec![TextContent::new(message.to_owned(), None, None).into()],
+                content: vec![TextContent::new(message, None, None).into()],
                 is_error: Some(true),
                 meta: None,
                 structured_content: None,
@@ -213,7 +317,7 @@ fn call_tool(params: CallToolRequestParams) -> Result<CallToolResult, RpcError> 
         }
     };
     let text = serde_json::to_string(&structured).map_err(|_| {
-        RpcError::internal_error().with_message("Could not encode lint result.".to_owned())
+        RpcError::internal_error().with_message("Could not encode verification result.".to_owned())
     })?;
     Ok(CallToolResult {
         content: vec![TextContent::new(text, None, None).into()],
@@ -237,7 +341,7 @@ pub fn serve_stdio() -> Result<(), String> {
             .map_err(|error| error.to_string())?;
             let server = server_runtime::create_server(McpServerOptions {
                 transport,
-                handler: LintService::new().to_mcp_server_handler(),
+                handler: VerificationService::new().to_mcp_server_handler(),
                 server_details: InitializeResult {
                     capabilities: ServerCapabilities {
                         tools: Some(ServerCapabilitiesTools { list_changed: None }),

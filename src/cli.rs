@@ -252,7 +252,7 @@ fn run_admission(args: &[String]) -> i32 {
 fn run_mcp(args: &[String]) -> i32 {
     let usage = "Usage: caac mcp";
     if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
-        println!("{usage}\nServe the local contract lint tool over MCP stdio.");
+        println!("{usage}\nServe local read-only lint and verification tools over MCP stdio.");
         return 0;
     }
     if !args.is_empty() {

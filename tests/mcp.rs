@@ -1,9 +1,15 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
+
+#[path = "support/batch_basis.rs"]
+mod batch_basis;
+use batch_basis::{BINDING, CONTRACT, RECEIPT, digest, evidence, fixture_command, start};
 
 const BIN: &str = env!("CARGO_BIN_EXE_caac");
 const MAIN: &str = "BOX-001 | Queue must retain the request.\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Save | Request | Retained | @BOX-001 |\n";
@@ -17,8 +23,13 @@ struct Session {
 
 impl Session {
     fn open() -> Self {
-        let mut child = Command::new(BIN)
+        Self::open_in(&std::env::current_dir().unwrap())
+    }
+
+    fn open_in(root: &Path) -> Self {
+        let mut child = fixture_command(BIN)
             .arg("mcp")
+            .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -78,10 +89,11 @@ impl Session {
     }
 
     fn lint(&mut self, arguments: Value) -> Value {
-        let reply = self.request(
-            "tools/call",
-            json!({"name": "caac_lint", "arguments": arguments}),
-        );
+        self.call("caac_lint", arguments)
+    }
+
+    fn call(&mut self, name: &str, arguments: Value) -> Value {
+        let reply = self.request("tools/call", json!({"name": name, "arguments": arguments}));
         assert!(reply.get("error").is_none(), "{reply}");
         reply["result"].clone()
     }
@@ -108,8 +120,44 @@ fn mcp_lint_matches_cli_and_preserves_the_declared_scope() {
     let mut session = Session::open();
     let tools = session.request("tools/list", json!({}));
     let tools = tools["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "caac_lint");
+    let expected: [(&str, &[&str], &[&str]); 4] = [
+        ("caac_lint", &["documents", "scope"], &[]),
+        ("caac_evidence_check", &["binding", "out"], &["root"]),
+        ("caac_gate_check", &["evidence_run", "manifest"], &["root"]),
+        (
+            "caac_admit_check",
+            &["evidence_run", "manifest", "request"],
+            &["journal", "root"],
+        ),
+    ];
+    assert_eq!(tools.len(), expected.len());
+    for (tool, (name, required, optional)) in tools.iter().zip(expected) {
+        assert_eq!(tool["name"], name);
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        let mut required_fields: Vec<_> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field.as_str().unwrap())
+            .collect();
+        required_fields.sort_unstable();
+        assert_eq!(required_fields, required);
+        let properties = schema["properties"].as_object().unwrap();
+        let mut fields = required.iter().chain(optional).copied().collect::<Vec<_>>();
+        fields.sort_unstable();
+        assert_eq!(
+            properties.keys().map(String::as_str).collect::<Vec<_>>(),
+            fields
+        );
+        for name in optional {
+            assert_eq!(
+                schema["properties"][name]["type"],
+                json!(["string", "null"])
+            );
+        }
+    }
     assert!(tools[0]["inputSchema"]["properties"]["scope"].is_object());
     assert_eq!(
         tools[0]["inputSchema"]["properties"]["documents"]["type"],
@@ -196,4 +244,200 @@ fn mcp_lint_accepts_the_maximum_escaped_selection() {
     let result = payload(&result);
     assert_eq!(result["lint"], "passed", "{result}");
     assert_eq!(result["documents"].as_array().unwrap().len(), 8);
+}
+
+fn cli_report(root: &Path, args: &[&str], exit_code: i32) -> Value {
+    let output = fixture_command(BIN)
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(exit_code), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn mcp_verification_matches_cli_and_preserves_the_journal() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, out, approval) = start(temporary.path());
+    let manifest = temporary.path().join("acceptance.json");
+    let request = temporary.path().join("request.json");
+    let journal = temporary.path().join("journal.json");
+    let lock = journal.with_extension("json.lock");
+    fs::write(&manifest, serde_json::to_vec(&approval).unwrap()).unwrap();
+    fs::write(
+        &request,
+        serde_json::to_vec(&json!({
+            "format":"caac-admission-request-v1", "action_id":"review-1",
+            "actor":"maintainer", "target_paths":["src/batch.rs"], "requested_scope":["edit-code"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let checks = [
+        (
+            "caac_evidence_check",
+            json!({"binding": BINDING, "out": out}),
+        ),
+        (
+            "caac_gate_check",
+            json!({"root": root, "manifest": manifest, "evidence_run": out}),
+        ),
+        (
+            "caac_admit_check",
+            json!({
+                "root": null, "manifest": manifest, "request": request, "evidence_run": out,
+                "journal": journal
+            }),
+        ),
+    ];
+    let mut session = Session::open_in(&root);
+    let gate_args = [
+        "gate",
+        "check",
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--evidence-run",
+        out.to_str().unwrap(),
+    ];
+    let admit_args = [
+        "--request",
+        request.to_str().unwrap(),
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--evidence-run",
+        out.to_str().unwrap(),
+        "--journal",
+        journal.to_str().unwrap(),
+    ];
+    let hashes = [
+        ("receipt_sha256", digest(&out.join(RECEIPT))),
+        ("contract_sha256", digest(&root.join(CONTRACT))),
+        ("binding_sha256", digest(&root.join(BINDING))),
+    ];
+    let mut check = |exit| {
+        let [evidence_report, gate, admission] = checks
+            .each_ref()
+            .map(|(name, args)| payload(&session.call(name, args.clone())).clone());
+        let mut evidence_fields = evidence_report.clone();
+        for (field, expected) in &hashes {
+            let value = evidence_fields
+                .as_object_mut()
+                .unwrap()
+                .remove(*field)
+                .unwrap();
+            assert_eq!(&value, expected);
+        }
+        let cli = evidence("check", &root, &out);
+        assert_eq!(cli.status.code(), Some(exit));
+        assert_eq!(
+            evidence_fields,
+            serde_json::from_slice::<Value>(&cli.stdout).unwrap()
+        );
+        assert_eq!(gate, cli_report(&root, &gate_args, exit));
+        assert_eq!(
+            admission,
+            cli_report(
+                &root,
+                &[&["admit", "check"][..], &admit_args].concat(),
+                exit
+            )
+        );
+        [evidence_report, gate, admission]
+    };
+
+    let [evidence_report, gate, admission] = check(0);
+    assert_eq!(evidence_report["result"], "passed");
+    assert_eq!(evidence_report["freshness"], "current");
+    assert_eq!(evidence_report["clause"], "BATCH-006");
+    assert_eq!(gate["overall"], "passed");
+    for name in [
+        "syntax_and_binding",
+        "semantic_review",
+        "execution_evidence",
+        "owner_acceptance",
+    ] {
+        assert_eq!(gate[name]["status"], "passed");
+    }
+    assert_eq!(admission["decision"], "admitted");
+    assert!(!journal.exists());
+    assert!(!lock.exists());
+
+    for name in [CONTRACT, "src/batch.rs"] {
+        let path = root.join(name);
+        let original = fs::read(&path).unwrap();
+        let mut changed = original.clone();
+        changed.push(b'\n');
+        fs::write(&path, changed).unwrap();
+        let [evidence_report, gate, admission] = check(1);
+        assert_eq!(evidence_report["result"], "passed");
+        assert_eq!(evidence_report["freshness"], "stale");
+        assert_eq!(evidence_report["verdict"], "blocked");
+        assert_eq!(evidence_report["changed_paths"], json!([name]));
+        assert_eq!(gate["overall"], "blocked");
+        let diagnostics = gate["execution_evidence"]["diagnostics"]
+            .as_array()
+            .unwrap();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic["code"] == "evidence-stale")
+        );
+        assert_eq!(admission["decision"], "blocked");
+        assert_eq!(admission["code"], "basis-not-accepted");
+        assert!(!journal.exists());
+        assert!(!lock.exists());
+        fs::write(path, original).unwrap();
+    }
+
+    cli_report(&root, &[&["admit", "enter"][..], &admit_args].concat(), 0);
+    let saved = fs::read(&journal).unwrap();
+    let modified = fs::metadata(&journal).unwrap().modified().unwrap();
+    let result = session.call(checks[2].0, checks[2].1.clone());
+    assert_eq!(payload(&result)["code"], "already-admitted");
+    assert_eq!(fs::read(&journal).unwrap(), saved);
+    assert_eq!(
+        fs::metadata(&journal).unwrap().modified().unwrap(),
+        modified
+    );
+}
+
+#[test]
+fn mcp_verification_rejects_unknown_fields_and_invalid_paths() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut session = Session::open();
+    let root = temporary.path();
+    let absent = root.join("absent.json");
+    for (name, args) in [
+        (
+            "caac_evidence_check",
+            json!({"root": root, "binding":"../outside.json", "out":root}),
+        ),
+        (
+            "caac_gate_check",
+            json!({"root": root, "manifest": absent, "evidence_run":root}),
+        ),
+        (
+            "caac_admit_check",
+            json!({"root": root, "request":absent, "manifest":absent, "evidence_run":root}),
+        ),
+    ] {
+        let mut unknown = args.clone();
+        unknown["force_approve"] = json!(true);
+        let result = session.call(name, unknown);
+        assert_eq!(result["isError"], true, "{result}");
+        assert!(result["structuredContent"].is_null(), "{result}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("unknown field")
+        );
+        let result = session.call(name, args);
+        assert_eq!(result["isError"], true, "{result}");
+        assert!(result["structuredContent"].is_null(), "{result}");
+    }
+    assert_eq!(session.request("ping", json!({}))["result"], json!({}));
+    assert!(fs::read_dir(root).unwrap().next().is_none());
 }

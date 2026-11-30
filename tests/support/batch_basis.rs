@@ -11,7 +11,7 @@ mod commands;
 pub use commands::fixture_command;
 
 pub const CONTRACT: &str = "examples/batch-division.md";
-const BINDING: &str = "batch-gate-evidence.json";
+pub const BINDING: &str = "batch-gate-evidence.json";
 pub const RECEIPT: &str = "receipt.json";
 
 fn write(root: &Path, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
