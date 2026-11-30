@@ -1,0 +1,83 @@
+# Check acceptance for a contract revision
+
+`caac gate check` reads one acceptance manifest and one existing Cargo evidence run. The manifest selects one scope, contract revision, clause, and case.
+
+## Feature map
+
+| JSON check | What it verifies |
+| --- | --- |
+| `syntax_and_binding` | The contract's bytes match its SHA-256. Lint confirms the exact clause and case and reports unresolved decisions or other findings. |
+| `semantic_review` | An accepted review names distinct author and reviewer identities after trimming and lowercasing. The review names the selected contract SHA-256 and has no open findings. |
+| `execution_evidence` | The run matches the current binding and the selected contract revision and case. The runner reports a current pass, and the receipt's SHA-256 matches the accepted value. |
+| `owner_acceptance` | A named owner records `accepted` for the selected contract SHA-256. |
+
+Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
+
+## Prepare the manifest
+
+1. Create a Cargo evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test)
+2. Run the bound case and keep the output outside the checkout. Use `caac evidence run caac-evidence.json --out /tmp/caac-run`.
+3. Obtain a semantic review and owner acceptance for the exact contract revision. Record the contract and receipt SHA-256 values with `shasum -a 256` or `sha256sum`.
+4. Save the manifest outside the checkout. Include the evidence binding as a repository-relative path.
+
+Replace the example digests with the measured values. The manifest, review, and acceptance must use the same contract digest.
+
+```json
+{
+  "format": "caac-acceptance-gate-v1",
+  "contract": "examples/batch-division.md",
+  "contract_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "scope": "Batch continuation after a zero divisor",
+  "clause": "BATCH-006",
+  "clause_text": "`BatchProcessor` must continue with the next item after an `Error` result.",
+  "case": "Continue after error",
+  "input": "`[(1, 0), (9, 2)]`",
+  "expected": "`Completed([Error(ZeroDivisor), Ok(4)])`",
+  "review": {
+    "author": "Mina",
+    "reviewer": "Hana",
+    "verdict": "accepted",
+    "open_findings": 0,
+    "contract_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "acceptance": {
+    "owner": "Project owner",
+    "status": "accepted",
+    "contract_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "evidence_binding": "caac-evidence.json",
+    "evidence_receipt_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  }
+}
+```
+
+## Check acceptance
+
+```sh
+caac gate check --manifest /tmp/acceptance.json --evidence-run /tmp/caac-run --root .
+```
+
+The default checkout root is the current directory. A valid manifest requires nonblank scope and lowercase SHA-256 digests. Unknown fields are input errors, including in the review and acceptance objects.
+
+| Exit | Result |
+| --- | --- |
+| `0` | JSON reports `overall: passed` and all four checks pass. |
+| `1` | JSON reports `overall: blocked`. Each failed check has diagnostics such as `same-author-reviewer`, `evidence-stale`, or `owner-not-accepted`. |
+| `2` | The error goes to stderr. Check the arguments, input format, paths, and file access. |
+
+The gate checks caller-supplied review and approval records. Identity authentication and admission policy are separate from this consistency check.
+
+## Flowchart
+
+```mermaid
+flowchart LR
+    Manifest["Read the manifest"] --> Syntax["Check syntax and binding"]
+    Manifest --> Review["Check semantic review"]
+    Manifest --> Evidence["Check execution evidence"]
+    Manifest --> Owner["Check owner acceptance"]
+    Syntax --> Report["Report all four checks and the overall result"]
+    Review --> Report
+    Evidence --> Report
+    Owner --> Report
+```
+
+[JSON reference](acceptance-gate.json)

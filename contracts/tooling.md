@@ -10,6 +10,8 @@ Commands are `scratch`, `plugin`, `migration`, `baseline check`, `check`, `watch
 
 Current command inventory note (non-normative). The experimental 0.10 line also exposes `discover`, `collect`, `review-packet`, `review-findings`, `compare-observations`, and `candidate` subcommands. See [candidate authoring](../docs/candidate-authoring.md), [discovery](../docs/contract-discovery.md), [collection](../docs/contract-collection.md), [review packets](../docs/review-packet.md), [findings](../docs/review-findings.md), and [observation comparison](../docs/observation-comparison.md) for their scope. The [contract-to-execution audit](../reports/scan-draft-contract-map.md) records the gaps in normative coverage.
 
+`caac gate check` reports four acceptance checks for one contract revision and one case. [Acceptance gate guide](../docs/acceptance-gate.md) · [Acceptance command inventory JSON](../docs/acceptance-gate.json)
+
 ## Authoring modes
 
 Each authoring command takes an output directory and a required `--title`. The title defines the selected scope.
