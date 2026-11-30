@@ -710,3 +710,225 @@ fn analyzer_output_quotes_never_substitute_for_source_citations() {
         "not-assessed"
     );
 }
+
+#[test]
+fn shared_selection_commands_report_help_and_parse_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cases: [(&[&str], &[&str]); 4] = [
+        (&["collect"], &[]),
+        (&["review-packet"], &["--collection", "collection"]),
+        (
+            &["review-findings"],
+            &[
+                "--collection",
+                "collection",
+                "--packet",
+                "packet",
+                "--findings",
+                "findings",
+                "--base",
+                "base",
+            ],
+        ),
+        (
+            &["candidate", "apply"],
+            &[
+                "--collection",
+                "collection",
+                "--packet",
+                "packet",
+                "--findings",
+                "findings",
+                "--base",
+                "base",
+                "--answers",
+                "answers",
+                "--review-receipt",
+                "receipt",
+            ],
+        ),
+    ];
+    for (command, required) in cases {
+        for help in ["--help", "-h"] {
+            let output = run(root, &[command, &[help]].concat());
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let usage = String::from_utf8(output.stdout).unwrap();
+            assert!(usage.contains(&command.join(" ")));
+            assert!(usage.contains("--crawk-source-root"));
+        }
+        for (invalid, diagnostic) in [
+            (&["--unknown"][..], "--unknown"),
+            (&["--contract"][..], "--contract"),
+            (
+                &["--baseline", "first", "--baseline=second"][..],
+                "--baseline",
+            ),
+            (
+                &["--root", "root", "--root-assessment=assessment"][..],
+                "cannot be used with",
+            ),
+            (
+                &[
+                    "--crawk-modules",
+                    "modules",
+                    "--crawk-deps",
+                    "deps",
+                    "--crawk-snapshot",
+                    "snapshot",
+                ][..],
+                "--crawk-source-root",
+            ),
+        ] {
+            let output = run(
+                root,
+                &[command, required, &["--output", "unused"], invalid].concat(),
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{command:?} {invalid:?} {output:?}"
+            );
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(stderr.starts_with("error:"), "{stderr}");
+            assert!(stderr.contains(diagnostic), "{stderr}");
+            assert!(!root.join("unused").exists());
+        }
+    }
+}
+
+#[test]
+fn shared_selection_replays_ordered_paths_and_equals_options_through_evidence_apply() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let (_, mut findings) = setup(root);
+    for (name, bytes) in [
+        ("--help", "Related contract text.\n"),
+        ("-context", "First run input.\n"),
+        ("--packet", "Second run input.\n"),
+        ("modules", "[lib] lib\n"),
+        ("deps", "lib -> missing [unknown]\n"),
+    ] {
+        fs::write(root.join(name), bytes).unwrap();
+    }
+    let hash = |name: &str| candidate::digest(&fs::read(root.join(name)).unwrap());
+    write(
+        root,
+        "snapshot",
+        &json!({"revision":"caller-claim","files":[
+            {"path":"lib.rs", "sha256":hash("lib.rs")}
+        ]}),
+    );
+    let common = [
+        "--root=doc",
+        "--baseline=intake/baseline.json",
+        "--crawk-modules=modules",
+        "--crawk-deps=deps",
+        "--crawk-snapshot=snapshot",
+        "--crawk-source-root=.",
+    ];
+    let selected = [
+        &[
+            "--run-input=-context",
+            "--contract=doc",
+            "--contract",
+            "--help",
+            "--run-input",
+            "--packet",
+        ][..],
+        &common,
+    ]
+    .concat();
+    let invoke = |command: &[&str]| {
+        let output = run(root, &[command, &selected].concat());
+        assert!(output.status.success(), "{command:?} {output:?}");
+    };
+    invoke(&["collect", "--output=ordered-collection"]);
+    let collection = read(root, "ordered-collection");
+    let names = |key: &str| {
+        collection[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|document| {
+                Path::new(document["resolved_path"].as_str().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names("documents"), ["doc", "--help"]);
+    assert_eq!(names("run_inputs"), ["-context", "--packet"]);
+    invoke(&[
+        "review-packet",
+        "--collection=ordered-collection",
+        "--output=ordered-packet",
+    ]);
+
+    findings["expected_collection_sha256"] = json!(hash("ordered-collection"));
+    findings["expected_packet_sha256"] = json!(hash("ordered-packet"));
+    let packet = read(root, "ordered-packet");
+    for (index, kind) in ["document", "source-file"].into_iter().enumerate() {
+        let entry = packet["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["kind"] == kind)
+            .unwrap();
+        findings["findings"][0]["citations"][index]["evidence_id"] = entry["id"].clone();
+    }
+    write(root, "ordered-findings", &findings);
+    let handoff_paths = [
+        "--collection=ordered-collection",
+        "--packet=ordered-packet",
+        "--findings=ordered-findings",
+        "--base=base",
+    ];
+    invoke(
+        &[
+            &["review-findings", "--output=ordered-handoff"][..],
+            &handoff_paths,
+        ]
+        .concat(),
+    );
+    invoke(
+        &[
+            &[
+                "candidate",
+                "apply",
+                "--answers=ordered-handoff/answers.json",
+                "--review-receipt=ordered-handoff/receipt.json",
+                "--output=bound-candidate",
+            ][..],
+            &handoff_paths,
+        ]
+        .concat(),
+    );
+    assert!(root.join("bound-candidate/provenance.json").is_file());
+
+    let output = run(
+        root,
+        &[
+            &[
+                "review-packet",
+                "--collection=ordered-collection",
+                "--output=reversed-packet",
+            ][..],
+            &[
+                "--run-input=--packet",
+                "--contract=--help",
+                "--contract=doc",
+                "--run-input=-context",
+            ],
+            &common,
+        ]
+        .concat(),
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exactly match"));
+    assert!(!root.join("reversed-packet").exists());
+}

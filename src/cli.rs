@@ -1,3 +1,5 @@
+mod selection;
+
 use caac::{author, checker};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -22,9 +24,9 @@ where
         "scratch" | "plugin" | "migration" => run_authoring(command, rest),
         "discover" => run_discover(rest),
         "compare-observations" => run_compare_observations(rest),
-        "collect" => run_collect(rest),
-        "review-packet" => run_review_packet(rest),
-        "review-findings" => run_review_findings(rest),
+        "collect" => selection::collect(rest),
+        "review-packet" => selection::packet(rest),
+        "review-findings" => selection::findings(rest),
         "review-check" => run_review_check(rest),
         "evidence" => run_execution_evidence(rest),
         "gate" => run_acceptance_gate(rest),
@@ -1150,27 +1152,10 @@ fn run_baseline(args: &[String]) -> i32 {
 
 fn run_candidate(args: &[String]) -> i32 {
     let usage = "Usage: caac candidate schema\n       caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n       caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n       caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n       caac candidate view --candidate FILE --provenance FILE --review FILE\n       caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n       caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY";
-    if args.first().map(String::as_str) == Some("apply")
-        && args[1..].iter().step_by(2).any(|a| {
-            matches!(
-                a.as_str(),
-                "--review-receipt"
-                    | "--findings"
-                    | "--collection"
-                    | "--packet"
-                    | "--contract"
-                    | "--run-input"
-                    | "--crawk-modules"
-                    | "--crawk-deps"
-                    | "--crawk-snapshot"
-                    | "--crawk-source-root"
-                    | "--root"
-                    | "--root-assessment"
-                    | "--baseline"
-            )
-        })
+    if let Some((command, options)) = args.split_first()
+        && command == "apply"
     {
-        return run_evidence_apply(&args[1..]);
+        return selection::apply(options);
     }
     if args.first().map(String::as_str) == Some("schema") {
         if args.len() == 2 && matches!(args[1].as_str(), "--help" | "-h") {
@@ -1381,12 +1366,9 @@ fn run_candidate(args: &[String]) -> i32 {
     } else {
         args
     };
-    if args.len() != 7
-        || !matches!(args[0].as_str(), "apply" | "interview")
-        || (resume && args[0] != "interview")
-    {
+    if args.len() != 7 || args[0] != "interview" {
         return argument_error(
-            "Expected candidate apply/interview and three explicit paths",
+            "Expected candidate interview and three explicit paths",
             usage,
         );
     }
@@ -1399,22 +1381,14 @@ fn run_candidate(args: &[String]) -> i32 {
             return argument_error("Unknown, duplicate, or empty candidate option", usage);
         }
     }
-    let result = if args[0] == "interview" {
-        caac::candidate::interview(
-            Path::new(values["--base"]),
-            Path::new(values["--answers"]),
-            Path::new(values["--output"]),
-            resume,
-            &mut std::io::stdin().lock(),
-            &mut std::io::stdout().lock(),
-        )
-    } else {
-        caac::candidate::apply(
-            Path::new(values["--base"]),
-            Path::new(values["--answers"]),
-            Path::new(values["--output"]),
-        )
-    };
+    let result = caac::candidate::interview(
+        Path::new(values["--base"]),
+        Path::new(values["--answers"]),
+        Path::new(values["--output"]),
+        resume,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout().lock(),
+    );
     match result {
         Ok(()) => {
             println!(
@@ -1424,59 +1398,6 @@ fn run_candidate(args: &[String]) -> i32 {
         }
         Err(e) => {
             eprintln!("ERROR: {}", caac::suggest::safe_json(&e));
-            2
-        }
-    }
-}
-
-fn run_collect(args: &[String]) -> i32 {
-    let usage = "Usage: caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE";
-    if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
-        println!("{usage}\nSelected intake only; no recursive discovery or semantic comparison.");
-        return 0;
-    }
-    let mut request = caac::contract_collection::Request::default();
-    let mut output = None;
-    let mut index = 0;
-    while index < args.len() {
-        let Some(value) = args.get(index + 1) else {
-            return argument_error("Expected a path after each option", usage);
-        };
-        match args[index].as_str() {
-            "--contract" => request.contracts.push(PathBuf::from(value)),
-            "--run-input" => request.run_inputs.push(PathBuf::from(value)),
-            flag if is_crawk_flag(flag) => {
-                if let Err(e) = set_crawk_path(&mut request, flag, value) {
-                    return argument_error(&e, usage);
-                }
-            }
-            "--root" if request.root.is_none() => request.root = Some(PathBuf::from(value)),
-            "--root-assessment" if request.root_assessment.is_none() => {
-                request.root_assessment = Some(PathBuf::from(value));
-            }
-            "--baseline" if request.baseline.is_none() => {
-                request.baseline = Some(PathBuf::from(value))
-            }
-            "--output" if output.is_none() => output = Some(PathBuf::from(value)),
-            _ => return argument_error("Unknown or duplicate collection option", usage),
-        }
-        index += 2;
-    }
-    let Some(output) = output else {
-        return argument_error("Output file is required", usage);
-    };
-    match caac::contract_collection::collect(&request, &output) {
-        Ok(collection) => {
-            if collection.root.document_index.is_none() {
-                println!("missing root contract ({})", collection.root.reason);
-            }
-            println!(
-                "Captured selected intake; root and semantic authority remain unverified. No comparison or acceptance performed."
-            );
-            0
-        }
-        Err(error) => {
-            eprintln!("{}", caac::suggest::safe_json(&error));
             2
         }
     }
@@ -1524,236 +1445,4 @@ fn run_discover(args: &[String]) -> i32 {
             2
         }
     }
-}
-
-fn run_review_packet(args: &[String]) -> i32 {
-    let usage = "Usage: caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE";
-    if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
-        println!(
-            "{usage}\nReproduce exact collect selections; evidence index only, not semantic comparison."
-        );
-        return 0;
-    }
-    if !args.len().is_multiple_of(2) {
-        return argument_error("Expected explicit option/path pairs", usage);
-    }
-    let mut request = caac::contract_collection::Request::default();
-    let mut collection = None;
-    let mut output = None;
-    for pair in args.as_chunks::<2>().0 {
-        match pair[0].as_str() {
-            "--contract" => request.contracts.push(PathBuf::from(&pair[1])),
-            "--run-input" => request.run_inputs.push(PathBuf::from(&pair[1])),
-            flag if is_crawk_flag(flag) => {
-                if let Err(e) = set_crawk_path(&mut request, flag, &pair[1]) {
-                    return argument_error(&e, usage);
-                }
-            }
-            "--root" if request.root.is_none() => request.root = Some(PathBuf::from(&pair[1])),
-            "--root-assessment" if request.root_assessment.is_none() => {
-                request.root_assessment = Some(PathBuf::from(&pair[1]));
-            }
-            "--baseline" if request.baseline.is_none() => {
-                request.baseline = Some(PathBuf::from(&pair[1]))
-            }
-            "--collection" if collection.is_none() => collection = Some(PathBuf::from(&pair[1])),
-            "--output" if output.is_none() => output = Some(PathBuf::from(&pair[1])),
-            _ => return argument_error("Unknown or duplicate review-packet option", usage),
-        }
-    }
-    let (Some(collection), Some(output)) = (collection, output) else {
-        return argument_error("Collection and output paths are required", usage);
-    };
-    match caac::review_packet::prepare_review(&collection, &request, &output) {
-        Ok(_) => {
-            println!(
-                "Created exact-collection evidence index; questions unresolved, comparison not performed, acceptance pending."
-            );
-            0
-        }
-        Err(error) => {
-            eprintln!("{}", caac::suggest::safe_json(&error));
-            2
-        }
-    }
-}
-
-fn run_review_findings(args: &[String]) -> i32 {
-    let usage = "Usage: caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY";
-    if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
-        println!(
-            "{usage}\nChecked citations and pending decision answers; semantic claim truth is not assessed."
-        );
-        return 0;
-    }
-    if !args.len().is_multiple_of(2) {
-        return argument_error("Expected option/path pairs", usage);
-    }
-    let mut request = caac::contract_collection::Request::default();
-    let mut paths = std::collections::BTreeMap::new();
-    for pair in args.as_chunks::<2>().0 {
-        match pair[0].as_str() {
-            "--contract" => request.contracts.push(PathBuf::from(&pair[1])),
-            "--run-input" => request.run_inputs.push(PathBuf::from(&pair[1])),
-            flag if is_crawk_flag(flag) => {
-                if let Err(e) = set_crawk_path(&mut request, flag, &pair[1]) {
-                    return argument_error(&e, usage);
-                }
-            }
-            "--root" if request.root.is_none() => request.root = Some(PathBuf::from(&pair[1])),
-            "--root-assessment" if request.root_assessment.is_none() => {
-                request.root_assessment = Some(PathBuf::from(&pair[1]));
-            }
-            "--baseline" if request.baseline.is_none() => {
-                request.baseline = Some(PathBuf::from(&pair[1]))
-            }
-            "--collection" | "--packet" | "--findings" | "--base" | "--output"
-                if !paths.contains_key(pair[0].as_str()) =>
-            {
-                paths.insert(pair[0].as_str(), PathBuf::from(&pair[1]));
-            }
-            _ => return argument_error("Unknown or duplicate review-findings option", usage),
-        }
-    }
-    if ![
-        "--collection",
-        "--packet",
-        "--findings",
-        "--base",
-        "--output",
-    ]
-    .iter()
-    .all(|k| paths.contains_key(k))
-    {
-        return argument_error(
-            "Collection, packet, findings, base and output are required",
-            usage,
-        );
-    }
-    match caac::review_findings::handoff(
-        &paths["--collection"],
-        &paths["--packet"],
-        &paths["--findings"],
-        &paths["--base"],
-        &request,
-        &paths["--output"],
-    ) {
-        Ok(()) => {
-            println!(
-                "Created pending decision answers and citation receipt; candidate apply remains explicit, claim truth not assessed."
-            );
-            0
-        }
-        Err(e) => {
-            eprintln!("{}", caac::suggest::safe_json(&e));
-            2
-        }
-    }
-}
-
-fn run_evidence_apply(args: &[String]) -> i32 {
-    let usage = "Usage: caac candidate apply --base BASE --answers ANSWERS --output NEW_DIRECTORY --review-receipt RECEIPT --findings FILE --collection FILE --packet FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR]";
-    if args.len() == 1 && matches!(args[0].as_str(), "--help" | "-h") {
-        println!(
-            "{usage}\nRechecks exact citations at this invocation; standalone candidate verify does not repeat evidence checks or establish claim truth."
-        );
-        return 0;
-    }
-    if !args.len().is_multiple_of(2) {
-        return argument_error("Expected explicit option/path pairs", usage);
-    }
-    let mut paths = std::collections::BTreeMap::new();
-    let mut request = caac::contract_collection::Request::default();
-    for pair in args.as_chunks::<2>().0 {
-        match pair[0].as_str() {
-            "--contract" => request.contracts.push(PathBuf::from(&pair[1])),
-            "--run-input" => request.run_inputs.push(PathBuf::from(&pair[1])),
-            flag if is_crawk_flag(flag) => {
-                if let Err(e) = set_crawk_path(&mut request, flag, &pair[1]) {
-                    return argument_error(&e, usage);
-                }
-            }
-            "--root" if request.root.is_none() => request.root = Some(PathBuf::from(&pair[1])),
-            "--root-assessment" if request.root_assessment.is_none() => {
-                request.root_assessment = Some(PathBuf::from(&pair[1]));
-            }
-            "--baseline" if request.baseline.is_none() => {
-                request.baseline = Some(PathBuf::from(&pair[1]))
-            }
-            "--base" | "--answers" | "--output" | "--review-receipt" | "--findings"
-            | "--collection" | "--packet"
-                if !paths.contains_key(pair[0].as_str()) =>
-            {
-                paths.insert(pair[0].as_str(), PathBuf::from(&pair[1]));
-            }
-            _ => return argument_error("Unknown or duplicate evidence apply option", usage),
-        }
-    }
-    if ![
-        "--base",
-        "--answers",
-        "--output",
-        "--review-receipt",
-        "--findings",
-        "--collection",
-        "--packet",
-    ]
-    .iter()
-    .all(|k| paths.contains_key(k))
-    {
-        return argument_error(
-            "Evidence apply requires base, answers, output, receipt, findings, collection and packet",
-            usage,
-        );
-    }
-    let evidence = caac::review_findings::ApplyEvidence {
-        collection: &paths["--collection"],
-        packet: &paths["--packet"],
-        findings: &paths["--findings"],
-        receipt: &paths["--review-receipt"],
-        selections: &request,
-    };
-    match caac::review_findings::apply_bound(
-        &paths["--base"],
-        &paths["--answers"],
-        &paths["--output"],
-        &evidence,
-    ) {
-        Ok(()) => {
-            println!(
-                "Applied exact handoff answers after invocation-time citation revalidation. Claim truth and acceptance remain unassessed; standalone candidate verify does not recheck evidence."
-            );
-            0
-        }
-        Err(error) => {
-            eprintln!("{}", caac::suggest::safe_json(&error));
-            2
-        }
-    }
-}
-
-fn is_crawk_flag(flag: &str) -> bool {
-    matches!(
-        flag,
-        "--crawk-modules" | "--crawk-deps" | "--crawk-snapshot" | "--crawk-source-root"
-    )
-}
-fn set_crawk_path(
-    request: &mut caac::contract_collection::Request,
-    flag: &str,
-    value: &str,
-) -> Result<(), String> {
-    let selection = request.crawk.get_or_insert_with(Default::default);
-    let target = match flag {
-        "--crawk-modules" => &mut selection.modules,
-        "--crawk-deps" => &mut selection.deps,
-        "--crawk-snapshot" => &mut selection.snapshot,
-        "--crawk-source-root" => &mut selection.source_root,
-        _ => return Err("Unknown analyzer selection".into()),
-    };
-    if !target.as_os_str().is_empty() || value.is_empty() {
-        return Err("Duplicate or empty analyzer selection".into());
-    }
-    *target = PathBuf::from(value);
-    Ok(())
 }
