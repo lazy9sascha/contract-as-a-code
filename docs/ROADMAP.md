@@ -13,7 +13,7 @@ publication: "review-required"
 | Version | What the user gets | Status |
 | --- | --- | --- |
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
-| [0.11.0 Execution evidence](#0110-execution-evidence) | Contract lint and an execution harness enforce selected CAAC rules in CI and report the evidence for each result. | Planned after 0.10.0 |
+| [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | Verified scope complete. Release pending. |
 
 [Backlog by milestone](#backlog)
 
@@ -52,22 +52,31 @@ The owner approved the reviewed hierarchy and numbering in method revision 0.1.4
 
 ## 0.11.0 Execution evidence
 
-Implementation starts after the 0.10.0 draft-generation milestone closes. The first increment turns one reviewed rule into a reproducible pass or failure locally and in CI. Contract lint checks the declared clause and case bindings. The harness runs the bound case, compares the observed and expected results, and reports the clause and revision. A reviewer can follow the result back to the clause.
+Contract lint checks declared clauses and case bindings. The execution runner records the expected and observed results for a bound case. A reviewer can trace a result to the clause and compare the receipt with the current checkout. [Execution evidence guide](execution-evidence.md)
 
 When two readings of a clause predict different results, retain the smallest input that distinguishes them. The intended outcome stays open until resolved. Once resolved, the same input becomes a regression case. A syntax pass alone leaves semantic review pending.
 
-The first cases bind `BATCH-006` to a zero divisor followed by one valid pair and `DIV-002` to division with a negative numerator. Each execution record contains the actual result and the revisions used to build and run the test. [Execution evidence guide](execution-evidence.md) · [Batch contract](../examples/batch-division.md) · [Rust tests](../tests/batch.rs)
+### Verified scope
 
-| Work | First completion check |
+On 2026-11-30, 342 Rust tests and 10 batch replay checks passed locally. The remote `check`, `contract-impact`, and `pigeonmq-contract` jobs passed for the merged feature set. The table records the execution checks for CAAC-40. [CI run and execution receipts](https://github.com/lazy9sascha/contract-as-a-code/actions/runs/46327347316)
+
+| Check | Verified result |
 | --- | --- |
-| E1–E2 · Bind | Link one reviewed clause to the exact code and test revisions, inputs and expected result. |
-| E3–E4 · Run and trace | Execute the case. Retain the command, environment, actual result, exit status and artifact digest. Verify lookup in both directions. |
-| E5–E6 · Change and rerun | Change a bound dependency. Mark the affected evidence stale, retain the original run and record a fresh result. |
-| Local and CI enforcement | Run the same check on a passing fixture, a broken binding and a behavior regression. Report the affected clause and reason. Missing or stale execution evidence cannot pass the check. |
+| `BATCH-006` | The batch continues after a zero divisor. A change to the bound contract, code, or test makes a past result stale. A test that finishes after a source edit cannot report a current pass. |
+| `DIV-002` | The case expects `-3` for `-7 ÷ 2`. The replay detects a regression to `-4`. |
+| PigeonMQ | A pinned conflicting resend returns `Conflict` and leaves the original message available. The regression replay detects the missing message. |
+| `contract-impact` | CI checks the saved `BATCH-006` review and replays the case. The report shows affected bound paths, changed verification inputs, and evidence freshness. |
 
-Candidate traces cover declared relationships and document locations. The experimental comparator identifies fixed and regressed cases in [caller-supplied observations](observation-comparison.md). The batch evidence workflow covers `BATCH-006` and `DIV-002`. The Cargo workflow binds a clause to one existing integration test and checks its receipt against the checkout. General dependency tracing remains planned.
+[Batch contract](../examples/batch-division.md) · [Rust tests](../tests/batch.rs) · [PigeonMQ replay](../examples/pigeonmq-conflict.md) · [CI and local review workflow](skill-workflows.md#recheck-in-ci)
+
+Candidate traces cover declared relationships and document locations. The Cargo workflow binds a clause to an existing integration test. The [observation comparator](observation-comparison.md) identifies fixed and regressed cases in supplied observations.
 
 Project-level review covers public and internal code. The [source scope check](source-scope.md) inventories the exact Git tree and reports changed paths without declared clause links. Reviewers still check each link for applicability and identify uncovered duties.
+
+### Follow-up
+
+- Bind review and owner approval to the exact revision under CAAC-14 and CAAC-15.
+- Trace general dependencies beyond the files covered by a selected binding under CAAC-13 and CAAC-32.
 
 ## Backlog
 
@@ -82,14 +91,6 @@ Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign i
 | Declare which source languages each analyzer supports. Turn gaps into review questions and identify who owns each shared obligation. | CAAC-10, CAAC-11, CAAC-31, CAAC-33 |
 | Turn resolved decisions into a draft, carry reviewed edits back to the schema and independently check the workflow on public projects. | CAAC-01, CAAC-08, CAAC-12, CAAC-17 |
 
-### 0.11.0 planned work
-
-| Deliverable | Tickets |
-| --- | --- |
-| Enforce one reviewed rule through contract lint and an executable case, with reproducible local and CI outcomes. | CAAC-40 |
-| Bind a reviewed clause to its code and test, run one case and recover the clause from the recorded result. | CAAC-13 |
-| Change a bound dependency, identify which results are stale and retain both the original run and the rerun. | CAAC-32 |
-
 ### Awaiting version assignment
 
 | Item | Observable result | Tickets |
@@ -99,7 +100,6 @@ Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign i
 | Output recovery | Define what concurrent writers can replace and recover when only part of a multi-file write succeeds. | CAAC-24, CAAC-25 |
 | Release tooling | Stage only selected files and pin the CI toolchain. | CAAC-26, CAAC-27 |
 | CLI library reuse | Decide whether a shared argument parser preserves the four commands' inputs, diagnostics and outputs. | CAAC-35 |
-| PigeonMQ validation | Trace one selected operation from contract to test and reproduce a failure case. | Open proposal |
 | CooCoo pilot | After PigeonMQ validation, evaluate one integration against agreed success and failure criteria. Its role in 1.0.0 remains open. | Open proposal |
 | Skill and MCP workflow | Local MCP lint shares the CLI checker. Extend MCP review to candidate verification and clause tracing. | [Local MCP workflow and checks](skill-workflows.md#local-mcp-review) |
 | Coop knowledge base | Resolve an exact contract revision and flag stale or inaccessible copies. | Open proposal |

@@ -5,11 +5,12 @@
 
 CAAC is a command-line tool for drafting and checking software contracts.
 Give each rule a stable ID and describe its expected behavior with a case.
+Run selected cases and check whether their execution evidence still applies.
 
 ## Project description
 
 In PigeonMQ, a conflicting resend must return `Conflict` and leave the original
-message available for delivery. In the 0.11 development example, CAAC reports a
+message available for delivery. In the 0.11.0 example, CAAC reports a
 failed case when the resend returns `Conflict` but the original message is gone.
 
 | Clause | Expected | Observed after the change |
@@ -38,6 +39,7 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 | Draft a contract | [Create a draft](docs/quickstart.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
 | Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
 | Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
+| Find changes without declared clause links | [Check a Git tree](docs/source-scope.md). |
 
 ```mermaid
 flowchart LR
@@ -50,7 +52,7 @@ flowchart LR
 ## Roadmap
 
 - **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
-- **[0.11.0 · In development](docs/ROADMAP.md#0110-execution-evidence).** Run bound cases, record observed results, and check evidence against current source files.
+- **[0.11.0 · Release preparation](docs/ROADMAP.md#0110-execution-evidence).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files.
 
 ## Run
 

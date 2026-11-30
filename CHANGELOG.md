@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.0]
+
+- Check clause references, case bindings, and compact layouts with `caac lint`. Use `caac mcp` to lint supplied Markdown through a local MCP connection.
+- Use `review-check` to check a saved case and its artifact hashes. Record observed results with `evidence` and block receipts from counting as current when their inputs change.
+- Replay continuation after an item error (`BATCH-006`) and negative integer division (`DIV-002`). Check the PigeonMQ resend case against a pinned source revision and detect the loss of the original message in a regression run.
+- Inventory a complete Git tree and report changed paths without declared clause links. Use the shared CLI usage in help and argument errors. List `sync` once and include `compare-observations` in both outputs.
+
+On 2026-11-30, local verification passed 342 Rust tests and 10 batch replay checks. Remote CI passed `check`, `contract-impact`, and `pigeonmq-contract` for the merged feature set. Exact revision approval and general dependency tracing remain follow-up work. [Verification scope](docs/ROADMAP.md#0110-execution-evidence) · [CI run](https://github.com/lazy9sascha/contract-as-a-code/actions/runs/46327347316)
+
 ## [0.10.1]
 
 - Tag the checked commit only after its version and release checks pass. Keep staged and untracked files intact when release checks fail.

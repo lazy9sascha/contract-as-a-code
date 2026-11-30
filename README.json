@@ -1,6 +1,6 @@
 {
   "title": "Contract as a Code (CAAC)",
-  "purpose": "Draft and check software contracts with stable clause IDs and case expectations.",
+  "purpose": "Draft and check software contracts, run selected cases, and check whether their execution evidence still applies.",
   "example": {
     "clause": "SEND-004",
     "contract": "examples/pigeonmq-conflict.md",
@@ -18,11 +18,12 @@
   "feature_map": {
     "draft": "docs/quickstart.md",
     "agent": "docs/skill-workflows.md",
-    "verify": "docs/execution-evidence.md"
+    "verify": "docs/execution-evidence.md",
+    "source_scope": "docs/source-scope.md"
   },
   "workflow": ["draft", "lint", "run", "compare", "review"],
   "releases": {
     "0.10.1": "released",
-    "0.11.0": "in development"
+    "0.11.0": "release preparation"
   }
 }
