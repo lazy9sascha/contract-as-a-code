@@ -13,9 +13,10 @@ publication: "review-required"
 | Version | What the user gets | Status |
 | --- | --- | --- |
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
-| [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | Verified scope complete. Release pending. |
+| [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
+| [0.12.0 Revision-bound acceptance gate (CAAC-14)](#0120-revision-bound-acceptance-gate) | Check syntax and binding, semantic review, current execution evidence, and owner acceptance for an exact contract revision. | In development |
 
-[Backlog by milestone](#backlog)
+[Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
 ## 0.10.0 Contract drafts
 
@@ -77,6 +78,23 @@ Project-level review covers public and internal code. The [source scope check](s
 
 - Bind review and owner approval to the exact revision under CAAC-14 and CAAC-15.
 - Trace general dependencies beyond the files covered by a selected binding under CAAC-13 and CAAC-32.
+
+## 0.12.0 Revision-bound acceptance gate
+
+CAAC-14 starts with one contract revision and one bound case. The first slice reports four independent checks.
+
+| Check | Required result |
+| --- | --- |
+| Syntax and binding | The current contract matches the selected revision and declares the case. |
+| Semantic review | A reviewer distinct from the author accepted that revision and has no open findings. |
+| Execution evidence | The receipt matches the case and records a current pass. |
+| Owner acceptance | The owner accepted that revision and selected that receipt. |
+
+```mermaid
+flowchart LR
+    Revision["Select the revision and case"] --> Checks["Check syntax, review, execution, and acceptance independently"]
+    Checks --> Decision["Report all four results and block if any check fails"]
+```
 
 ## Backlog
 

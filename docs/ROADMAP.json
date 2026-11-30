@@ -1,0 +1,23 @@
+{
+  "milestones": {
+    "0.10.0": {"name": "Contract drafts", "status": "verified scope complete"},
+    "0.11.0": {
+      "name": "Execution evidence",
+      "status": "released",
+      "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0"
+    },
+    "0.12.0": {
+      "name": "Revision-bound acceptance gate",
+      "ticket": "CAAC-14",
+      "status": "in development",
+      "feature_map": {
+        "syntax_and_binding": "The current contract matches the selected revision and declares the case.",
+        "semantic_review": "A reviewer distinct from the author accepted that revision and has no open findings.",
+        "execution_evidence": "The receipt matches the case and records a current pass.",
+        "owner_acceptance": "The owner accepted that revision and selected that receipt."
+      },
+      "workflow": [["select_revision_and_case", "check_independently"], ["check_independently", "report_all_results"]]
+    }
+  },
+  "guide": "ROADMAP.md"
+}
