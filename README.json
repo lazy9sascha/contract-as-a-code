@@ -1,6 +1,6 @@
 {
   "title": "Contract as a Code (CAAC)",
-  "purpose": "Draft and check software contracts, run selected cases, check current evidence and exact revision acceptance, and admit actions within an owner policy.",
+  "purpose": "Draft and check software contracts, inspect current evidence, acceptance, and admission over local MCP, and run trusted commands after admission.",
   "example": {
     "clause": "SEND-004",
     "contract": "examples/pigeonmq-conflict.md",
@@ -18,18 +18,22 @@
   "feature_map": {
     "draft": "docs/quickstart.md",
     "agent": "docs/skill-workflows.md",
+    "mcp_verify": "docs/skill-workflows.md#local-mcp-review",
     "verify": "docs/execution-evidence.md",
     "gate": "docs/acceptance-gate.md",
     "admit": "docs/admission.md",
+    "exec": "docs/admission.md#run-a-trusted-command",
     "source_scope": "docs/source-scope.md"
   },
-  "workflow": ["draft", "lint", "run", "compare", "review", "gate", "admit"],
+  "workflow": ["draft", "lint", "run", "compare", "review", "gate", "admit", "exec"],
   "releases": {
     "0.10.1": "released",
     "0.11.0": "released",
-    "0.12.0": "release preparation"
+    "0.12.0": "released",
+    "0.13.0": "release preparation"
   },
   "release_links": {
-    "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0"
+    "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0",
+    "0.12.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0"
   }
 }

@@ -32,20 +32,26 @@
     },
     "0.13.0": {
       "name": "Local verification and trusted execution",
-      "status": "in development",
+      "status": "verified scope complete",
       "feature_map": {
-        "local_mcp": "Read evidence, acceptance, and admission decisions without writing a journal.",
-        "caac admit exec": "A trusted runner records admission and applies the bounded effect only after admission succeeds."
+        "local_mcp": "Three read-only verification checks and the existing lint tool. BATCH-006 verified CLI parity, stale and blocked decisions, input errors, and journal preservation.",
+        "caac admit exec": "Records admission before launching a trusted command, followed by completion or uncertainty. Tests verified zero effects for denied requests and one effect for two concurrent invocations.",
+        "CAAC-27": "Complete. All three CI jobs used pinned Rust 1.100.1 with rustfmt and Clippy."
+      },
+      "completed_tickets": {
+        "CAAC-27": "https://github.com/lazy9sascha/contract-as-a-code/actions/runs/46526631637"
       },
       "workflow": [
-        ["check_evidence_acceptance_and_admission", "use_trusted_runner"],
-        ["use_trusted_runner", "record_admission_before_effect"],
-        ["record_admission_before_effect", "confirm_effect_or_record_uncertainty"]
+        ["inspect_evidence_acceptance_and_admission", "check_trusted_execution_request"],
+        ["check_trusted_execution_request", "record_admission_before_launch"],
+        ["record_admission_before_launch", "run_trusted_command"],
+        ["run_trusted_command", "record_completed"],
+        ["run_trusted_command", "record_uncertain_for_reconciliation"]
       ]
     }
   },
   "follow_up_for_1.0.0": [
-    "Integrate a trusted runner that selects and protects the manifest, checkout, receipt, and shared journal and applies effects after successful admission.",
+    "Integrate caac admit exec into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.",
     "Bind review and approval to authenticated identities and carry verified identity and authority through admission and recovery."
   ],
   "guide": "ROADMAP.md"
