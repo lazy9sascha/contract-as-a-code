@@ -1,0 +1,16 @@
+{
+  "clause": "BATCH-006",
+  "clause_text": "`BatchProcessor` must continue with the next item after an `Error` result.",
+  "case": "Continue after error",
+  "contract": "examples/batch-division.md",
+  "implementation": "src/batch.rs",
+  "test_file": "tests/batch.rs",
+  "test": "batch_006_continues_after_zero_divisor",
+  "input": [
+    { "numerator": 1, "denominator": 0 },
+    { "numerator": 9, "denominator": 2 }
+  ],
+  "expected": {
+    "completed": [{ "error": "ZeroDivisor" }, { "ok": 4 }]
+  }
+}

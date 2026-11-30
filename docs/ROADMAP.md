@@ -56,7 +56,7 @@ Implementation starts after the 0.10.0 draft-generation milestone closes. The fi
 
 When two readings of a clause predict different results, retain the smallest input that distinguishes them. The intended outcome stays open until resolved. Once resolved, the same input becomes a regression case. A syntax pass alone leaves semantic review pending.
 
-For example, `BATCH-006` requires processing to continue after an item fails. The existing Rust test sends a zero divisor followed by two valid pairs and expects both later results to be `Ok(4)`. The proposed feature would show which code and test revisions produced the observed result. [Clause](../examples/batch-division.md) · [Rust test](../tests/batch.rs)
+The first cases bind `BATCH-006` to a zero divisor followed by one valid pair and `DIV-002` to division with a negative numerator. Each execution record contains the actual result and the revisions used to build and run the test. [Execution evidence guide](execution-evidence.md) · [Batch contract](../examples/batch-division.md) · [Rust tests](../tests/batch.rs)
 
 | Work | First completion check |
 | --- | --- |
@@ -65,7 +65,9 @@ For example, `BATCH-006` requires processing to continue after an item fails. Th
 | E5–E6 · Change and rerun | Change a bound dependency. Mark the affected evidence stale, retain the original run and record a fresh result. |
 | Local and CI enforcement | Run the same check on a passing fixture, a broken binding and a behavior regression. Report the affected clause and reason. Missing or stale execution evidence cannot pass the check. |
 
-Current candidate traces cover declared relationships and document locations. The experimental comparator identifies fixed and regressed cases in [caller-supplied observations](observation-comparison.md). Implementation bindings, execution records and freshness are planned.
+Candidate traces cover declared relationships and document locations. The experimental comparator identifies fixed and regressed cases in [caller-supplied observations](observation-comparison.md). The batch evidence workflow covers `BATCH-006` and `DIV-002`. The Cargo workflow binds a clause to one existing integration test and checks its receipt against the checkout. General dependency tracing remains planned.
+
+Project-level review covers public and internal code. The [source scope check](source-scope.md) inventories the exact Git tree and reports changed paths without declared clause links. Reviewers still check each link for applicability and identify uncovered duties.
 
 ## Backlog
 
@@ -99,7 +101,7 @@ Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign i
 | CLI library reuse | Decide whether a shared argument parser preserves the four commands' inputs, diagnostics and outputs. | CAAC-35 |
 | PigeonMQ validation | Trace one selected operation from contract to test and reproduce a failure case. | Open proposal |
 | CooCoo pilot | After PigeonMQ validation, evaluate one integration against agreed success and failure criteria. Its role in 1.0.0 remains open. | Open proposal |
-| Rust MCP adapter | Return the same results and errors as the CLI through the shared core. | Open proposal |
+| Skill and MCP workflow | Local MCP lint shares the CLI checker. Extend MCP review to candidate verification and clause tracing. | [Local MCP workflow and checks](skill-workflows.md#local-mcp-review) |
 | Coop knowledge base | Resolve an exact contract revision and flag stale or inaccessible copies. | Open proposal |
 | Skill distribution | Package the CAAC authoring skill for installation after the core workflow is validated. | Deferred |
 

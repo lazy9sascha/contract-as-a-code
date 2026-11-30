@@ -1,0 +1,11 @@
+{
+  "clause": "DIV-002",
+  "clause_text": "Otherwise, if the numerator and denominator have opposite signs, `BatchProcessor` must return `Ok(-magnitude)` from `apply`.",
+  "case": "Negative numerator",
+  "contract": "examples/batch-division.md",
+  "implementation": "src/batch.rs",
+  "test_file": "tests/batch.rs",
+  "test": "div_002_negative_numerator_truncates_toward_zero",
+  "input": [{ "numerator": -7, "denominator": 2 }],
+  "expected": { "completed": [{ "ok": -3 }] }
+}

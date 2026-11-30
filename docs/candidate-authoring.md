@@ -64,12 +64,12 @@ The version is `caac-candidate-v1`. Entity IDs and package-local references are 
 - `operation`: unique name, a named input map, output type, one or more clause references, and explicit exclusions.
 - `expression`: nonblank authored `text`, a named operand type map in `inputs`, an `output` type, and one or more `clause_refs`.
 - `exception`: a clause target, optional sentence part, `input-equals` applicability and a `replace-result` effect. The input field and replacement result must match every operation sharing the target clause.
-- `case`: exactly one of `operation` or `expression`, with a non-null ID of the corresponding kind. Supply every declared input with its type, a typed expected result, and one or more of the target's clause references. For an operation, `exception_refs` lists any exceptions targeting those clauses. For an expression, supply an empty `exception_refs` list.
+- `case`: exactly one of `operation` or `expression`, with a non-null ID of the corresponding kind. Supply every declared input with its type, a typed expected result, and one or more of the target's clause references. For an operation, `exception_refs` lists cited exceptions targeting those clauses. Each citation requires the case input to match `input-equals` and the expected result to match `replace-result`. For an expression, supply an empty `exception_refs` list.
 - `annex`: status, title, ordered column names and rows of typed values.
 - `form`: status, title and ordered fields with an ID, label, value type and required flag.
 - `sentence-part`: an explicit first or second part of a named parent clause.
 
-Admitted value types are `i32`, `bool`, and `string`. Validation checks the declared structure and references. Cases record expected behavior. Exception review remains pending.
+Admitted value types are `i32`, `bool`, and `string`. Cases for the same operation or expression and the same typed inputs must agree on the expected result. Validation checks the declared structure and references. Cases record expected behavior. Exception review remains pending.
 
 The manifest's `semantic_sha256` is a serialized semantic-content hash: SHA-256 of the module's deterministic pretty-JSON serialization of the complete `semantic` object (`namespace`, `entities`, and `unresolved`). It includes unresolved questions and every entity field; it excludes `presentation`, `authority`, and provenance. This checksum is distinct from the domain-separated revision identifiers below. It is a versioned implementation encoding, not a claim of universal JSON canonicalization or semantic equivalence. Presentation changes preserve semantic identity; semantic changes produce a different semantic hash. Old evidence is not imported or declared current.
 

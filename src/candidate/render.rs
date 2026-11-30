@@ -112,8 +112,8 @@ fn fields(out: &mut String, value: &impl Serialize) -> Result<(), String> {
 fn heading_level(depth: usize) -> String {
     "#".repeat(depth.min(6))
 }
-fn entity(out: &mut String, value: &Entity, depth: usize) -> Result<(), String> {
-    let kind = match value {
+fn entity_label(value: &Entity) -> &'static str {
+    match value {
         Entity::Definition { .. } => "Definition",
         Entity::Clause { .. } => "Clause",
         Entity::Operation { .. } => "Operation",
@@ -123,7 +123,11 @@ fn entity(out: &mut String, value: &Entity, depth: usize) -> Result<(), String> 
         Entity::Form { .. } => "Form",
         Entity::SentencePart { .. } => "Sentence-Part",
         Entity::Expression { .. } => "Expression",
-    };
+    }
+}
+
+fn entity(out: &mut String, value: &Entity, depth: usize) -> Result<(), String> {
+    let kind = entity_label(value);
     out.push_str(&format!(
         "{} {kind} · {}\n\n",
         heading_level(depth),
@@ -169,6 +173,40 @@ fn entity(out: &mut String, value: &Entity, depth: usize) -> Result<(), String> 
         _ => {}
     }
     Ok(())
+}
+
+pub(super) fn compact_view(candidate: &Candidate) -> Result<String, String> {
+    let mut out = format!(
+        "# Contract draft\n\nPackage {}. Owner acceptance and implementation admission pending.\n\n",
+        literal(&candidate.semantic.namespace)?,
+    );
+    for entity in &candidate.semantic.entities {
+        let kind = entity_label(entity);
+        out.push_str(&format!("## {kind} {}\n\n", literal(&entity.id())?));
+        let mut body = serde_json::to_value(entity).map_err(|error| error.to_string())?;
+        let object = body.as_object_mut().ok_or("Expected typed entity")?;
+        object.remove("id");
+        object.remove("kind");
+        object.retain(|_, value| !value.as_array().is_some_and(Vec::is_empty));
+        fields(&mut out, &body)?;
+    }
+    if !candidate.semantic.unresolved.is_empty() {
+        out.push_str("## Open decisions\n\n");
+        for decision in &candidate.semantic.unresolved {
+            out.push_str(&format!(
+                "- {} {}{}\n",
+                literal(&decision.id)?,
+                literal(&decision.question)?,
+                if decision.required { " (required)" } else { "" },
+            ));
+            if let Some(proposal) = &decision.proposal {
+                out.push_str(&format!("  - Pending proposal {}\n", literal(proposal)?));
+            }
+        }
+        out.push('\n');
+    }
+    out.push_str("Use the verified review bundle for layout and revision bindings.\n");
+    Ok(out)
 }
 
 fn attachments(

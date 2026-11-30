@@ -1,0 +1,137 @@
+{
+  "title": "CAAC skill workflows",
+  "summary": "Choose a CAAC skill for the task in front of you. The CLI checks cases and execution receipts. Local MCP supports contract lint.",
+  "features": [
+    {
+      "id": "author",
+      "request": "Draft or revise a contract.",
+      "skill": "caac",
+      "path": "../.agents/skills/caac/SKILL.md",
+      "result": "A reviewable draft with open decisions and verification results."
+    },
+    {
+      "id": "review",
+      "request": "Review an existing draft or package.",
+      "skill": "caac-review",
+      "path": "../.agents/skills/caac-review/SKILL.md",
+      "result": "Cited findings that connect the Markdown, intermediate design, implementation, and tests."
+    },
+    {
+      "id": "implement",
+      "request": "Implement a reviewed clause with independent candidates.",
+      "skill": "caac-implement",
+      "path": "../.agents/skills/caac-implement/SKILL.md",
+      "result": "A selected implementation with a recorded comparison and replay evidence."
+    },
+    {
+      "id": "verify",
+      "request": "Replay a case or check a saved execution receipt.",
+      "skill": "caac-verify",
+      "path": "../.agents/skills/caac-verify/SKILL.md",
+      "result": "The case result, its evidence, and the revision it applies to."
+    },
+    {
+      "id": "impact",
+      "request": "Find which clauses need review or replay after a change.",
+      "skill": "caac-impact",
+      "path": "../.agents/skills/caac-impact/SKILL.md",
+      "result": "Affected clauses and cases, their evidence status, and changes without a declared mapping."
+    }
+  ],
+  "implementation_roles": [
+    { "role": "Designer", "responsibility": "Pin the clause and cases. Sketch the interface, mock output, and critical pseudocode." },
+    { "role": "Implementers A and B", "responsibility": "Build the same task in separate workspaces from the same reviewed inputs." },
+    { "role": "Reviewer", "responsibility": "Read the Markdown first. Challenge the mock and then compare both candidates against the same acceptance cases." },
+    { "role": "Integrator", "responsibility": "Select a base from the review, incorporate justified changes, and rerun the checks on the final code." },
+    { "role": "Owner", "responsibility": "Resolve open contract policy and approve the exact revision when ready." }
+  ],
+  "case_review": {
+    "invocation": "For a new review, invoke `$caac-review` with the contract path and case name, for example `$caac-review Review the Continue after error case in examples/batch-division.md.`",
+    "method": "Read the clause and its definitions before the code. Record the precondition and each promised result. Match them to the Markdown case, mock or pseudocode, and exact test assertion. An implementation observation does not create a requirement.",
+    "example": "For an identical keyed send, a same-ID check can miss a missing duplicate flag. Record both observations if the clause requires both. The selected case should fail if either result changes.",
+    "command": "caac review-check case-review.json --root .",
+    "manifest": {
+      "format": "caac-case-review-v1",
+      "contract": "CONTRACT.md",
+      "case": {
+        "clause": "QUEUE-001",
+        "clause_text": "The queue must return the original with the duplicate flag set.",
+        "name": "Replay",
+        "input": "Send the same keyed message twice.",
+        "expected": "The same message ID and duplicate=true on replay."
+      },
+      "artifacts": [
+        { "path": "design.md", "sha256": "REPLACE_WITH_LOWERCASE_SHA256" }
+      ]
+    },
+    "inputs": "Use text from the selected Markdown contract. Replace the example digest with the SHA-256 from the file the reviewer read. Use `shasum -a 256 design.md`. Add the reviewed mock, source, or test files as needed. Select one case and one to 32 artifacts. Paths are relative to the review root. Each selected file and the manifest can contain up to 1 MiB.",
+    "results": "Exit 0 means the case matches and every selected artifact has the recorded bytes. Exit 1 reports a missing or edited clause, a changed case, an ordinary lint failure, or a changed artifact. Exit 2 reports an invalid manifest or an unavailable file, including an unsafe selection. The JSON result keeps semantic review and owner acceptance pending.",
+    "ci": {
+      "description": "The `contract-impact` job checks the [BATCH-006 review manifest](../examples/batch-006-review.json) and replays the case against the checkout. The pull request summary lists changes to bound paths and verification inputs. It shows before and after values when the case binding changes. It reports review findings and expected and observed behavior. The job fails if the saved review differs or the replay cannot report a current pass. Files without a declared mapping appear in the JSON artifact. With `caac` on your `PATH`, run the same check from the repository root.",
+      "command": "results=$(mktemp -d)\npython3 -I scripts/check-contract-impact.py --base BASE_COMMIT --out \"$results/impact\""
+    },
+    "pre_commit": {
+      "description": "The repository's pre-commit hook checks the BATCH-006 review against staged Git blobs. Run the same check from the repository root. The hook checks the review before formatting checks and tests.",
+      "command": "python3 -I scripts/check-contract-impact.py --staged"
+    }
+  },
+  "mcp_review": {
+    "scope": "Start the installed binary with `caac mcp` as a local stdio server. Use `caac_lint` to check the syntax and case references of selected Markdown. The CLI and MCP share the same Rust checks.",
+    "client_configuration": { "mcpServers": { "caac": { "command": "caac", "args": ["mcp"] } } },
+    "input": "Send scope as `complete`, `partial`, or `unknown`. Send an ordered `documents` array with one to eight objects containing `name` and `markdown`. Each name must be unique and contain one to 128 Unicode scalar values with at least one non-whitespace character. Each document can contain up to 256 KiB of UTF-8 Markdown. The name is a display label. The stdio transport discards malformed JSON frames and lines over 16 MiB.",
+    "result": "The structured result echoes the caller-declared scope and includes the SHA-256 of each document, lint status, diagnostics, and `semantic_review: pending`. A broken reference produces `lint: failed`. Invalid tool arguments produce a tool error. The tool reads and checks the supplied text in memory.",
+    "verification": "Run `cargo test --locked --test mcp` to replay initialization, discovery, valid and invalid inputs, cross-document references, CLI parity, and the maximum escaped input. Register the local command in your MCP client. In Codex, run `codex mcp add caac -- caac mcp`. Use an absolute path to the installed binary if the client cannot resolve `caac`.",
+    "follow_up": "Candidate verification and clause tracing remain available through the CLI. To assess coverage, the review skill needs an approved obligation list and an explicit review scope."
+  },
+  "flowchart": {
+    "start": "goal",
+    "nodes": [
+      { "id": "goal", "label": "What do you need?", "shape": "decision" },
+      { "id": "author", "label": "Use caac" },
+      { "id": "draft", "label": "Draft and open decisions" },
+      { "id": "review", "label": "Use caac-review" },
+      { "id": "case_review", "label": "Check the recorded case and artifact hashes" },
+      { "id": "ci", "label": "Check the pull request in CI" },
+      { "id": "ci_check", "label": "Map changed paths, check the saved review, and replay the case" },
+      { "id": "pre_commit", "label": "Check the staged review before commit" },
+      { "id": "mcp", "label": "Review checks through local MCP" },
+      { "id": "findings", "label": "Review disposition and findings" },
+      { "id": "implement", "label": "Use caac-implement" },
+      { "id": "mock", "label": "Review the mock and pseudocode" },
+      { "id": "candidate_a", "label": "Implement A" },
+      { "id": "candidate_b", "label": "Implement B" },
+      { "id": "replay", "label": "Review and replay both candidates" },
+      { "id": "integrate", "label": "Select, integrate, and verify" },
+      { "id": "verify", "label": "Use caac-verify" },
+      { "id": "verification_result", "label": "Report case result and evidence" },
+      { "id": "impact", "label": "Use caac-impact" },
+      { "id": "impact_result", "label": "List cases to review or replay" }
+    ],
+    "edges": [
+      { "from": "goal", "to": "author", "label": "Write or revise" },
+      { "from": "author", "to": "draft" },
+      { "from": "goal", "to": "review", "label": "Review" },
+      { "from": "review", "to": "findings", "label": "CLI lint and package verification" },
+      { "from": "review", "to": "case_review", "label": "Reviewed handwritten case" },
+      { "from": "goal", "to": "ci", "label": "Check a pull request" },
+      { "from": "goal", "to": "pre_commit", "label": "Check a staged change" },
+      { "from": "pre_commit", "to": "findings" },
+      { "from": "ci", "to": "ci_check" },
+      { "from": "ci_check", "to": "impact_result" },
+      { "from": "case_review", "to": "findings" },
+      { "from": "review", "to": "mcp", "label": "MCP lint" },
+      { "from": "mcp", "to": "findings" },
+      { "from": "goal", "to": "implement", "label": "Implement" },
+      { "from": "implement", "to": "mock" },
+      { "from": "mock", "to": "candidate_a" },
+      { "from": "mock", "to": "candidate_b" },
+      { "from": "candidate_a", "to": "replay" },
+      { "from": "candidate_b", "to": "replay" },
+      { "from": "replay", "to": "integrate" },
+      { "from": "goal", "to": "verify", "label": "Replay or check evidence" },
+      { "from": "verify", "to": "verification_result" },
+      { "from": "goal", "to": "impact", "label": "Inspect a change" },
+      { "from": "impact", "to": "impact_result" }
+    ]
+  }
+}

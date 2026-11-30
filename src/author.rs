@@ -55,15 +55,25 @@ pub fn create_with_scope_size(
         )?)
     };
     let title = title.trim();
-    let mut text = format!(
-        "# {title}\n\nMode: {mode}. Revision: draft-1. Status: draft. Owner acceptance: pending.\n{scope_note}\n\
+    let mut text = if mode == "scratch" {
+        format!(
+            "# {title}\n\nMode: scratch. Revision: draft-1. Status: draft. Owner acceptance: pending.\n{scope_note}{}\n\n\
+## Scope\n\nOPEN: Define the actor, inputs, terms, and exclusions for {title}.\n\n\
+## Behavior\n\nOPEN: Give each promised result, effect, or failure a stable ID.\n\n\
+## Cases\n\nOPEN: Give a representative input, expected result, and clause ID.\n",
+            crate::checker::COMPACT_LAYOUT,
+        )
+    } else {
+        format!(
+            "# {title}\n\nMode: {mode}. Revision: draft-1. Status: draft. Owner acceptance: pending.\n{scope_note}\n\
 ## Scope\n\nOPEN: Define the actor, boundary, observables, and exclusions for {title}.\n\n\
 ## Terms and inputs\n\nOPEN: Define terms, input types, ranges, and invalid input handling.\n\n\
 ## Results and failures\n\nOPEN: Define outputs, effects, completion, and failure behavior.\n\n\
 ## Clauses\n\nOPEN: Write ID | actor must obligation clauses after resolving the required decisions.\n\n\
 ## Cases\n\nOPEN: Record inputs, expected results, clause IDs, and boundary or failure cases.\n\n\
 ## Decisions\n\nOPEN: Name the owner and record acceptance of the exact contract revision.\n"
-    );
+        )
+    };
     if mode != "scratch" {
         text.push_str(
             "\n## Observed behavior\n\nOPEN: Inspect the selected baseline files. Separate observed behavior from approved requirements.\n\n\

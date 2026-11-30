@@ -1,0 +1,12 @@
+{
+  "contract": "caac-contract.md",
+  "clause": "SEND-004",
+  "clause_text": "After a conflicting replay, the queue must preserve the stored message for that key.",
+  "case": "Conflict preserves the message",
+  "input": "Store `original`, then send `changed` with the same key.",
+  "expected": "`{\"error\":\"Conflict\",\"before_body\":\"original\",\"after_body\":\"original\",\"original_message_preserved\":true,\"another_delivery\":false}`",
+  "test_file": "tests/caac_pigeonmq_conflict.rs",
+  "target": "caac_pigeonmq_conflict",
+  "test": "conflicting_replay_preserves_the_stored_message",
+  "observation": "json"
+}

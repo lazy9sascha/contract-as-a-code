@@ -96,6 +96,35 @@ fn results_preserve_order_duplicates_and_continue_after_zero_divisors() {
 }
 
 #[test]
+fn batch_006_continues_after_zero_divisor() {
+    observe_case(include_str!("../examples/batch-006-evidence.json"));
+}
+
+#[test]
+fn div_002_negative_numerator_truncates_toward_zero() {
+    observe_case(include_str!("../examples/div-002-evidence.json"));
+}
+
+fn observe_case(binding: &str) {
+    let binding: Value = serde_json::from_str(binding).unwrap();
+    let actual = match run(&binding["input"]) {
+        BatchResult::Completed(items) => {
+            let items: Vec<_> = items
+                .into_iter()
+                .map(|item| match item {
+                    ItemResult::Ok(value) => json!({"ok": value}),
+                    ItemResult::ZeroDivisor => json!({"error": "ZeroDivisor"}),
+                })
+                .collect();
+            json!({"completed": items})
+        }
+        BatchResult::InvalidInput => json!({"invalid_input": true}),
+    };
+    println!("CAAC_OBSERVATION {actual}");
+    assert_eq!(actual, binding["expected"]);
+}
+
+#[test]
 fn invalid_entire_input_is_rejected() {
     let mut invalid_values = vec![
         Value::Null,

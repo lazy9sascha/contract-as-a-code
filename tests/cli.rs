@@ -58,20 +58,11 @@ fn assert_code(value: &Value, expected: &str) {
 }
 
 #[test]
-fn root_help_lists_sync_and_compare_observations_once() {
+fn root_help_and_argument_errors_share_command_usage() {
     let output = caac().arg("--help").output().expect("run caac --help");
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).expect("decode help");
-
-    for command in ["caac sync ", "caac compare-observations "] {
-        assert_eq!(
-            help.lines()
-                .filter(|line| line.trim_start().starts_with(command))
-                .count(),
-            1,
-            "expected one usage line for {command}"
-        );
-    }
+    let (_, usage) = help.split_once("Usage:\n").expect("root help usage");
 
     let output = caac()
         .arg("unknown-command")
@@ -79,7 +70,30 @@ fn root_help_lists_sync_and_compare_observations_once() {
         .expect("run caac with an unknown command");
     assert_eq!(output.status.code(), Some(2));
     let error = String::from_utf8(output.stderr).expect("decode error");
-    assert!(error.contains("caac compare-observations --before FILE --after FILE"));
+    let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
+    assert_eq!(usage, error_usage);
+    assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
+
+    for command in [
+        "sync",
+        "compare-observations",
+        "lint",
+        "mcp",
+        "review-check",
+        "evidence",
+    ] {
+        assert_eq!(
+            usage
+                .lines()
+                .filter(|line| {
+                    let mut tokens = line.split_ascii_whitespace();
+                    tokens.next() == Some("caac") && tokens.next() == Some(command)
+                })
+                .count(),
+            1,
+            "expected one usage line for {command}"
+        );
+    }
 }
 
 #[test]
@@ -122,6 +136,9 @@ fn all_authoring_modes_create_reviewable_drafts_without_running_sources() {
         let baseline_path = destination.join("baseline.json");
         if mode == "scratch" {
             assert!(!baseline_path.exists());
+            assert!(text.contains("Layout: compact."));
+            assert!(text.contains("## Behavior"));
+            assert!(!text.contains("## Results and failures"));
         } else {
             let baseline: Value =
                 serde_json::from_slice(&fs::read(&baseline_path).expect("read source baseline"))
@@ -648,6 +665,303 @@ fn checker_cli_uses_zero_one_and_two_exit_codes_and_json_reports() {
 
     let no_files = caac().arg("check").arg("--json").output().unwrap();
     assert_eq!(no_files.status.code(), Some(2));
+}
+
+#[test]
+fn lint_requires_explicit_case_inputs_and_existing_clause_bindings() {
+    let dir = tempdir().unwrap();
+    let header = "| Case | Input | Expected result | Clauses |";
+    let divider = "| --- | --- | --- | --- |";
+    let row = "| Replay | Same input | Same result | RULE-001, @RULE-001 |";
+    let valid_table = format!("{header}\n{divider}\n{row}");
+    let cases = [
+        (valid_table.clone(), 0, None),
+        (
+            valid_table.replace("| Input |", "| Action |"),
+            1,
+            Some(("case-table-header", 4)),
+        ),
+        (
+            valid_table.replace("Same input", ""),
+            1,
+            Some(("case-row", 6)),
+        ),
+        (
+            valid_table.replace("RULE-001, @RULE-001", "RULE-999"),
+            1,
+            Some(("unknown-id", 6)),
+        ),
+        (
+            valid_table.replace("RULE-001, @RULE-001", "See RULE-001"),
+            1,
+            Some(("case-clause-id", 6)),
+        ),
+        (
+            valid_table.replace(divider, &format!("\n{divider}")),
+            1,
+            Some(("case-table-divider", 6)),
+        ),
+        (
+            format!("```markdown\n{valid_table}\n```"),
+            1,
+            Some(("missing-case-table", 3)),
+        ),
+    ];
+    for (index, (table, exit, finding)) in cases.into_iter().enumerate() {
+        let draft = format!("{VALID}\n## Acceptance cases\n{table}\n");
+        let path = write_file(
+            dir.path(),
+            &format!("contract-{index}.md"),
+            draft.as_bytes(),
+        );
+        let syntax = run_check(std::slice::from_ref(&path));
+        assert_eq!(syntax.status.code(), Some(0), "{draft}");
+        let output = caac().args(["lint", "--json"]).arg(&path).output().unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{draft}");
+        let report = json_output(&output);
+        assert_eq!(report["semantic_review"], "pending");
+        if let Some((code, line)) = finding {
+            assert_eq!(report["lint"], "failed");
+            assert_eq!(report["diagnostics"][0]["code"], code);
+            assert_eq!(report["diagnostics"][0]["line"], line);
+            assert_eq!(report["diagnostics"][0]["path"], path.to_str().unwrap());
+        } else {
+            assert_eq!(report["lint"], "passed");
+            assert_eq!(report["diagnostics"], json!([]));
+        }
+    }
+}
+
+#[test]
+fn required_case_uses_the_visible_contract() {
+    let directory = tempdir().unwrap();
+    let visible = "OTHER-001 | The queue must keep its item.\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Other | Item | Kept | @OTHER-001 |\n";
+    let masked = format!(
+        "---\n{VALID}\n## Contract cases\n| Continue | Failure then item | Retained | @RULE-001 |\n---\n\n{visible}"
+    );
+    let ordinary = format!("{VALID}\n{visible}");
+    let changed = ordinary.replace("must return", "must keep");
+    for (index, (contract, diagnostic)) in [
+        (masked, "required-clause"),
+        (ordinary, "required-case"),
+        (changed, "required-clause-text"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = write_file(
+            directory.path(),
+            &format!("binding-{index}.md"),
+            contract.as_bytes(),
+        );
+        let ordinary_check = caac().args(["lint", "--json"]).arg(&path).output().unwrap();
+        assert_eq!(ordinary_check.status.code(), Some(0), "{contract}");
+        let binding_check = caac()
+            .args([
+                "lint",
+                "--json",
+                "--require-case",
+                "RULE-001",
+                "The processor must return the result.",
+                "Continue",
+                "Failure then item",
+                "Retained",
+                "--",
+            ])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert_eq!(binding_check.status.code(), Some(1));
+        assert_code(&json_output(&binding_check), diagnostic);
+    }
+}
+
+#[test]
+fn review_check_keeps_the_reviewed_expectation_and_artifact_revision() {
+    let dir = tempdir().unwrap();
+    let clause = "The queue must return the original with the duplicate flag set.";
+    let input = "Send the same keyed message twice.";
+    let expected = "The same message ID and duplicate=true on replay.";
+    let text = format!(
+        "QUEUE-001 | {clause}\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Replay | {input} | {expected} | @QUEUE-001 |\n"
+    );
+    let design = b"Replay returns the existing message with duplicate=true.\n";
+    let design_digest: String = Sha256::digest(design)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let contract_path = write_file(dir.path(), "CONTRACT.md", text.as_bytes());
+    let design_path = write_file(dir.path(), "design.md", design);
+    let mut manifest = json!({
+        "format": "caac-case-review-v1",
+        "contract": "CONTRACT.md",
+        "case": {
+            "clause": "QUEUE-001",
+            "clause_text": clause,
+            "name": "Replay",
+            "input": input,
+            "expected": expected,
+        },
+        "artifacts": [{"path": "design.md", "sha256": design_digest}],
+    });
+    let manifest_path = write_file(
+        dir.path(),
+        "review.json",
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+    let review = || {
+        caac()
+            .arg("review-check")
+            .arg(&manifest_path)
+            .arg("--root")
+            .arg(dir.path())
+            .output()
+            .unwrap()
+    };
+
+    let pass = review();
+    assert_eq!(pass.status.code(), Some(0), "{pass:?}");
+    assert_eq!(json_output(&pass)["review_check"], "passed");
+    assert_eq!(json_output(&pass)["semantic_review"], "pending");
+    assert_eq!(json_output(&pass)["owner_acceptance"], "pending");
+
+    fs::write(
+        &contract_path,
+        text.replace(expected, "The same message ID."),
+    )
+    .unwrap();
+    let lint = caac().arg("lint").arg(&contract_path).output().unwrap();
+    assert_eq!(lint.status.code(), Some(0));
+    let weak = review();
+    assert_eq!(weak.status.code(), Some(1));
+    assert_code(&json_output(&weak), "required-case");
+    assert_eq!(json_output(&weak)["diagnostics"][0]["line"], 7);
+    assert!(
+        json_output(&weak)["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Expected result")
+    );
+
+    fs::write(&contract_path, text).unwrap();
+    fs::write(design_path, b"Replay returns without the flag.").unwrap();
+    let stale = review();
+    assert_eq!(stale.status.code(), Some(1));
+    assert_code(&json_output(&stale), "reviewed-artifact-changed");
+    assert_eq!(json_output(&stale)["diagnostics"][0]["path"], "design.md");
+
+    manifest["artifacts"][0]["path"] = json!("../design.md");
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let invalid = review();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("below the review root"));
+}
+
+#[test]
+fn compact_lint_checks_the_declared_layout_or_explicit_profile() {
+    let directory = tempdir().unwrap();
+    let flat = format!(
+        "# Article 1 summary\n\nLayout: compact.\n\n## Sending\n\n{VALID}\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Send | Request | Result | @RULE-001 |\n"
+    );
+    let file = write_file(directory.path(), "compact.md", flat.as_bytes());
+    let lint = |options: &[&str]| {
+        caac()
+            .args(["lint", "--json"])
+            .args(options)
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(lint(&[]).status.code(), Some(0));
+    fs::write(
+        &file,
+        flat.replace("## Sending", "## Item mix\n\n## Section 2FA"),
+    )
+    .unwrap();
+    assert_eq!(lint(&[]).status.code(), Some(0));
+
+    let nested = flat.replace("## Sending", "## Article 1\n\n### 제 1 항");
+    fs::write(&file, &nested).unwrap();
+    let marked = lint(&[]);
+    assert_eq!(marked.status.code(), Some(1));
+    let diagnostics = json_output(&marked);
+    let lines: Vec<_> = diagnostics["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["code"] == "compact-layout")
+        .map(|row| row["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [5, 7]);
+    assert_eq!(lint(&["--profile", "structured"]).status.code(), Some(0));
+
+    let visible_guide = flat.replace(
+        "## Sending",
+        "## Article No. &#49;\n\n## Guide (non-normative)\n\n### Detail\n\n## Sending",
+    );
+    fs::write(&file, visible_guide).unwrap();
+    let guide = lint(&[]);
+    assert_eq!(guide.status.code(), Some(1));
+    let guide = json_output(&guide);
+    let lines: Vec<_> = guide["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["code"] == "compact-layout")
+        .map(|row| row["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [5, 9]);
+
+    let outline = flat.replace("## Sending", "## Sending\n\n1. Send\n   1. Retry");
+    fs::write(&file, outline).unwrap();
+    assert_code(&json_output(&lint(&[])), "compact-layout");
+
+    fs::write(&file, nested.replace("Layout: compact.\n\n", "")).unwrap();
+    assert_eq!(lint(&[]).status.code(), Some(0));
+    assert_eq!(lint(&["--profile", "compact"]).status.code(), Some(1));
+}
+
+#[test]
+fn candidate_view_renders_verified_content_without_repeating_raw_json() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("package");
+    let apply = caac()
+        .args([
+            "candidate",
+            "apply",
+            "--base",
+            "examples/candidate/itoa/draft.json",
+            "--answers",
+            "examples/candidate/itoa/answers.json",
+            "--output",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(apply.status.code(), Some(0), "{apply:?}");
+    let view = || {
+        caac()
+            .args(["candidate", "view", "--candidate"])
+            .arg(path.join("candidate.json"))
+            .arg("--provenance")
+            .arg(path.join("provenance.json"))
+            .arg("--review")
+            .arg(path.join("review.md"))
+            .output()
+            .unwrap()
+    };
+    let output = view();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let markdown = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(markdown.matches("rule-format-128").count(), 1);
+    assert!(markdown.contains("Formatting the unsigned 64-bit integer 128"));
+    assert!(markdown.contains("Which other integer inputs should this draft cover?"));
+    assert!(!markdown.contains("```json"));
+
+    fs::write(path.join("review.md"), "# Changed review").unwrap();
+    let invalid = view();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
 }
 
 #[test]

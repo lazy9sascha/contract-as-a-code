@@ -1,6 +1,6 @@
 ---
 name: "caac"
-description: "Use when writing or reviewing a contract in the Contract as a Code style: clauses with IDs, defined terms, short normative sentences, acceptance cases, and evidence-based completion. Triggers: contract, clause, CAAC, contract-as-code, contract completion, contract review, write contract, review contract."
+description: "Author or revise a CAAC contract. Use to draft a project or component contract from requirements or source, define clauses and acceptance cases, or apply approved changes."
 ---
 
 # Contract as a Code (CAAC)
@@ -12,15 +12,21 @@ implemented; draft generation and integrity checks do not provide that gate.
 
 ## When to use
 
+For an independent review of an existing draft, use [caac-review](../caac-review/SKILL.md).
+
 - You need to define permitted behavior before implementation starts.
 - You need machine-checkable clauses with IDs and acceptance cases.
 - You need evidence-based completion, not an LLM assertion.
 
 ## Source-informed draft workflow
 
-When asked to generate a draft from an existing project, execute the complete [scan-to-draft procedure](../../../docs/scan-to-draft.md). You are the LLM author: generate the intermediate typed base and answers, call the tools, inspect failures and deliver verified candidate JSON plus Markdown. Do not hand the user blank inputs to complete. Keep source facts, inferred requirements and human acceptance separate. This is assistant orchestration, not an embedded model-provider CLI.
+State whether the user asked for a project or a component. For a project request, map existing product promises before writing a draft. Retain each promise in a clause, an explicit exclusion, or an open decision. Record any component-only result as incomplete at project scope.
+
+When asked to generate a draft from an existing project, execute the complete [scan-to-draft procedure](../../../docs/scan-to-draft.md). Generate the typed base and answers, apply them, and verify the candidate. Lead with the [readable contract](../../../docs/scan-to-draft.md#deliver-a-readable-contract), with links to the verified artifacts and available execution evidence. Keep source facts, inferred requirements, and human acceptance separate.
 
 For an existing project, start with source scanning even when no contract exists. Collect existing contracts separately from source observations. Preserve their exact UTF-8 text and byte hashes. Collection records caller-selected roles as unverified; embedded revision declarations remain text, not validated revision metadata. Retain original artifacts when external revision history matters. A README introduction or contract index is not a root contract.
+
+For a project-level draft, [account for all code](../../../docs/scan-to-draft.md#account-for-all-code) before claiming coverage. Include private modules, build and release logic, and tests. Record clause links and unresolved responsibilities against the exact tree. Use shared clauses for shared invariants. Keep the root readable by linking to responsibility contracts.
 
 Use deterministic tools for observations and integrity checks. Use the evidence to propose, not certify, missing coverage, implementation mismatches and unverified relationships. Keep code-derived facts, contract requirements, user intent and inference distinct. Unknown intent remains a question. A missing root contract is an unresolved result requirement, not a prerequisite to scanning.
 
@@ -80,6 +86,7 @@ Before writing, estimate the contract scope using T-shirt sizing:
 
 Sizing authority is CAAC-040 through CAAC-045 in [CONTRACT.md](../../../CONTRACT.md).
 The table gives scope examples, not independent requirements or clause-count quotas.
+Start a small handwritten contract with a title, scope, stable clause IDs, and cases. Use ordinary topic headings. Use the [compact layout check](../../../docs/contract-lint.md#compact-contracts) and add numbered groups when the reader needs them to navigate.
 Changing size does not remove canonical content. CAAC-009 preserves clause IDs during resizing. The XL module-splitting rule remains in force.
 Typed candidates support one operation or expression in a flat XS article. A candidate with an expression uses XS or flat S. Operation-only S/M presentations also support grouped articles. Use the documented paragraph profile; grouping does not create normative applicability or precedence. Automatic size proposals remain open.
 

@@ -2,7 +2,7 @@
 //! Source text, not decoded inline text, supplies normative domain fields.
 use comrak::{
     Arena, Options,
-    nodes::{NodeValue, Sourcepos},
+    nodes::{ListType, NodeValue, Sourcepos},
     parse_document,
 };
 
@@ -27,10 +27,18 @@ pub(crate) struct Issue {
     pub message: &'static str,
 }
 
+pub(crate) struct Heading {
+    pub line: usize,
+    pub level: usize,
+    pub title: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Projection {
     pub lines: Vec<Line>,
     pub issues: Vec<Issue>,
+    pub headings: Vec<Heading>,
+    pub nested_ordered_lists: Vec<usize>,
 }
 
 pub(crate) fn project(content: &str) -> Projection {
@@ -150,6 +158,20 @@ pub(crate) fn project(content: &str) -> Projection {
                 };
                 let nonempty = !title.trim().is_empty();
                 if top_level {
+                    let mut visible_title = String::new();
+                    for part in node.descendants() {
+                        match &part.data().value {
+                            NodeValue::Text(text) => visible_title.push_str(text),
+                            NodeValue::Code(code) => visible_title.push_str(&code.literal),
+                            NodeValue::SoftBreak | NodeValue::LineBreak => visible_title.push(' '),
+                            _ => {}
+                        }
+                    }
+                    result.headings.push(Heading {
+                        line: start + 1,
+                        level: usize::from(heading.level),
+                        title: visible_title,
+                    });
                     kinds[start] = Kind::Heading {
                         level: usize::from(heading.level),
                         title,
@@ -160,6 +182,15 @@ pub(crate) fn project(content: &str) -> Projection {
                 if !supported_heading[start] {
                     local_issues[start].push(Issue { line: start + 1, code: "unsupported-markdown", message: "Use plain ATX headings without closing hashes in normative content" });
                 }
+            }
+            NodeValue::List(list)
+                if list.list_type == ListType::Ordered
+                    && node
+                        .ancestors()
+                        .skip(1)
+                        .any(|parent| matches!(parent.data().value, NodeValue::List(_))) =>
+            {
+                result.nested_ordered_lists.push(start + 1);
             }
             NodeValue::HtmlBlock(html) => {
                 let literal = html.literal.trim();
@@ -355,6 +386,27 @@ fn span_issue(line: usize) -> Issue {
         code: "unsupported-markdown",
         message: "Markdown source spans cannot preserve this input",
     }
+}
+
+pub(crate) fn table_cells(line: &str) -> Option<Vec<String>> {
+    let body = line.strip_prefix('|')?.strip_suffix('|')?;
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek().is_some_and(|next| matches!(next, '|' | '\\')) => {
+                cell.push(chars.next()?)
+            }
+            '|' => {
+                cells.push(cell.trim().to_owned());
+                cell.clear();
+            }
+            _ => cell.push(ch),
+        }
+    }
+    cells.push(cell.trim().to_owned());
+    Some(cells)
 }
 
 #[cfg(test)]

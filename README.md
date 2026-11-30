@@ -3,50 +3,20 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
 
-CAAC is an experimental contract-authoring toolkit. A JSON schema generates
-Rust trait scaffolds and Markdown. Unchanged generated artifacts retain the
-complete schema in versioned metadata; they do not enforce its obligations.
-
-## Roadmap
-
-- **[0.10.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.0).** Generate a reviewable contract draft from a selected project. [Verified scope and follow-up work](docs/ROADMAP.md#0100-contract-drafts)
-- **0.11.0 · Planned after 0.10.0.** Enforce selected CAAC rules with contract lint and an execution harness. Trace a result to its clause, code and test revisions and rerun it when a bound revision changes. [Example and completion criteria](docs/ROADMAP.md#0110-execution-evidence)
-
-[Browse the backlog by milestone](docs/ROADMAP.md#backlog)
-
-## Table of contents
-
-1. [Project description](#project-description)
-2. [Who this project is for](#who-this-project-is-for)
-3. [The contract](#the-contract)
-4. [Quickstart](#quickstart)
-5. [Run](#run)
-6. [Checks](#checks)
-7. [Contributing](#contributing)
-8. [License](#license)
+CAAC is a command-line tool for drafting and checking software contracts.
+Give each rule a stable ID and describe its expected behavior with a case.
 
 ## Project description
 
-With CAAC you can write contracts as programs with explicit programming
-semantics. A contract schema defines operations, clauses, and cases. From that
-schema, CAAC generates Rust traits and Markdown contracts. Extraction recovers
-the schema only from unchanged CAAC-generated Rust. Arbitrary or legacy Rust
-is rejected rather than silently producing an incomplete contract.
+In PigeonMQ, a conflicting resend must return `Conflict` and leave the original
+message available for delivery. In the 0.11 development example, CAAC reports a
+failed case when the resend returns `Conflict` but the original message is gone.
 
-CAAC does not write contracts for you. It checks syntax, generates scaffolds,
-guides you through open decisions, and converts between contract and code. The
-contract content comes from you or your LLM.
+| Clause | Expected | Observed after the change |
+| --- | --- | --- |
+| `SEND-004` | The original message remains available. | No original message is available. |
 
-CAAC combines prepared programming patterns, an LLM skill, and local tools.
-The interview records decisions. The harness performs a pre-review check, not
-semantic completion or owner acceptance. Downstream enforcement remains a
-provisional design, not an implemented security boundary.
-
-## Who this project is for
-
-This project is intended for software engineers and technical writers who want
-contracts with explicit meaning, machine-checkable syntax, evidence-based
-completion, and bidirectional code generation.
+[Replay the case](examples/pigeonmq-conflict.md) · [Machine-readable overview](README.json)
 
 ## The contract
 
@@ -55,7 +25,32 @@ behavior, clause IDs, and acceptance cases. Read it before changing any code.
 
 ## Quickstart
 
-See [docs/quickstart.md](docs/quickstart.md) for a five-minute guide.
+From this checkout, run the contract linter with Cargo.
+
+```sh
+cargo run --locked -- lint examples/batch-division.md
+```
+
+The example reports `PASS: declared syntax and case bindings. Semantic review pending.`
+
+| Task | Guide |
+| --- | --- |
+| Draft a contract | [Create a draft](docs/quickstart.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
+| Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
+| Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
+
+```mermaid
+flowchart LR
+    Draft["Write a clause and case"] --> Lint["Lint the contract"]
+    Lint --> Run["Run the bound case"]
+    Run --> Compare["Compare expected and observed values"]
+    Compare --> Review["Review the result and its revision"]
+```
+
+## Roadmap
+
+- **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
+- **[0.11.0 · In development](docs/ROADMAP.md#0110-execution-evidence).** Run bound cases, record observed results, and check evidence against current source files.
 
 ## Run
 
@@ -67,6 +62,9 @@ cargo run -- check --json CONTRACT.md contracts/tooling.md examples/batch-divisi
 A successful check reports declared syntax only. Semantic review remains
 pending. Exit codes: 0 for success, 1 for findings, 2 for input errors.
 
+Run `cargo run -- lint CONTRACT.md` to check declared case bindings and clause
+references. See [contract lint](docs/contract-lint.md).
+
 Create a new draft in an absent directory:
 
 ```sh
@@ -75,7 +73,7 @@ cargo run -- plugin /tmp/caac-plugin --title "Batch division" --source src/batch
 cargo run -- migration /tmp/caac-migration --title "Batch transition" --source src/batch.rs
 ```
 
-Generate code from a contract schema:
+To generate code, supply a contract schema at `schema.json`.
 
 ```sh
 cargo run -- gen schema.json --output src/trait.rs

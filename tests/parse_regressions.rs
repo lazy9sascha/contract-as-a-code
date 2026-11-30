@@ -103,6 +103,47 @@ fn unmarked_case_tables_decode_escaped_cells_and_reject_ambiguous_rows() {
 }
 
 #[test]
+fn compact_draft_retains_scope_revision_and_case_bindings() {
+    for heading in ["Cases", "Acceptance cases", "Contract cases"] {
+        let draft = format!(
+            "# Queue replay\n\nMode: scratch. Revision: draft-1. Status: draft. Owner acceptance: pending.\nLayout: compact.\n\n## Scope\n\nOne mailbox generation.\nIdentical keyed sends.\n\n## Behavior\n\nQUEUE-001 | The queue must return the original message on replay.\n\n## {heading}\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Replay | Send twice | Same message | @QUEUE-001 |\n"
+        );
+        let schema = parse_markdown(&draft).unwrap();
+        assert_eq!(schema.version, "draft-1");
+        assert_eq!(
+            schema.description,
+            "One mailbox generation.\nIdentical keyed sends."
+        );
+        assert_eq!(schema.cases.len(), 1);
+        assert_eq!(schema.cases[0].expected, "Same message");
+        assert_eq!(schema.cases[0].clauses, ["QUEUE-001"]);
+
+        let with_notes = format!("{draft}\nSee [queue tests](tests/queue.rs).\n");
+        let noted = parse_markdown(&with_notes).unwrap();
+        assert_eq!(noted.cases, schema.cases);
+        assert!(
+            noted
+                .description
+                .ends_with("See [queue tests](tests/queue.rs).")
+        );
+        assert!(
+            parse_markdown(&format!(
+                "{with_notes}| Later | Input | Result | @QUEUE-001 |"
+            ))
+            .is_err()
+        );
+
+        let markdown = generate_markdown(&schema).unwrap();
+        assert_eq!(
+            serde_json::to_value(parse_markdown(&markdown).unwrap()).unwrap(),
+            serde_json::to_value(schema).unwrap()
+        );
+        assert!(parse_markdown(&draft.replace("@QUEUE-001", "@QUEUE-099")).is_err());
+        assert!(parse_markdown(&draft.replace("@QUEUE-001", "@QUEUE-001,")).is_err());
+    }
+}
+
+#[test]
 fn unicode_line_breaks_match_checker_exclusions() {
     let content = "RULE-001 | Server must respond.\r\n## Notes (non-normative)\u{2028}HIDDEN-001 | Server must stop.\u{2028}## Rules\rRULE-002 | Server must continue.";
     assert_eq!(parse_markdown(content).unwrap().clauses.len(), 2);

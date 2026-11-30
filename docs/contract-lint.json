@@ -1,0 +1,59 @@
+{
+  "title": "Contract lint",
+  "command": "cargo run --locked -- lint --json CONTRACT.md",
+  "parse": {
+    "case_sections": "same names as lint",
+    "case_clause_ids": "omit the optional @",
+    "description": "visible scope text and notes separated from a case table by a blank line"
+  },
+  "compact_layout": {
+    "default_generators": ["caac scratch", "caac md"],
+    "declaration": "Layout: compact.",
+    "command": "caac lint --profile compact CONTRACT.md",
+    "structured_command": "caac lint --profile structured CONTRACT.md",
+    "candidate_view": "caac candidate view --candidate candidate.json --provenance provenance.json --review review.md"
+  },
+  "features": [
+    {
+      "id": "syntax",
+      "name": "Declared syntax",
+      "checks": "Clause shape, duplicate IDs, and unresolved references."
+    },
+    {
+      "id": "case-table",
+      "name": "Case table",
+      "sections": ["Contract cases", "Acceptance cases", "Cases"],
+      "columns": ["Case", "Input", "Expected result", "Clauses"]
+    },
+    {
+      "id": "case-binding",
+      "name": "Case binding",
+      "row_cells": 4,
+      "empty_cells": "reject",
+      "clause_separator": ",",
+      "clause_prefix": "optional @",
+      "clause_resolution": "selected files"
+    },
+    {
+      "id": "compact-layout",
+      "name": "Compact layout",
+      "checks": "At most one title, flat topic headings, no numbered groups, and no nested ordered lists."
+    }
+  ],
+  "flowchart": {
+    "nodes": {
+      "files": "Read selected Markdown contracts",
+      "syntax": "Check declared syntax",
+      "cases": "Check case tables and clause bindings",
+      "layout": "Check a selected compact layout",
+      "report": "Report findings by file and line"
+    },
+    "edges": [["files", "syntax"], ["syntax", "cases"], ["cases", "layout"], ["layout", "report"]]
+  },
+  "exit_codes": {
+    "0": "Selected checks passed",
+    "1": "Checks found defects",
+    "2": "Argument or input error"
+  },
+  "semantic_review": "pending"
+}
