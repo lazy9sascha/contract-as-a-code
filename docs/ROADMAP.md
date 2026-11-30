@@ -14,7 +14,8 @@ publication: "review-required"
 | --- | --- | --- |
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
-| [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | Verified scope complete |
+| [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
+| [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Apply a bounded action through a trusted runner. | In development |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
@@ -111,6 +112,20 @@ flowchart LR
 
 - Integrate a trusted runner that selects and protects the manifest, checkout, receipt, and shared journal. Apply the requested effect only after `caac admit enter` succeeds.
 - Bind review and approval to authenticated identities. Carry verified identity and authority through admission and recovery.
+
+## 0.13.0 Local verification and trusted execution
+
+| Feature | Planned result |
+| --- | --- |
+| Local MCP verification | Read the same evidence, acceptance, and admission decisions as the CLI. Report stale evidence and blocked decisions without writing a journal. |
+| `caac admit exec` | A trusted runner selects the policy and shared journal, records admission, and applies the bounded effect only after admission succeeds. |
+
+```mermaid
+flowchart LR
+    Inspect["Check evidence, acceptance, and admission"] --> Runner["Use a trusted runner for an admitted action"]
+    Runner --> Journal["Record admission before applying the effect"]
+    Journal --> Observe["Confirm the effect or record uncertainty"]
+```
 
 ## Backlog
 
