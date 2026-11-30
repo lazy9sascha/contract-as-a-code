@@ -58,6 +58,31 @@ fn assert_code(value: &Value, expected: &str) {
 }
 
 #[test]
+fn root_help_lists_sync_and_compare_observations_once() {
+    let output = caac().arg("--help").output().expect("run caac --help");
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).expect("decode help");
+
+    for command in ["caac sync ", "caac compare-observations "] {
+        assert_eq!(
+            help.lines()
+                .filter(|line| line.trim_start().starts_with(command))
+                .count(),
+            1,
+            "expected one usage line for {command}"
+        );
+    }
+
+    let output = caac()
+        .arg("unknown-command")
+        .output()
+        .expect("run caac with an unknown command");
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).expect("decode error");
+    assert!(error.contains("caac compare-observations --before FILE --after FILE"));
+}
+
+#[test]
 fn all_authoring_modes_create_reviewable_drafts_without_running_sources() {
     let temporary = tempdir().expect("temporary directory");
     let source = write_file(temporary.path(), "source.bin", b"opaque\0source\n");
