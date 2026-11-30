@@ -1,6 +1,6 @@
 # CAAC skill workflows
 
-Choose a CAAC skill for the task in front of you. The CLI checks cases and execution receipts. Local MCP supports contract lint. [JSON data](skill-workflows.json)
+Choose a CAAC skill for the task in front of you. The CLI checks cases and execution receipts. Local MCP supports contract lint and read-only verification. [JSON data](skill-workflows.json)
 
 ## Feature map
 
@@ -77,13 +77,20 @@ python3 -I scripts/check-contract-impact.py --staged
 
 ## Local MCP review
 
-Start the installed binary with `caac mcp` as a local stdio server. Use `caac_lint` to check the syntax and case references of selected Markdown. The CLI and MCP share the same Rust checks.
+Start the installed binary with `caac mcp` as a local stdio server. The CLI and MCP share the same Rust checks. Connect a trusted local client because the file-based tools read paths with the server process's access.
 
-Send scope as `complete`, `partial`, or `unknown`. Send an ordered `documents` array with one to eight objects containing `name` and `markdown`. Each name must be unique and contain one to 128 Unicode scalar values with at least one non-whitespace character. Each document can contain up to 256 KiB of UTF-8 Markdown. The name is a display label. The stdio transport discards malformed JSON frames and lines over 16 MiB.
+| Tool | Arguments | Structured result |
+| --- | --- | --- |
+| `caac_lint` | `scope`, `documents` | Declared lint status, document hashes, diagnostics, and pending semantic review. |
+| `caac_evidence_check` | `binding`, `out`, optional `root` | Historical result, freshness, current verdict, changed paths, and the receipt hash and recorded contract and binding hashes when available. |
+| `caac_gate_check` | `manifest`, `evidence_run`, optional `root` | Four independent gate reports and their overall decision. |
+| `caac_admit_check` | `request`, `manifest`, `evidence_run`, optional `root` and `journal` | Read-only admission decision, including the reason for a blocked action. |
 
-The structured result echoes the caller-declared scope and includes the SHA-256 of each document, lint status, diagnostics, and `semantic_review: pending`. A broken reference produces `lint: failed`. Invalid tool arguments produce a tool error. The tool reads and checks the supplied text in memory.
+For lint, send scope as `complete`, `partial`, or `unknown` and one to eight objects with `name` and `markdown`. Use unique nonblank names of at most 128 Unicode characters and at most 256 KiB of UTF-8 Markdown per document. For file checks, `root` defaults to the server's working directory. Resolve `binding` relative to the checkout and other paths relative to the server's working directory. The transport discards malformed JSON frames and lines over 16 MiB.
 
-Run `cargo test --locked --test mcp` to replay initialization, discovery, valid and invalid inputs, cross-document references, CLI parity, and the maximum escaped input. Register the local command in your MCP client. In Codex, run `codex mcp add caac -- caac mcp`. Use an absolute path to the installed binary if the client cannot resolve `caac`.
+A failed lint, stale receipt, or blocked decision remains a structured result. Invalid arguments and unreadable inputs return a tool error. Admission can read an existing journal. Use the CLI to run an evidence case, record admission, or update a journal.
+
+Run `cargo test --locked --test mcp` to verify discovery, CLI parity, stale evidence, input rejection, the maximum escaped lint input, and journal preservation. In Codex, register the server with `codex mcp add caac -- caac mcp`. Use an absolute path to the installed binary if the client cannot resolve `caac`.
 
 ```json
 {
@@ -135,7 +142,7 @@ flowchart TD
     ci --> ci_check
     ci_check --> impact_result
     case_review --> findings
-    review -->|MCP lint| mcp
+    review -->|MCP lint or verification| mcp
     mcp --> findings
     goal -->|Implement| implement
     implement --> mock

@@ -272,7 +272,7 @@ impl Manifest {
             execution_evidence::read_binding(&checkout_file(root, name)?)?;
         let receipt_path = out.join("receipt.json");
         let receipt_path = receipt_path.to_string_lossy();
-        let checked = match execution_evidence::check(root, name, out) {
+        let checked = match execution_evidence::check_receipt(root, name, out) {
             Ok(Some(checked)) => checked,
             Ok(None) => {
                 return Ok(Gate::new(vec![diagnostic(

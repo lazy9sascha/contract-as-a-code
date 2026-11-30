@@ -623,7 +623,7 @@ fn regular_revision(receipt: &Receipt, path: &str) -> Option<String> {
         .map(|revision| revision.sha256.clone())
 }
 
-pub(crate) fn check(
+pub(crate) fn check_receipt(
     root: &Path,
     binding_path: &str,
     out: &Path,
@@ -649,16 +649,28 @@ pub(crate) fn check(
     Ok(Some(checked))
 }
 
-pub fn execute(
-    action: Action,
-    root: &Path,
-    binding_path: &str,
-    out: &Path,
-) -> Result<Report, String> {
-    if matches!(action, Action::Check) {
-        return match check(root, binding_path, out) {
-            Ok(Some(checked)) => Ok(checked.report),
-            Ok(None) => Ok(Report {
+#[derive(Serialize)]
+pub struct CheckReport {
+    #[serde(flatten)]
+    report: Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contract_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binding_sha256: Option<String>,
+}
+
+pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
+    match check_receipt(root, binding_path, out) {
+        Ok(Some(checked)) => Ok(CheckReport {
+            report: checked.report,
+            receipt_sha256: Some(checked.sha256),
+            contract_sha256: checked.contract_sha256,
+            binding_sha256: checked.binding_sha256,
+        }),
+        Ok(None) => Ok(CheckReport {
+            report: Report {
                 clause: None,
                 test: None,
                 result: ResultKind::NotRun,
@@ -667,12 +679,26 @@ pub fn execute(
                 changed_paths: Vec::new(),
                 reason: Some("No execution receipt has been published".into()),
                 observation: None,
-            }),
-            Err(CheckError::WrongBinding) => {
-                Err("Receipt was created for a different binding path".into())
-            }
-            Err(CheckError::Input(error)) => Err(error),
-        };
+            },
+            receipt_sha256: None,
+            contract_sha256: None,
+            binding_sha256: None,
+        }),
+        Err(CheckError::WrongBinding) => {
+            Err("Receipt was created for a different binding path".into())
+        }
+        Err(CheckError::Input(error)) => Err(error),
+    }
+}
+
+pub fn execute(
+    action: Action,
+    root: &Path,
+    binding_path: &str,
+    out: &Path,
+) -> Result<Report, String> {
+    if matches!(action, Action::Check) {
+        return check(root, binding_path, out).map(|checked| checked.report);
     }
 
     let (root, binding_file) = checkout_selection(root, binding_path)?;
