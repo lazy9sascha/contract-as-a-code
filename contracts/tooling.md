@@ -8,7 +8,7 @@ The actor is `CLI`. The Rust executable is named `caac`.
 
 Commands are `scratch`, `plugin`, `migration`, `baseline check`, `check`, `watch`, `interview`, `resume`, `run`, `gen`, `md`, `parse`, `extract`, `sync`, and `pattern`. Source suggestions are an `interview --suggest` mode and part of `run`, not a standalone command.
 
-Current command inventory note (non-normative): the experimental 0.10 line also exposes `discover`, `collect`, `review-packet`, `review-findings`, and `candidate` subcommands. Their bounded profiles are documented in [candidate authoring](../docs/candidate-authoring.md), [discovery](../docs/contract-discovery.md), [collection](../docs/contract-collection.md), [review packets](../docs/review-packet.md), and [findings](../docs/review-findings.md). This inventory is not a normative contract for every new command. The [contract-to-execution audit](../reports/scan-draft-contract-map.md) records that mapping gap.
+Current command inventory note (non-normative). The experimental 0.10 line also exposes `discover`, `collect`, `review-packet`, `review-findings`, `compare-observations`, and `candidate` subcommands. See [candidate authoring](../docs/candidate-authoring.md), [discovery](../docs/contract-discovery.md), [collection](../docs/contract-collection.md), [review packets](../docs/review-packet.md), [findings](../docs/review-findings.md), and [observation comparison](../docs/observation-comparison.md) for their scope. The [contract-to-execution audit](../reports/scan-draft-contract-map.md) records the gaps in normative coverage.
 
 ## Authoring modes
 

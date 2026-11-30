@@ -58,6 +58,45 @@ fn assert_code(value: &Value, expected: &str) {
 }
 
 #[test]
+fn root_help_and_argument_errors_share_command_usage() {
+    let output = caac().arg("--help").output().expect("run caac --help");
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).expect("decode help");
+    let (_, usage) = help.split_once("Usage:\n").expect("root help usage");
+
+    let output = caac()
+        .arg("unknown-command")
+        .output()
+        .expect("run caac with an unknown command");
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).expect("decode error");
+    let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
+    assert_eq!(usage, error_usage);
+    assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
+
+    for command in [
+        "sync",
+        "compare-observations",
+        "lint",
+        "mcp",
+        "review-check",
+        "evidence",
+    ] {
+        assert_eq!(
+            usage
+                .lines()
+                .filter(|line| {
+                    let mut tokens = line.split_ascii_whitespace();
+                    tokens.next() == Some("caac") && tokens.next() == Some(command)
+                })
+                .count(),
+            1,
+            "expected one usage line for {command}"
+        );
+    }
+}
+
+#[test]
 fn all_authoring_modes_create_reviewable_drafts_without_running_sources() {
     let temporary = tempdir().expect("temporary directory");
     let source = write_file(temporary.path(), "source.bin", b"opaque\0source\n");

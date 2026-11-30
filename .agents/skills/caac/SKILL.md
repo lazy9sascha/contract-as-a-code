@@ -213,7 +213,7 @@ An LLM statement alone does not establish completion.
 
 ## References
 
-- [CONTRACT.md](../../../CONTRACT.md): method rules (CAAC-001 through CAAC-045).
+- [Method rules CAAC-001 through CAAC-061](../../../CONTRACT.md).
 - [contracts/tooling.md](../../../contracts/tooling.md): CLI and checker rules.
 - [examples/batch-division.md](../../../examples/batch-division.md): complete example.
 - [docs/quickstart.md](../../../docs/quickstart.md): five-minute guide.
