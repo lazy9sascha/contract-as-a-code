@@ -6,6 +6,7 @@
 CAAC is a command-line tool for drafting and checking software contracts.
 Give each rule a stable ID and describe its expected behavior with a case.
 Run selected cases and check whether their execution evidence still applies.
+Check acceptance for an exact revision and admit actions within an owner policy.
 
 ## Project description
 
@@ -39,6 +40,8 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 | Draft a contract | [Create a draft](docs/quickstart.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
 | Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
 | Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
+| Check acceptance for a revision | [Use `caac gate check`](docs/acceptance-gate.md). |
+| Admit and recover a bounded action | [Use `caac admit`](docs/admission.md). |
 | Find changes without declared clause links | [Check a Git tree](docs/source-scope.md). |
 
 ```mermaid
@@ -47,12 +50,15 @@ flowchart LR
     Lint --> Run["Run the bound case"]
     Run --> Compare["Compare expected and observed values"]
     Compare --> Review["Review the result and its revision"]
+    Review --> Gate["Check acceptance"]
+    Gate --> Admit["Record admission"]
 ```
 
 ## Roadmap
 
 - **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
 - **[0.11.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files. [Verification scope](docs/ROADMAP.md#0110-execution-evidence)
+- **[0.12.0 · Release preparation](docs/ROADMAP.md#0120-revision-bound-acceptance-gate).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
 
 ## Run
 

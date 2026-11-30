@@ -1,6 +1,6 @@
 {
   "title": "Contract as a Code (CAAC)",
-  "purpose": "Draft and check software contracts, run selected cases, and check whether their execution evidence still applies.",
+  "purpose": "Draft and check software contracts, run selected cases, check current evidence and exact revision acceptance, and admit actions within an owner policy.",
   "example": {
     "clause": "SEND-004",
     "contract": "examples/pigeonmq-conflict.md",
@@ -19,12 +19,15 @@
     "draft": "docs/quickstart.md",
     "agent": "docs/skill-workflows.md",
     "verify": "docs/execution-evidence.md",
+    "gate": "docs/acceptance-gate.md",
+    "admit": "docs/admission.md",
     "source_scope": "docs/source-scope.md"
   },
-  "workflow": ["draft", "lint", "run", "compare", "review"],
+  "workflow": ["draft", "lint", "run", "compare", "review", "gate", "admit"],
   "releases": {
     "0.10.1": "released",
-    "0.11.0": "released"
+    "0.11.0": "released",
+    "0.12.0": "release preparation"
   },
   "release_links": {
     "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0"

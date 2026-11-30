@@ -14,7 +14,7 @@ publication: "review-required"
 | --- | --- | --- |
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
-| [0.12.0 Revision-bound acceptance gate (CAAC-14)](#0120-revision-bound-acceptance-gate) | Check syntax and binding, semantic review, current execution evidence, and owner acceptance for an exact contract revision. | In development |
+| [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | Verified scope complete |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
@@ -76,12 +76,20 @@ Project-level review covers public and internal code. The [source scope check](s
 
 ### Follow-up
 
-- Bind review and owner approval to the exact revision under CAAC-14 and CAAC-15.
+- Apply the [0.12.0 acceptance and admission checks](#0120-revision-bound-acceptance-gate) to a reviewed case.
 - Trace general dependencies beyond the files covered by a selected binding under CAAC-13 and CAAC-32.
 
 ## 0.12.0 Revision-bound acceptance gate
 
-CAAC-14 starts with one contract revision and one bound case. The first slice reports four independent checks.
+The verified 0.12.0 scope covers one contract revision, one bound case, and one action ID per admission.
+
+| Feature | Verified result |
+| --- | --- |
+| CAAC-14 · Acceptance | Four independent checks bind the review, receipt, and approval to the selected revision. Editing an external approval keeps evidence current. Editing one byte of a captured input makes it stale. [Acceptance guide](acceptance-gate.md) |
+| CAAC-15 · Admission | The owner manifest supplies allowed paths and scope. Requests cannot add permissions or expand delegation. Two concurrent entries for the same action ID produce one admission and one effect in the test. Uncertain effects block retry until reconciliation. [Admission guide](admission.md) |
+| CAAC-35 · CLI selection | Four commands share one parser. The before and after replays matched all 14 artifacts across the root and crawk workflow and the root-assessment workflow. |
+
+### Acceptance checks
 
 | Check | Required result |
 | --- | --- |
@@ -92,9 +100,17 @@ CAAC-14 starts with one contract revision and one bound case. The first slice re
 
 ```mermaid
 flowchart LR
-    Revision["Select the revision and case"] --> Checks["Check syntax, review, execution, and acceptance independently"]
-    Checks --> Decision["Report all four results and block if any check fails"]
+    Revision["Select the revision and case"] --> Checks["Run four independent checks"]
+    Checks -->|Blocked| Stop["Report findings"]
+    Checks -->|Passed| Policy["Check the owner's paths and scope"]
+    Policy --> Enter["Record admission under lock"]
+    Enter --> Recovery["Confirm or reconcile the effect"]
 ```
+
+### Follow-up for 1.0.0
+
+- Integrate a trusted runner that selects and protects the manifest, checkout, receipt, and shared journal. Apply the requested effect only after `caac admit enter` succeeds.
+- Bind review and approval to authenticated identities. Carry verified identity and authority through admission and recovery.
 
 ## Backlog
 
@@ -113,11 +129,9 @@ Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign i
 
 | Item | Observable result | Tickets |
 | --- | --- | --- |
-| Review and admission | Bind approval to an exact revision, reject unauthorized changes and retry an interrupted action without duplicating its effect. | CAAC-14, CAAC-15 |
 | Audit and product claims | Complete the blocked user-role review. Test scaffold limits, link capability claims to results and rerun affected checks after a fix. | CAAC-23, CAAC-28, CAAC-29, CAAC-30 |
 | Output recovery | Define what concurrent writers can replace and recover when only part of a multi-file write succeeds. | CAAC-24, CAAC-25 |
 | Release tooling | Stage only selected files and pin the CI toolchain. | CAAC-26, CAAC-27 |
-| CLI library reuse | Decide whether a shared argument parser preserves the four commands' inputs, diagnostics and outputs. | CAAC-35 |
 | CooCoo pilot | After PigeonMQ validation, evaluate one integration against agreed success and failure criteria. Its role in 1.0.0 remains open. | Open proposal |
 | Skill and MCP workflow | Local MCP lint shares the CLI checker. Extend MCP review to candidate verification and clause tracing. | [Local MCP workflow and checks](skill-workflows.md#local-mcp-review) |
 | Coop knowledge base | Resolve an exact contract revision and flag stale or inaccessible copies. | Open proposal |
