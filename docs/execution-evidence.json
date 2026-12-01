@@ -4,7 +4,8 @@
     "cargo": "Check a named Cargo integration test and preserve caac-cargo-evidence-v1 receipts.",
     "command": "Compare exit status and optional JSON observations from an explicit argument array.",
     "verification": "Use either adapter in acceptance gates, admission, feature maps, and MCP.",
-    "isolated_verification": "Require a clean checkout and a fresh test environment. An isolated check replays the test once before reporting a pass."
+    "isolated_verification": "Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass.",
+    "negative_control": "Require a passing baseline and a test that catches the declared mutation."
   },
   "command_workflow": {
     "target": "command",
@@ -83,7 +84,7 @@
       "reverified": "An isolated check attempted a replay. Use verdict and reverified to read the replay outcome."
     },
     "receipt": { "zero_trust": { "env_isolated": true, "clean_checkout_required": true } },
-    "replay": "Verify the saved logs, input revisions, and current binding. Run the current bound test once. Preserve the old logs and receipt. Receipts without the isolation fields can be reverified.",
+    "replay": "Verify the saved logs, input revisions, and current binding. Run the current bound test once on the baseline and once on the mutation when declared. Preserve the old logs and receipt. Receipts without the isolation fields can be reverified.",
     "pass_report": { "zero_trust": true, "reverified": true },
     "block_codes": ["dirty-checkout", "reverify-failed", "reverify-observation-mismatch"],
     "flowchart": {
@@ -92,6 +93,22 @@
       "run": ["receipt"],
       "verify_saved_record": ["replay", "block"],
       "replay": ["reverified", "block"]
+    }
+  },
+  "negative_control_workflow": {
+    "optional_binding_field": "negative_control",
+    "example": {"file": "calculator.py", "find": "return left + right", "replace": "return left - right"},
+    "validation": "Use one captured UTF-8 regular file at a repository-relative path without links. Find must be nonempty and match exactly once, including overlaps. Replacement must differ. Reject invalid inputs before executing the baseline.",
+    "safety": "Stage the mutation in a separate private snapshot with the same original revisions. Apply the selected isolation policy to both executions.",
+    "statuses": {"detected-regression": 0, "false-green-test": 1},
+    "execution_error": 2,
+    "receipt_fields": ["status", "file", "mutated_sha256", "exit_status", "stdout_sha256", "stderr_sha256", "observation"],
+    "logs": ["negative-control/test.stdout", "negative-control/test.stderr"],
+    "check": "Validate saved baseline and mutation logs and the control status. In zero-trust mode, replay the passing baseline and the mutation. A current pass requires detecting the regression again.",
+    "flowchart": {
+      "validate": ["baseline"],
+      "baseline": ["block", "run_mutation"],
+      "run_mutation": ["detected_regression", "false_green_test", "execution_error"]
     }
   },
   "bindings": {

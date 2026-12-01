@@ -1,3 +1,5 @@
+mod negative_control;
+
 use crate::{candidate::digest, checker, source_intake::read_regular};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,6 +45,12 @@ pub(crate) struct Binding {
     command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observation: Option<ObservationFormat>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    negative_control: Option<negative_control::Spec>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -116,6 +124,9 @@ impl Binding {
     fn validate_paths(&self) -> Result<(), String> {
         path_inside(&self.contract)?;
         path_inside(&self.test_file)?;
+        if let Some(spec) = &self.negative_control {
+            spec.validate()?;
+        }
         Ok(())
     }
 }
@@ -152,7 +163,7 @@ struct FileRevision {
 
 type Snapshot = BTreeMap<String, FileRevision>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct TestRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     executable_sha256: Option<String>,
@@ -174,6 +185,8 @@ struct Receipt {
     observation: Option<Observation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     zero_trust: Option<ZeroTrustRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    negative_control: Option<negative_control::Record>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,6 +246,8 @@ pub struct Report {
     pub(crate) verification_mode: Option<VerificationMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation_policy: Option<IsolationPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    negative_control: Option<negative_control::Record>,
 }
 
 impl Report {
@@ -272,6 +287,7 @@ impl Report {
             reverified: None,
             verification_mode: None,
             isolation_policy: None,
+            negative_control: None,
         }
     }
 
@@ -876,6 +892,28 @@ fn run_cargo_test(
     Ok((command_output(&mut command)?, executable_sha256))
 }
 
+fn verify_test_logs(
+    binding: &Binding,
+    out: &Path,
+    record: &TestRecord,
+    recorded_observation: Option<&Observation>,
+) -> Result<ResultKind, String> {
+    let runner = binding.runner()?;
+    if matches!(runner, Runner::Cargo { .. }) && record.executable_sha256.is_none() {
+        return Err("Cargo receipt has no executable digest".into());
+    }
+    let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
+    let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
+    let (result, observation) = assess_run(binding, &runner, record.exit_status, &stdout)?;
+    if digest(&stdout) != record.stdout_sha256
+        || digest(&stderr) != record.stderr_sha256
+        || observation.as_ref() != recorded_observation
+    {
+        return Err("Test logs do not match the recorded run".into());
+    }
+    Ok(result)
+}
+
 fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
     let runner = receipt.binding.runner()?;
     receipt.binding.validate_paths()?;
@@ -885,29 +923,26 @@ fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
     if matches!(runner, Runner::Command { .. }) {
         require_regular_test_file(&receipt.binding, &receipt.revisions)?;
     }
-    if matches!(runner, Runner::Cargo { .. })
-        && receipt
-            .test
-            .as_ref()
-            .is_some_and(|record| record.executable_sha256.is_none())
-    {
-        return Err("Cargo receipt has no executable digest".into());
-    }
     if matches!(receipt.result, ResultKind::Passed | ResultKind::Failed) {
         let record = receipt.test.as_ref().ok_or("Receipt has no test record")?;
-        let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
-        let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
-        let (result, observation) =
-            assess_run(&receipt.binding, &runner, record.exit_status, &stdout)?;
-        if digest(&stdout) != record.stdout_sha256
-            || digest(&stderr) != record.stderr_sha256
-            || result != receipt.result
-            || observation != receipt.observation
-        {
+        let baseline =
+            verify_test_logs(&receipt.binding, out, record, receipt.observation.as_ref())?;
+        let result = match (&receipt.negative_control, baseline) {
+            (Some(control), ResultKind::Passed) => {
+                control.verify(receipt, out)?;
+                control.result()
+            }
+            (Some(_), _) => return Err("Negative control requires a passing baseline".into()),
+            (None, ResultKind::Passed) if receipt.binding.negative_control.is_some() => {
+                return Err("Passing baseline has no negative control record".into());
+            }
+            (None, result) => result,
+        };
+        if result != receipt.result {
             return Err("Test logs do not match the recorded run".into());
         }
-    } else if receipt.observation.is_some() {
-        return Err("Receipt records an observation without a completed run".into());
+    } else if receipt.observation.is_some() || receipt.negative_control.is_some() {
+        return Err("Receipt records an observation or control without a completed run".into());
     }
     Ok(())
 }
@@ -922,7 +957,7 @@ fn report(current: &Snapshot, receipt: &Receipt) -> Report {
         .cloned()
         .collect();
     let clean = changed_paths.is_empty();
-    Report {
+    let mut report = Report {
         clause: Some(receipt.binding.clause.clone()),
         test: receipt.binding.test.clone(),
         target: receipt.binding.command.as_ref().map(|_| "command"),
@@ -942,7 +977,19 @@ fn report(current: &Snapshot, receipt: &Receipt) -> Report {
         reverified: None,
         verification_mode: None,
         isolation_policy: None,
+        negative_control: receipt.negative_control.clone(),
+    };
+    if receipt
+        .negative_control
+        .as_ref()
+        .is_some_and(|control| control.status == negative_control::Status::FalseGreenTest)
+    {
+        report.block(
+            "false-green-test",
+            "The test still passed after the declared mutation.",
+        );
     }
+    report
 }
 
 fn checkout_selection<'a>(
@@ -971,12 +1018,26 @@ pub(crate) fn check_receipt(
     binding_path: &str,
     out: &Path,
 ) -> Result<Option<CheckedReceipt>, CheckError> {
-    let (root, _) = checkout_selection(root, binding_path, None)?;
+    let (root, binding_file) = checkout_selection(root, binding_path, None)?;
     let Some((receipt, sha256)) = read_receipt(binding_path, out)? else {
         return Ok(None);
     };
     let mut report = report(&snapshot(&root, None, None)?, &receipt);
     report.verification_mode = Some(VerificationMode::ReceiptOnly);
+    if !report.is_stale() {
+        let (binding, binding_sha256) = read_binding(&root.join(binding_file))?;
+        if (binding.negative_control.is_some() || receipt.binding.negative_control.is_some())
+            && (binding != receipt.binding
+                || regular_revision(&receipt, binding_path).as_deref() != Some(&binding_sha256))
+        {
+            return Err(CheckError::Input(
+                "Receipt does not match the checkout's negative control binding".into(),
+            ));
+        }
+        if let Some(control) = &receipt.negative_control {
+            control.verify_mutation(&receipt, &root)?;
+        }
+    }
     let checked = CheckedReceipt {
         sha256,
         contract_sha256: regular_revision(&receipt, &receipt.binding.contract),
@@ -1205,6 +1266,7 @@ fn prepare_receipt(
             env_isolated: true,
             clean_checkout_required: true,
         }),
+        negative_control: None,
     })
 }
 
@@ -1241,8 +1303,19 @@ fn run_evidence(
     let (binding, _) = read_binding(&workspace.source().join(binding_file))?;
     let zero_trust = workspace.git_environment.is_some();
     let mut receipt = prepare_receipt(binding, binding_path, revisions, zero_trust)?;
+    let control = negative_control::Prepared::from_baseline(root, workspace, &receipt)?;
+    if control.is_some() && workspace.is_dirty(root)? {
+        return Ok(dirty_checkout());
+    }
     fs::create_dir(&out).map_err(|error| error.to_string())?;
     execute_receipt(workspace, &out, &mut receipt);
+    if receipt.result == ResultKind::Passed
+        && let Some(control) = control
+    {
+        let record = control.run(&out)?;
+        receipt.result = record.result();
+        receipt.negative_control = Some(record);
+    }
     let pending = out.join("receipt.pending");
     let bytes = serde_json::to_vec_pretty(&receipt).map_err(|error| error.to_string())?;
     fs::write(&pending, bytes)
@@ -1295,10 +1368,22 @@ fn reverify_evidence(
     {
         return Err("Receipt does not match the checkout's evidence binding".into());
     }
+    if let Some(control) = &receipt.negative_control {
+        control.verify_mutation(&receipt, &workspace.source())?;
+    }
     let mut replay = prepare_receipt(binding, binding_path, revisions, true)?;
+    let control = negative_control::Prepared::from_baseline(root, workspace, &replay)?;
+    if control.is_some() && workspace.is_dirty(root)? {
+        return Ok(dirty_checkout());
+    }
     let replay_logs = workspace.private_root.join("replay");
     fs::create_dir(&replay_logs).map_err(|error| error.to_string())?;
     execute_receipt(workspace, &replay_logs, &mut replay);
+    let replayed_control = if replay.result == ResultKind::Passed {
+        control.map(|control| control.run(&replay_logs)).transpose()
+    } else {
+        Ok(None)
+    };
 
     let mut checked = report(&workspace.current(root)?, &receipt);
     checked.use_isolation();
@@ -1324,7 +1409,20 @@ fn reverify_evidence(
                 "The bound test did not pass in the isolated replay.",
             );
         } else {
-            checked.reverified = Some(true);
+            match replayed_control {
+                Err(_) => checked.block(
+                    "reverify-failed",
+                    "The negative control did not complete the bound test in the isolated replay.",
+                ),
+                Ok(Some(record)) if record.status == negative_control::Status::FalseGreenTest => {
+                    checked.negative_control = Some(record);
+                    checked.block(
+                        "false-green-test",
+                        "The isolated replay still passed after the declared mutation.",
+                    );
+                }
+                Ok(_) => checked.reverified = Some(true),
+            }
         }
     }
     Ok(checked)

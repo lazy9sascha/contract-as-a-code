@@ -142,7 +142,7 @@ flowchart LR
 | --- | --- |
 | Command adapter | Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map. [Command adapter](execution-evidence.md#run-an-existing-test-command) |
 | Isolated execution and replay | Use `--zero-trust` to require a clean checkout, isolate the test environment, and replay a recorded pass. [Isolated verification](execution-evidence.md#verify-from-a-clean-checkout) |
-| Negative control | Planned. Run a controlled change and block `false-green-test` when the test still passes. |
+| Negative control | Complete. Run the declared change in a separate snapshot and block `false-green-test` when the test still passes. [Negative controls](execution-evidence.md#check-that-a-test-detects-a-regression) |
 
 ## 1.0.0 Core CLI and clean checkout replay
 

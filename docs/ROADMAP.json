@@ -69,7 +69,7 @@
       "feature_map": {
         "command adapter": "Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
         "isolated execution and replay": "Use --zero-trust to require a clean checkout, isolate the test environment, and replay a recorded pass.",
-        "negative control": "Planned. Run a controlled change and block false-green-test when the test still passes."
+        "negative control": "Complete. Run the declared change in a separate snapshot and block false-green-test when the test still passes."
       }
     },
     "1.0.0": {

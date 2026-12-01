@@ -7,7 +7,8 @@
 | Cargo | Set `target` to the Cargo integration test target and supply its exact `test` name. | Check that the test harness ran the named test. Preserve existing `caac-cargo-evidence-v1` receipts. |
 | Command | Set `target` to `"command"` and supply an argument array. | Check the exit status and optional JSON observation. Record the run as `caac-command-evidence-v1`. |
 | Verification | Use the same binding and output directory for either adapter. | Check receipt freshness and use the result in acceptance gates, admission, feature maps, and MCP. |
-| Isolated verification | Add `--zero-trust` to `run` or `check`. | Require a clean checkout and a fresh test environment. An isolated check replays the test once before reporting a pass. |
+| Isolated verification | Add `--zero-trust` to `run` or `check`. | Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass. |
+| Negative control | Add `negative_control` to either binding. | Require a passing baseline and a test that catches the declared mutation. |
 
 ## Run an existing Cargo test
 
@@ -124,7 +125,7 @@ The test starts in a private checkout copy with a cleared environment. CAAC supp
 
 The JSON report includes an `isolation_policy` object when `--zero-trust` is selected. It records the cleared environment, private `HOME` and `TMPDIR`, and clean-checkout requirement. It also reports `os_sandbox: false`, `network_sandbox: false`, and `permission_isolation: false`. The test retains the caller's permissions and access to host files and the network. Use trusted test commands and toolchains.
 
-The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required` to the receipt. The check verifies the saved logs and revisions, reads the binding from the private copy, and runs the current bound test once. It can reverify an older receipt that has no isolation fields. It leaves the saved receipt and logs untouched.
+The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required` to the receipt. The check verifies the saved logs and revisions, reads the binding from the private copy, and runs the current bound test once on the baseline. If the binding declares a negative control, the check also runs it once. It can reverify an older receipt that has no isolation fields. It leaves the saved receipt and logs untouched.
 
 | Replay result | Report | Exit |
 | --- | --- | --- |
@@ -154,6 +155,43 @@ Put the expected JSON value in inline code in the Markdown case's **Expected res
 Emit one line that starts with `CAAC_OBSERVATION ` followed by a JSON value. Emit the line before any assertion about the value. `caac evidence run` compares the observed value with the value declared in the contract. A mismatch fails the run even if the test exits successfully. A missing, malformed, or repeated observation blocks the run with an execution error.
 
 The report and receipt include `observation.expected` and `observation.actual`. `caac evidence check` validates the observation against the retained test log. A binding without `observation` reports the test verdict. See the [PigeonMQ case](../examples/pigeonmq-conflict.md) for a contract, JSON binding, and Rust test.
+
+## Check that a test detects a regression
+
+Add a `negative_control` object to a Cargo or command binding. Choose one change that breaks the behavior the case promises. For example, add this field to the Python addition binding.
+
+```json
+{
+  "negative_control": {
+    "file": "calculator.py",
+    "find": "return left + right",
+    "replace": "return left - right"
+  }
+}
+```
+
+`file` must be a captured UTF-8 regular file at a repository-relative path without symbolic links. `find` must be nonempty and match exactly once, including overlapping matches. `replace` must differ from `find`. An invalid mutation exits with code 2 before the baseline runs.
+
+CAAC runs the baseline first. If it passes, CAAC runs the same test in a separate private copy with the declared change. Both copies start from matching file revisions. The checkout stays untouched. Isolation applies to both runs when you use `--zero-trust`.
+
+| Changed run | Receipt status | Exit |
+| --- | --- | --- |
+| The test exits nonzero or emits an observation that differs from the contract | `detected-regression` | `0` |
+| The test still passes | `false-green-test` | `1` |
+| CAAC cannot execute or assess the bound test, such as a Cargo build failure | No completed control | `2` |
+
+The receipt's `negative_control` object records the status, file, SHA-256 of the mutated file, exit status, log digests, and observation when available. Read `negative-control/test.stdout` and `negative-control/test.stderr` beside the baseline logs. A failing baseline skips the changed run and retains the baseline failure report.
+
+An ordinary `evidence check` validates both sets of logs and the recorded status against the binding. An isolated `check --zero-trust` replays both tests for a current passing receipt and reports `reverified: true` only when the baseline passes and the changed run detects the regression. This evidence covers the declared mutation.
+
+```mermaid
+flowchart LR
+    Validate["Validate the mutation"] --> Baseline["Run the baseline"]
+    Baseline -->|Fails| Block["Block"]
+    Baseline -->|Passes| Control["Run the changed copy"]
+    Control -->|Fails the case| Detected["Record a detected regression"]
+    Control -->|Passes| FalseGreen["Block a false-green test"]
+```
 
 ## Replay the batch examples
 
