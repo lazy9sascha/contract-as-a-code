@@ -40,11 +40,21 @@ pub fn lint_documents<'a>(
     for (name, contents) in documents {
         analysis.inspect(
             name,
-            crate::markdown::project(contents),
+            &crate::markdown::project(contents),
             Some(LintLayout::Declared),
             |_, _, _, _, _| {},
         );
     }
+    analysis.finish()
+}
+
+pub(crate) fn lint_projection(
+    name: &str,
+    projection: &crate::markdown::Projection,
+    visit_case: impl FnMut(usize, &str, &str, &str, &str),
+) -> Vec<Diagnostic> {
+    let mut analysis = Analysis::default();
+    analysis.inspect(name, projection, Some(LintLayout::Declared), visit_case);
     analysis.finish()
 }
 
@@ -83,14 +93,10 @@ pub(crate) fn lint_required_case_text(
         let (id, body) = parse_definition(&line.text)?;
         (id == clause).then_some((line.number, body.trim_end() == clause_text))
     });
-    let mut analysis = Analysis::default();
     let mut case_line = None;
     let mut case_problem = None;
-    analysis.inspect(
-        name,
-        projection,
-        Some(LintLayout::Declared),
-        |line, case, input, expected, binding| {
+    let mut diagnostics =
+        lint_projection(name, &projection, |line, case, input, expected, binding| {
             if case != case_name {
                 return;
             }
@@ -122,9 +128,7 @@ pub(crate) fn lint_required_case_text(
                     ),
                 ));
             }
-        },
-    );
-    let mut diagnostics = analysis.finish();
+        });
     match declaration {
         None => report(
             &mut diagnostics,
@@ -165,7 +169,7 @@ fn analyze(paths: &[PathBuf], layout: Option<LintLayout>) -> Result<Vec<Diagnost
         let contents = fs::read_to_string(path).map_err(|error| format!("{path_text}: {error}"))?;
         analysis.inspect(
             &path_text,
-            crate::markdown::project(&contents),
+            &crate::markdown::project(&contents),
             layout,
             |_, _, _, _, _| {},
         );
@@ -184,7 +188,7 @@ impl Analysis {
     fn inspect(
         &mut self,
         path_text: &str,
-        projection: crate::markdown::Projection,
+        projection: &crate::markdown::Projection,
         layout: Option<LintLayout>,
         visit_case: impl FnMut(usize, &str, &str, &str, &str),
     ) {
@@ -212,7 +216,7 @@ impl Analysis {
                         .take_while(|line| !matches!(line.kind, Kind::Heading { level: 2.., .. }))
                         .any(|line| line.text == COMPACT_LAYOUT)
             {
-                check_compact_layout(&projection, path_text, diagnostics);
+                check_compact_layout(projection, path_text, diagnostics);
             }
             check_cases(
                 &projection.lines,
@@ -222,7 +226,7 @@ impl Analysis {
                 visit_case,
             );
         }
-        for record in projection.lines {
+        for record in &projection.lines {
             let line_number = record.number;
             let line = record.text.as_str();
 
@@ -604,7 +608,7 @@ fn report(diagnostics: &mut Vec<Diagnostic>, path: &str, line: usize, code: &str
     });
 }
 
-fn parse_definition(line: &str) -> Option<(&str, &str)> {
+pub(crate) fn parse_definition(line: &str) -> Option<(&str, &str)> {
     let (left, right) = line.split_once('|')?;
     let identifier = left.trim_end();
     if !valid_id(identifier) {

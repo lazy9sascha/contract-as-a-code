@@ -32,7 +32,8 @@
     },
     "0.13.0": {
       "name": "Local verification and trusted execution",
-      "status": "verified scope complete",
+      "status": "released",
+      "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0",
       "feature_map": {
         "local_mcp": "Three read-only verification checks and the existing lint tool. BATCH-006 verified CLI parity, stale and blocked decisions, input errors, and journal preservation.",
         "caac admit exec": "Records admission before launching a trusted command, followed by completion or uncertainty. Tests verified zero effects for denied requests and one effect for two concurrent invocations.",
@@ -48,11 +49,41 @@
         ["run_trusted_command", "record_completed"],
         ["run_trusted_command", "record_uncertain_for_reconciliation"]
       ]
+    },
+    "0.14.0": {
+      "name": "Visual feature map and onboarding",
+      "status": "in development",
+      "feature_map": {
+        "caac map": "Generate an offline visual HTML report, a Markdown table and flowchart, or a JSON report from one contract and its selected verification records.",
+        "caac init": "Start a contract and run its first local check in five minutes."
+      },
+      "guide": "feature-map.md"
+    },
+    "0.15.0": {
+      "name": "Multilanguage evidence and change impact",
+      "status": "planned",
+      "feature_map": {
+        "execution evidence adapters": "Capture comparable evidence from pytest, npm test, and go test.",
+        "signed approval identity": "Verify signed approval and carry the verified identity and authority through admission and recovery.",
+        "caac impact": "Show which clauses, cases, and receipts a change affects in a delta matrix."
+      }
+    },
+    "1.0.0": {
+      "name": "Core CLI and clean checkout replay",
+      "status": "target",
+      "feature_map": {
+        "core CLI": "Streamline the commands for authoring, inspection, verification, and admission.",
+        "clean checkout replay": "Reproduce contracts and evidence for real projects in multiple languages from pinned checkouts."
+      }
     }
   },
   "follow_up_for_1.0.0": [
-    "Integrate caac admit exec into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.",
-    "Bind review and approval to authenticated identities and carry verified identity and authority through admission and recovery."
+    "Integrate caac admit exec into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal."
+  ],
+  "workflow": [
+    ["map_and_initialize", "replay_in_multiple_languages"],
+    ["replay_in_multiple_languages", "verify_identity_and_show_change_impact"],
+    ["verify_identity_and_show_change_impact", "replay_real_projects_from_clean_checkouts"]
   ],
   "guide": "ROADMAP.md"
 }

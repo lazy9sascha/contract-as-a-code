@@ -47,7 +47,7 @@ struct Observation {
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-enum ResultKind {
+pub(crate) enum ResultKind {
     Passed,
     Failed,
     NotRun,
@@ -90,11 +90,11 @@ struct Receipt {
 pub struct Report {
     clause: Option<String>,
     test: Option<String>,
-    result: ResultKind,
-    freshness: &'static str,
+    pub(crate) result: ResultKind,
+    pub(crate) freshness: &'static str,
     verdict: &'static str,
-    changed_paths: Vec<String>,
-    reason: Option<String>,
+    pub(crate) changed_paths: Vec<String>,
+    pub(crate) reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observation: Option<Observation>,
 }
@@ -651,12 +651,14 @@ pub(crate) fn check_receipt(
 
 #[derive(Serialize)]
 pub struct CheckReport {
+    #[serde(skip)]
+    pub(crate) binding: Option<Binding>,
     #[serde(flatten)]
-    report: Report,
+    pub(crate) report: Report,
     #[serde(skip_serializing_if = "Option::is_none")]
-    receipt_sha256: Option<String>,
+    pub(crate) receipt_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    contract_sha256: Option<String>,
+    pub(crate) contract_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     binding_sha256: Option<String>,
 }
@@ -664,12 +666,14 @@ pub struct CheckReport {
 pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
     match check_receipt(root, binding_path, out) {
         Ok(Some(checked)) => Ok(CheckReport {
+            binding: Some(checked.binding),
             report: checked.report,
             receipt_sha256: Some(checked.sha256),
             contract_sha256: checked.contract_sha256,
             binding_sha256: checked.binding_sha256,
         }),
         Ok(None) => Ok(CheckReport {
+            binding: None,
             report: Report {
                 clause: None,
                 test: None,

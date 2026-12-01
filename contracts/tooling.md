@@ -12,6 +12,8 @@ Current command inventory note (non-normative). The experimental 0.10 line also 
 
 `caac gate check` reports four acceptance checks for one contract revision and one case. [Acceptance gate guide](../docs/acceptance-gate.md) · [Acceptance command inventory JSON](../docs/acceptance-gate.json)
 
+`caac map` renders contract clauses, cases, open decisions, and selected verification results as HTML, Markdown, or JSON. [Feature map guide](../docs/feature-map.md) · [Feature map command inventory JSON](../docs/feature-map.json)
+
 `caac admit check` checks one action against the accepted basis and the owner's paths and scope. `caac admit enter` records admission. `caac admit exec` records admission before running a trusted command and records its completion or uncertainty. `caac admit journal` records recovery state. [Admission guide](../docs/admission.md) · [Admission command inventory JSON](../docs/admission.json)
 
 ## Authoring modes

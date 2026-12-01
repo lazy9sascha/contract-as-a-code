@@ -1,0 +1,31 @@
+{
+  "title": "View a contract feature map",
+  "command": "caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE",
+  "output_format": "caac-feature-map-v1",
+  "feature_map": {
+    "html": "Open one local HTML file. Filter clause cards by status or show open decisions. Expand a case or verification record for details.",
+    "md": "Paste the summary table, clause tables, and Mermaid flowchart into a pull request or CI summary.",
+    "json": "Read the same model as deterministic caac-feature-map-v1 JSON."
+  },
+  "inputs": {
+    "root_relative": ["contract", "evidence-binding"],
+    "working_directory_relative": ["evidence-run", "gate-manifest", "gate-run", "output"],
+    "ordered_pairs": [["evidence-binding", "evidence-run"], ["gate-manifest", "gate-run"]],
+    "overwrite": false
+  },
+  "status_precedence": ["blocked", "stale", "current-pass", "unverified"],
+  "statuses": {
+    "blocked": "A selected execution failed, or a selected gate reports a block that requires more than replaying changed inputs.",
+    "stale": "A selected record refers to changed inputs. A gate blocked only by stale evidence or the associated contract revision still shows its blocked result in the details.",
+    "current-pass": "A selected record proves a passing run on the current revision. All selected gates for the clause pass.",
+    "unverified": "The selected checks contain no execution result for the clause."
+  },
+  "workflow": [
+    ["read_visible_clauses_cases_and_open_decisions", "check_selected_receipts_and_gates"],
+    ["check_selected_receipts_and_gates", "count_clause_statuses"],
+    ["count_clause_statuses", "filter_html_cards"],
+    ["count_clause_statuses", "read_tables_and_flowchart"],
+    ["count_clause_statuses", "read_canonical_json"]
+  ],
+  "guide": "feature-map.md"
+}
