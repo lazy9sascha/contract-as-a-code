@@ -16,8 +16,8 @@ publication: "review-required"
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
-| [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | Verified scope complete |
-| [0.15.0 Multilanguage evidence and change impact](#0150-multilanguage-evidence-and-change-impact) | Replay cases with pytest, npm test, or go test. Verify signed approval identities and see affected clauses in a delta matrix. | Planned |
+| [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
+| [0.15.0 Multilanguage evidence and change impact](#0150-multilanguage-evidence-and-change-impact) | Replay cases with pytest, npm test, or go test. Verify signed approval identities and see affected clauses in a delta matrix. | In development |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
@@ -140,7 +140,7 @@ flowchart LR
 
 | Feature | Scope |
 | --- | --- |
-| Execution evidence adapters | Capture comparable evidence from `pytest`, `npm test`, and `go test`. |
+| Execution evidence adapters | Run an explicit command in a private checkout copy. The Python integration test verifies receipt freshness, observation comparison, gate checks, and the feature map. [Command adapter](execution-evidence.md#run-an-existing-test-command) |
 | Signed approval identity | Verify signed approval and carry the verified identity and authority through admission and recovery. |
 | `caac impact` | Show which clauses, cases, and receipts a change affects in a delta matrix. |
 
