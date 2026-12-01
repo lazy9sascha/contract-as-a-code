@@ -1,0 +1,27 @@
+{
+  "title": "Create a starter contract",
+  "command": "caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]",
+  "example": "caac init payment-contract --title \"Payment retry\" --clause-prefix PAY --ci",
+  "default_clause_prefix": "APP",
+  "prefix_groups": "One or more uppercase ASCII letters per group, separated by single hyphens",
+  "feature_map": {
+    "CONTRACT.md": "Draft with owner acceptance pending, a starter clause, a case, and one open decision",
+    "caac-evidence.example.json": "Matching binding for one Cargo integration test",
+    ".github/workflows/caac.yml": "With --ci, render and upload a feature map before linting on push and pull request"
+  },
+  "initial_diagnostics": ["open-decision"],
+  "initial_map": {"unverified": 1, "open_decisions": 1},
+  "next_commands": [
+    "caac lint CONTRACT.md",
+    "caac map --contract CONTRACT.md --format html --output feature-map.html",
+    "caac mcp"
+  ],
+  "cargo_test_fields": ["test_file", "target", "test"],
+  "workflow": [
+    ["create_starter_draft", "lint_contract"],
+    ["lint_contract", "resolve_open_decision"],
+    ["resolve_open_decision", "render_feature_map"],
+    ["render_feature_map", "connect_local_mcp_server"]
+  ],
+  "guide": "init.md"
+}

@@ -7,6 +7,7 @@ pub mod checker;
 pub mod codegen;
 pub mod extract;
 pub mod harness;
+pub mod init;
 pub mod interview;
 mod markdown;
 pub mod observation_compare;

@@ -92,6 +92,55 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+pub(crate) fn write_new_directory(path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    require_absent(path)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    publish_new_directory(parent, path, files)
+}
+
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox"
+))]
+fn publish_new_directory(
+    parent: &Path,
+    path: &Path,
+    files: &[(&str, &[u8])],
+) -> Result<(), String> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    let staged = tempfile::tempdir_in(parent).map_err(|error| error.to_string())?;
+    write_directory_files(staged.path(), files)?;
+    renameat_with(CWD, staged.path(), CWD, path, RenameFlags::NOREPLACE)
+        .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+    let _ = staged.keep();
+    Ok(())
+}
+
+#[cfg(not(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox"
+)))]
+fn publish_new_directory(_: &Path, path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    fs::create_dir(path).map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+    write_directory_files(path, files)
+}
+
+fn write_directory_files(directory: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    for (name, bytes) in files {
+        write_new(&directory.join(name), bytes)?;
+    }
+    Ok(())
+}
+
 /// Replace a file produced by this sync session only if its bytes remain unchanged.
 /// This detects edits between polls; it is not a lock against simultaneous writers.
 pub fn replace_owned(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), String> {

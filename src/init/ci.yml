@@ -1,0 +1,27 @@
+name: Contract checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - name: Install CAAC
+        run: cargo install --locked --git https://github.com/lazy9sascha/contract-as-a-code --rev d8e47b377cefd48216b0ccd047a8fec676df1644 caac
+      - name: Render feature map
+        run: caac map --contract CONTRACT.md --format html --output "$RUNNER_TEMP/caac-feature-map.html"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: caac-feature-map
+          path: ${{ runner.temp }}/caac-feature-map.html
+      - name: Lint contract
+        run: caac lint CONTRACT.md
