@@ -15,7 +15,7 @@ publication: "review-required"
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
-| [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Apply a bounded action through a trusted runner. | In development |
+| [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | Verified scope complete |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
@@ -110,21 +110,24 @@ flowchart LR
 
 ### Follow-up for 1.0.0
 
-- Integrate a trusted runner that selects and protects the manifest, checkout, receipt, and shared journal. Apply the requested effect only after `caac admit enter` succeeds.
+- Integrate `caac admit exec` into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.
 - Bind review and approval to authenticated identities. Carry verified identity and authority through admission and recovery.
 
 ## 0.13.0 Local verification and trusted execution
 
-| Feature | Planned result |
+| Feature | Verified result |
 | --- | --- |
-| Local MCP verification | Read the same evidence, acceptance, and admission decisions as the CLI. Report stale evidence and blocked decisions without writing a journal. |
-| `caac admit exec` | A trusted runner selects the policy and shared journal, records admission, and applies the bounded effect only after admission succeeds. |
+| Local MCP verification | Three read-only checks and the existing lint tool are available. The BATCH-006 replay verified CLI parity, stale and blocked decisions, input errors, and journal preservation. [MCP guide](skill-workflows.md#local-mcp-review) |
+| `caac admit exec` | Admission is recorded before command launch. The runner records completion or uncertainty. Tests verified zero effects for denied requests and one effect for two concurrent invocations. [Admission guide](admission.md#run-a-trusted-command) |
+| CAAC-27 · CI toolchain | Complete. The three CI jobs used pinned Rust 1.100.1 with rustfmt and Clippy. [Toolchain pin CI](https://github.com/lazy9sascha/contract-as-a-code/actions/runs/46526631637) |
 
 ```mermaid
 flowchart LR
-    Inspect["Check evidence, acceptance, and admission"] --> Runner["Use a trusted runner for an admitted action"]
-    Runner --> Journal["Record admission before applying the effect"]
-    Journal --> Observe["Confirm the effect or record uncertainty"]
+    Inspect["Inspect evidence, acceptance, and admission"] --> Runner["Check the trusted execution request"]
+    Runner --> Journal["Record admission before command launch"]
+    Journal --> Execute["Run the trusted command"]
+    Execute -->|Exit 0| Complete["Record completed"]
+    Execute -->|Failure| Reconcile["Record uncertain for reconciliation"]
 ```
 
 ## Backlog
@@ -146,7 +149,7 @@ Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign i
 | --- | --- | --- |
 | Audit and product claims | Complete the blocked user-role review. Test scaffold limits, link capability claims to results and rerun affected checks after a fix. | CAAC-23, CAAC-28, CAAC-29, CAAC-30 |
 | Output recovery | Define what concurrent writers can replace and recover when only part of a multi-file write succeeds. | CAAC-24, CAAC-25 |
-| Release tooling | Stage only selected files and pin the CI toolchain. | CAAC-26, CAAC-27 |
+| Release tooling | Stage only selected files. | CAAC-26 |
 | CooCoo pilot | After PigeonMQ validation, evaluate one integration against agreed success and failure criteria. Its role in 1.0.0 remains open. | Open proposal |
 | Skill and MCP workflow | Local MCP lint shares the CLI checker. Extend MCP review to candidate verification and clause tracing. | [Local MCP workflow and checks](skill-workflows.md#local-mcp-review) |
 | Coop knowledge base | Resolve an exact contract revision and flag stale or inaccessible copies. | Open proposal |

@@ -7,6 +7,7 @@ CAAC is a command-line tool for drafting and checking software contracts.
 Give each rule a stable ID and describe its expected behavior with a case.
 Run selected cases and check whether their execution evidence still applies.
 Check acceptance for an exact revision and admit actions within an owner policy.
+Inspect verification results over local MCP and run trusted commands after admission.
 
 ## Project description
 
@@ -39,9 +40,11 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 | --- | --- |
 | Draft a contract | [Create a draft](docs/quickstart.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
 | Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
+| Inspect evidence, acceptance, or admission from an MCP client | [Use the read-only verification tools](docs/skill-workflows.md#local-mcp-review). |
 | Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
 | Check acceptance for a revision | [Use `caac gate check`](docs/acceptance-gate.md). |
 | Admit and recover a bounded action | [Use `caac admit`](docs/admission.md). |
+| Run a trusted command after admission | [Use `caac admit exec`](docs/admission.md#run-a-trusted-command). |
 | Find changes without declared clause links | [Check a Git tree](docs/source-scope.md). |
 
 ```mermaid
@@ -52,13 +55,15 @@ flowchart LR
     Compare --> Review["Review the result and its revision"]
     Review --> Gate["Check acceptance"]
     Gate --> Admit["Record admission"]
+    Admit --> Exec["Run the trusted command and record its outcome"]
 ```
 
 ## Roadmap
 
 - **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
 - **[0.11.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files. [Verification scope](docs/ROADMAP.md#0110-execution-evidence)
-- **[0.12.0 · Release preparation](docs/ROADMAP.md#0120-revision-bound-acceptance-gate).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
+- **[0.12.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
+- **[0.13.0 · Release preparation](docs/ROADMAP.md#0130-local-verification-and-trusted-execution).** Use local MCP to inspect verification results and `caac admit exec` to run a trusted command and record its outcome. [Changes](CHANGELOG.md#0130)
 
 ## Run
 

@@ -2,6 +2,24 @@
 
 [Machine-readable changelog](CHANGELOG.json)
 
+## [0.13.0]
+
+### Feature map
+
+- **Local MCP verification.** Use `caac_evidence_check`, `caac_gate_check`, and `caac_admit_check` alongside `caac_lint`. The three new read-only tools return the same decisions as the CLI, including stale evidence and blocked admission. [MCP guide](docs/skill-workflows.md#local-mcp-review)
+- **Trusted execution.** Use `caac admit exec` to run a trusted command only after recording admission. Child exit code zero records `completed`. A nonzero exit, signal, or process error records `uncertain`. The shared journal blocks repeated execution for the same action ID. [Admission and recovery](docs/admission.md#run-a-trusted-command)
+- **CAAC-27.** Pin the three CI jobs to Rust 1.100.1 with rustfmt and Clippy.
+
+### Workflow
+
+```mermaid
+flowchart LR
+    Verify["Inspect verification results over local MCP"] --> Admit["Check and record admission"]
+    Admit --> Execute["Start the trusted command"]
+    Execute -->|Exit 0| Complete["Record completed"]
+    Execute -->|Failure| Reconcile["Record uncertain for reconciliation"]
+```
+
 ## [0.12.0]
 
 ### Feature map
