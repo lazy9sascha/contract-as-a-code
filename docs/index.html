@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Write software contracts and verify tested behavior against exact revisions with CAAC.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="data:,">
+  <title>Contract as a Code (CAAC)</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --panel: #fff;
+      --ink: #192332;
+      --muted: #49596c;
+      --line: #d3dbe5;
+      --accent: #174978;
+      --focus: #205d99;
+      --button: #183a59;
+      --button-ink: #fff;
+      --pass: #195735;
+      --pass-bg: #e1f3e9;
+      --terminal: #17232f;
+      --terminal-ink: #f3f7fc;
+      --terminal-line: #506177;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101722;
+        --panel: #182230;
+        --ink: #f0f4f9;
+        --muted: #bac8d9;
+        --line: #3d4d62;
+        --accent: #b1d5fc;
+        --focus: #8dc4ff;
+        --button: #b1d5fc;
+        --button-ink: #142c42;
+        --pass: #a7e7bd;
+        --pass-bg: #203b30;
+        --terminal: #111923;
+        --terminal-line: #4e6078;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 1rem; }
+    body { margin: 0; color: var(--ink); background: var(--bg); }
+    h1, h2, h3, p, ol, ul, dl, dd, pre { margin: 0; }
+    h1, h2, h3 { line-height: 1.14; text-wrap: balance; }
+    a { color: var(--accent); text-underline-offset: 0.18em; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+    code { font: 0.88em/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .container { width: min(100% - 2.5rem, 73rem); margin-inline: auto; }
+    .site-header { border-bottom: 1px solid var(--line); }
+    .site-header .container, .site-footer .container {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem;
+    }
+    .site-header .container { min-height: 4rem; padding-block: 0.75rem; }
+    .wordmark { color: var(--ink); font-weight: 800; letter-spacing: 0.04em; text-decoration: none; }
+    nav { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.9rem; }
+    nav a { color: var(--muted); }
+    .hero {
+      display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+      align-items: center; gap: clamp(1.8rem, 5vw, 4rem); padding-block: clamp(2.8rem, 8vw, 6.2rem);
+    }
+    h1 { font-size: clamp(2.45rem, 5.7vw, 4.5rem); letter-spacing: -0.055em; }
+    h2 { font-size: clamp(1.65rem, 3.5vw, 2.3rem); letter-spacing: -0.03em; }
+    h3 { font-size: 1.15rem; }
+    .lead { color: var(--muted); font-size: clamp(1.03rem, 2vw, 1.2rem); margin-top: 1.2rem; max-width: 41rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.65rem; margin-top: 1.55rem; }
+    .button, button {
+      appearance: none; display: inline-flex; align-items: center; justify-content: center;
+      min-height: 2.75rem; padding: 0.55rem 0.85rem; border: 1px solid var(--line); border-radius: 0.45rem;
+      color: var(--ink); background: var(--panel); font: inherit; font-size: 0.86rem; font-weight: 700;
+      text-decoration: none; cursor: pointer;
+    }
+    .primary { background: var(--button); color: var(--button-ink); border-color: var(--button); }
+    .button:hover { text-decoration: underline; }
+    .preview, .guarantee { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; }
+    .preview { padding: clamp(1.15rem, 3vw, 1.8rem); }
+    .preview-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.55rem; }
+    .preview h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
+    .classification { padding: 0.18rem 0.55rem; color: var(--pass); background: var(--pass-bg); border-radius: 0.32rem; font-size: 0.78rem; font-weight: 750; }
+    .case-title { font-weight: 700; margin-top: 1.15rem; }
+    .preview p + p { margin-top: 0.38rem; }
+    .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-block: 1.15rem; padding-block: 0.75rem; border-block: 1px solid var(--line); }
+    .facts dt { color: var(--muted); font-size: 0.78rem; }
+    .facts dd { font-size: 1.65rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+    .caption { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+    .preview-link { display: inline-block; margin-top: 0.85rem; font-weight: 700; }
+    .section { padding-block: clamp(2rem, 5vw, 3.5rem); border-top: 1px solid var(--line); }
+    .guarantees { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; margin-top: 1.25rem; }
+    .guarantee { padding: 1.1rem 1.25rem; }
+    .guarantee > code { display: block; margin: 0.4rem 0 0.75rem; color: var(--accent); }
+    .guarantee p { color: var(--muted); }
+    .guarantee ul { padding-left: 1.15rem; margin-top: 0.6rem; }
+    .guarantee li { overflow-wrap: anywhere; }
+    .stages {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.6rem;
+      margin-block: 1.2rem 1.85rem; padding: 0; list-style: none; counter-reset: steps;
+    }
+    .stages li { counter-increment: steps; padding: 0.7rem 0.8rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--panel); }
+    .stages li::before { content: counter(steps, decimal-leading-zero); display: block; color: var(--accent); font: 700 0.8rem/1.5 ui-monospace, monospace; }
+    .stages span { display: block; font-weight: 700; }
+    @media (min-width: 71rem) {
+      .stages li { position: relative; }
+      .stages li:not(:last-child)::after { content: "→"; position: absolute; top: 0.7rem; right: 0.75rem; color: var(--accent); }
+    }
+    .quickstart { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: 1.25rem; }
+    .quickstart p { margin-top: 0.55rem; color: var(--muted); }
+    .terminal { min-width: 0; border-radius: 0.65rem; background: var(--terminal); color: var(--terminal-ink); padding: 0.9rem 1rem; }
+    .terminal-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: 0.7rem; border-bottom: 1px solid var(--terminal-line); }
+    .terminal-header button { background: transparent; color: inherit; border-color: var(--terminal-line); }
+    .terminal pre { margin-top: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .site-footer { border-top: 1px solid var(--line); padding-block: 1.55rem; color: var(--muted); font-size: 0.87rem; }
+    .site-footer p { max-width: 54ch; }
+    .footer-links { display: flex; gap: 1rem; }
+    @media (max-width: 53rem) { .hero, .quickstart { grid-template-columns: 1fr; } }
+    @media (max-width: 37rem) { .container { width: calc(100% - 2rem); } .guarantees { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="wordmark" href="./" aria-label="CAAC home">CAAC</a>
+      <nav aria-label="On this page">
+        <a href="#guarantees">Guarantees</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#quickstart">Quickstart</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <div class="hero">
+      <div>
+        <h1>Contract as a Code (CAAC)</h1>
+        <p class="lead">Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.</p>
+        <div class="actions">
+          <a class="button primary" href="./feature-map.html">Open Live Feature Map</a>
+          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code">View on GitHub</a>
+          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0">v0.13.0 Release</a>
+        </div>
+      </div>
+      <section class="preview" aria-labelledby="preview-title">
+        <div class="preview-header">
+          <h2 id="preview-title"><code>BATCH-006</code></h2>
+          <span class="classification">Current Pass</span>
+        </div>
+        <p class="case-title">Continue after error</p>
+        <p>The batch reports a zero divisor, then returns 4 for the next pair, 9 ÷ 2.</p>
+        <dl class="facts">
+          <div><dt>Clauses</dt><dd>19</dd></div>
+          <div><dt>Current pass</dt><dd>1</dd></div>
+          <div><dt>Unverified</dt><dd>18</dd></div>
+        </dl>
+        <p class="caption"><code>caac map</code> rendered <code>examples/batch-division.md</code> with a recorded test run and an example acceptance manifest. The report captures revision <a href="https://github.com/lazy9sascha/contract-as-a-code/commit/41592ee9a39c06226067a09501bb0ed048006269"><code>41592ee</code></a>.</p>
+        <a class="preview-link" href="./feature-map.html">Inspect the recorded run and gate &rarr;</a>
+      </section>
+    </div>
+    <section class="section" id="guarantees" aria-labelledby="guarantees-title">
+      <h2 id="guarantees-title">Core guarantees</h2>
+      <div class="guarantees">
+        <article class="guarantee">
+          <h3>One-byte stale detection</h3>
+          <code>caac evidence</code>
+          <p>Change one byte of the captured contract, code, or test. The next evidence check marks the receipt <code>stale</code> and blocks use of the old pass.</p>
+        </article>
+        <article class="guarantee">
+          <h3>Four independent gates</h3>
+          <code>caac gate check</code>
+          <p>The report checks syntax and binding, semantic review by someone other than the author, current execution evidence, and owner acceptance separately.</p>
+        </article>
+        <article class="guarantee">
+          <h3>Bounded admission and runner</h3>
+          <code>caac admit exec</code>
+          <p>The runner checks owner-approved paths and scope. It records admission under a journal lock before launching a trusted command. A child failure or signal records <code>uncertain</code> and blocks a retry until reconciliation.</p>
+        </article>
+        <article class="guarantee">
+          <h3>Visual feature map and local MCP</h3>
+          <code>caac map</code>
+          <p>Render one contract to offline HTML, Markdown, or JSON. <code>caac mcp</code> exposes four read-only tools to coding agents.</p>
+          <ul>
+            <li><code>caac_lint</code></li>
+            <li><code>caac_evidence_check</code></li>
+            <li><code>caac_gate_check</code></li>
+            <li><code>caac_admit_check</code></li>
+          </ul>
+        </article>
+      </div>
+    </section>
+    <section class="section" id="workflow" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">Contract workflow</h2>
+      <ol class="stages" role="list">
+        <li><span>Draft (XS–XL)</span></li>
+        <li><span>Lint</span></li>
+        <li><span>Evidence</span></li>
+        <li><span>Gate</span></li>
+        <li><span>Admit</span></li>
+        <li><span>Map &amp; MCP</span></li>
+      </ol>
+      <div class="quickstart" id="quickstart">
+        <div>
+          <h3>Try the batch example</h3>
+          <p>Run these commands from the repository root. <code>map</code> writes an HTML report with unverified clauses because this command supplies no receipts.</p>
+          <p><a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/execution-evidence.md">Run and check a case</a></p>
+        </div>
+        <div class="terminal">
+          <div class="terminal-header">
+            <span>Shell</span>
+            <button id="copy" type="button">Copy commands</button>
+          </div>
+          <pre id="commands"><code>cargo run --locked -- lint examples/batch-division.md
+output=$(mktemp -d)
+cargo run --locked -- map --contract examples/batch-division.md \
+  --format html --output "$output/batch-map.html"
+printf '%s\n' "$output/batch-map.html"</code></pre>
+          <span id="copy-status" role="status"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="container">
+      <p>Syntax checks and semantic review are separate. Execution evidence verifies the tested behavior at an exact revision.</p>
+      <div class="footer-links">
+        <a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/LICENSE">MIT license</a>
+        <a href="https://github.com/lazy9sascha/contract-as-a-code">GitHub</a>
+      </div>
+    </div>
+  </footer>
+  <script>
+    const commands = document.querySelector("#commands");
+    const copyStatus = document.querySelector("#copy-status");
+    document.querySelector("#copy").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(commands.textContent);
+        copyStatus.textContent = "Commands copied.";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(commands);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copyStatus.textContent = "Commands selected. Use your copy shortcut.";
+      }
+    });
+  </script>
+</body>
+</html>
