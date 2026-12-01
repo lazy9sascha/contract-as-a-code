@@ -157,7 +157,11 @@ impl FeatureMap {
             if let Kind::Heading { level, title: text } = &record.kind {
                 headings.retain(|(parent, _)| parent < level);
                 if *level == 1 && title.is_none() {
-                    title = Some(text.clone());
+                    title = projection
+                        .headings
+                        .iter()
+                        .find(|heading| heading.line == record.number)
+                        .map(|heading| heading.title.clone());
                 } else {
                     headings.push((*level, text));
                 }
