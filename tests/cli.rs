@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::tempdir;
 
+#[path = "support/fixture_command.rs"]
+mod fixture;
+
 const VALID: &str = "RULE-001 | The processor must return the result.\n";
 
 fn caac() -> Command {
@@ -73,6 +76,9 @@ fn root_help_and_argument_errors_share_command_usage() {
     let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
     assert_eq!(usage, error_usage);
     assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
+    assert!(
+        usage.contains("caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]")
+    );
     assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
     assert!(usage.contains("caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]"));
     assert!(usage.contains("caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE"));
@@ -1012,4 +1018,75 @@ fn invalid_utf8_is_a_cli_input_error() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(json_output(&output)["error"].is_string());
+}
+
+#[test]
+fn evidence_options_allow_permutation_and_reject_invalid_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path();
+    let status = fixture::fixture_command("git")
+        .args(["init", "-q", "--template="])
+        .current_dir(workspace)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let out = workspace.join("missing-run");
+    let root = workspace.to_str().unwrap();
+    let out = out.to_str().unwrap();
+    for args in [
+        vec![
+            "--root",
+            root,
+            "check",
+            "--zero-trust",
+            "--out",
+            out,
+            "case.json",
+        ],
+        vec![
+            "check",
+            "case.json",
+            "--out",
+            out,
+            "--root",
+            root,
+            "--zero-trust",
+        ],
+        vec![
+            "--zero-trust",
+            "--out",
+            out,
+            "check",
+            "case.json",
+            "--root",
+            root,
+        ],
+    ] {
+        let output = caac().arg("evidence").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["zero_trust"], true);
+        assert_eq!(report["verification_mode"], "receipt-only");
+    }
+    for args in [
+        vec!["check", "case.json"],
+        vec!["check", "case.json", "--out"],
+        vec!["review", "case.json", "--out", out],
+        vec![
+            "check",
+            "case.json",
+            "--out",
+            out,
+            "--zero-trust",
+            "--zero-trust",
+        ],
+        vec!["check", "case.json", "--out", out, "--unknown"],
+    ] {
+        let output = caac().arg("evidence").args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+    }
+    let help = caac().args(["evidence", "--help"]).output().unwrap();
+    assert!(help.status.success(), "{help:?}");
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--zero-trust"));
 }

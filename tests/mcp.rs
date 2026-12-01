@@ -323,6 +323,9 @@ fn mcp_verification_matches_cli_and_preserves_the_journal() {
         let [evidence_report, gate, admission] = checks
             .each_ref()
             .map(|(name, args)| payload(&session.call(name, args.clone())).clone());
+        for report in [&evidence_report, &gate, &admission] {
+            assert_eq!(report["verification_mode"], "receipt-only");
+        }
         let mut evidence_fields = evidence_report.clone();
         for (field, expected) in &hashes {
             let value = evidence_fields

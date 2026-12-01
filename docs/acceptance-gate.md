@@ -13,7 +13,7 @@
 | Admission policy | The acceptance block lists exact allowed targets and scope. The gate rejects empty lists, blank scope entries, and paths outside the checkout or through symbolic links. |
 | Storage | Keep approval and execution records outside the source snapshot so updates to these records preserve evidence freshness. |
 
-Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
+The report uses `verification_mode: receipt-only` for the execution evidence check. Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
 
 ## Prepare the manifest
 

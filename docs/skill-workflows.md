@@ -88,7 +88,7 @@ Start the installed binary with `caac mcp` as a local stdio server. The CLI and 
 
 For lint, send scope as `complete`, `partial`, or `unknown` and one to eight objects with `name` and `markdown`. Use unique nonblank names of at most 128 Unicode characters and at most 256 KiB of UTF-8 Markdown per document. For file checks, `root` defaults to the server's working directory. Resolve `binding` relative to the checkout and other paths relative to the server's working directory. The transport discards malformed JSON frames and lines over 16 MiB.
 
-A failed lint, stale receipt, or blocked decision remains a structured result. Invalid arguments and unreadable inputs return a tool error. Admission can read an existing journal. Use the CLI to run an evidence case, record admission, or update a journal.
+A failed lint, stale receipt, or blocked decision remains a structured result. Invalid arguments and unreadable inputs return a tool error. The evidence, gate, and admission tools report `verification_mode: receipt-only`. Admission can read an existing journal. Use the CLI to run an evidence case, record admission, or update a journal.
 
 Run `cargo test --locked --test mcp` to verify discovery, CLI parity, stale evidence, input rejection, the maximum escaped lint input, and journal preservation. In Codex, register the server with `codex mcp add caac -- caac mcp`. Use an absolute path to the installed binary if the client cannot resolve `caac`.
 

@@ -7,7 +7,7 @@ use clap::{ArgMatches, Command};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac review-check MANIFEST [--root DIR]\n  caac evidence <run|check> BINDING --out DIR [--root DIR]\n  caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE\n  caac gate check --manifest FILE --evidence-run DIR [--root DIR]\n  caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]\n  caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]\n  caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]\n  caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac compare-observations --before FILE --after FILE\n  caac --help";
+const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac review-check MANIFEST [--root DIR]\n  caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]\n  caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE\n  caac gate check --manifest FILE --evidence-run DIR [--root DIR]\n  caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]\n  caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]\n  caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]\n  caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac compare-observations --before FILE --after FILE\n  caac --help";
 
 fn parse_clap(command: Command, args: &[String]) -> Result<ArgMatches, i32> {
     command
@@ -88,28 +88,59 @@ fn run_review_check(args: &[String]) -> i32 {
 }
 
 fn run_execution_evidence(args: &[String]) -> i32 {
-    let usage = "Usage: caac evidence <run|check> BINDING --out DIR [--root DIR]";
-    if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
-        println!(
-            "{usage}\nRun one bound Cargo integration test or check a recorded run against the current checkout."
+    use clap::{Arg, ArgAction, builder::PossibleValuesParser, value_parser};
+
+    let command = Command::new("evidence")
+        .bin_name("caac evidence")
+        .about("Run or check one bound test.")
+        .override_usage("caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]")
+        .arg(
+            Arg::new("action")
+                .value_parser(PossibleValuesParser::new(["run", "check"]))
+                .required(true),
+        )
+        .arg(Arg::new("binding").value_name("BINDING").required(true))
+        .arg(
+            Arg::new("out")
+                .long("out")
+                .value_name("DIR")
+                .value_parser(value_parser!(PathBuf))
+                .required(true),
+        )
+        .arg(
+            Arg::new("root")
+                .long("root")
+                .value_name("DIR")
+                .value_parser(value_parser!(PathBuf))
+                .default_value("."),
+        )
+        .arg(
+            Arg::new("zero-trust")
+                .long("zero-trust")
+                .action(ArgAction::SetTrue)
+                .help("Require a clean checkout and isolate the execution environment"),
         );
-        return 0;
-    }
-    let (action, binding, output, root) = match args {
-        [action, binding, flag, output] if flag == "--out" => (action, binding, output, "."),
-        [action, binding, flag, output, root_flag, root]
-            if flag == "--out" && root_flag == "--root" =>
-        {
-            (action, binding, output, root.as_str())
-        }
-        _ => return argument_error("Expected an action, binding, and output directory", usage),
+    let matches = match parse_clap(command, args) {
+        Ok(matches) => matches,
+        Err(code) => return code,
     };
-    let action = match action.as_str() {
-        "run" => caac::execution_evidence::Action::Run,
-        "check" => caac::execution_evidence::Action::Check,
-        _ => return argument_error("Expected run or check", usage),
+    let action = match matches.get_one::<String>("action").map(String::as_str) {
+        Some("run") => caac::execution_evidence::Action::Run,
+        Some("check") => caac::execution_evidence::Action::Check,
+        _ => unreachable!("clap validates the evidence action"),
     };
-    match caac::execution_evidence::execute(action, Path::new(root), binding, Path::new(output)) {
+    let binding = matches
+        .get_one::<String>("binding")
+        .expect("required binding");
+    let root = matches.get_one::<PathBuf>("root").expect("default root");
+    let output = matches.get_one::<PathBuf>("out").expect("required output");
+    match caac::execution_evidence::execute_with_isolation(
+        action,
+        root,
+        binding,
+        output,
+        matches.get_flag("zero-trust"),
+    ) {
         Ok(report) => {
             let exit = report.exit_code();
             print_json(&report);

@@ -40,7 +40,7 @@ caac admit check --request /tmp/request.json --manifest /tmp/acceptance.json \
   --evidence-run /tmp/caac-run --journal /tmp/admissions.json --root .
 ```
 
-The root defaults to the current directory. Omit `--journal` for a check without duplicate detection. A successful check returns `decision: admitted` and `basis_sha256`. This digest covers the exact acceptance manifest bytes, which name the contract and receipt digests. The check performs no write and reserves no action ID.
+The root defaults to the current directory. Omit `--journal` for a check without duplicate detection. The admission report uses `verification_mode: receipt-only` for the accepted basis. A successful check returns `decision: admitted` and `basis_sha256`. This digest covers the exact acceptance manifest bytes, which name the contract and receipt digests. The check performs no write and reserves no action ID.
 
 ## Enter before the effect
 

@@ -17,6 +17,14 @@ fn receipt(out: &Path) -> Value {
     serde_json::from_slice(&fs::read(out.join("receipt.json")).unwrap()).unwrap()
 }
 
+fn assert_receipt_check_matches_run(mut checked: Value, run: Value) {
+    assert_eq!(
+        checked.as_object_mut().unwrap().remove("verification_mode"),
+        Some(json!("receipt-only"))
+    );
+    assert_eq!(checked, run);
+}
+
 #[test]
 fn python_observation_is_current_in_evidence_map_gate_and_admission() {
     let temporary = tempfile::tempdir().unwrap();
@@ -55,7 +63,7 @@ fn python_observation_is_current_in_evidence_map_gate_and_admission() {
             .contains_key("Cargo.toml")
     );
     assert!(!fixture.root.join("private-marker").exists());
-    assert_eq!(report(fixture.evidence("check", &out), 0), run);
+    assert_receipt_check_matches_run(report(fixture.evidence("check", &out), 0), run);
 
     let manifest = directory.join("approval.json");
     let request = directory.join("request.json");
@@ -142,7 +150,7 @@ fn zero_exit_with_a_different_observation_fails_and_captures_both_values() {
         saved["observation"]["actual"],
         json!({"status":"ok","total":43})
     );
-    assert_eq!(report(fixture.evidence("check", &out), 1), failure);
+    assert_receipt_check_matches_run(report(fixture.evidence("check", &out), 1), failure);
     fs::write(out.join("test.stdout"), b"changed log\n").unwrap();
     let tampered = fixture.evidence("check", &out);
     assert_eq!(tampered.status.code(), Some(2), "{tampered:?}");

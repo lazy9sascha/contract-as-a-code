@@ -29,6 +29,7 @@
       "completed": []
     }
   },
+  "verification_mode": "receipt-only",
   "feature_map": {
     "accepted_basis": ["pass all four acceptance checks", "use the exact acceptance manifest SHA-256"],
     "allowed_targets": ["use exact repository-relative target paths from acceptance.allowed_targets", "reject paths that escape the checkout or use symbolic links"],

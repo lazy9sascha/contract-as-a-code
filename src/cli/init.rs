@@ -49,9 +49,15 @@ pub(super) fn run(args: &[String]) -> i32 {
             for file in files {
                 println!("Created {}", destination.join(file).display());
             }
-            println!(
-                "From the new directory, run these commands.\n  1. caac lint CONTRACT.md\n  2. caac map --contract CONTRACT.md --format html --output feature-map.html\n  3. caac mcp"
-            );
+            println!(concat!(
+                "From the new directory, resolve the OPEN decision and commit the starter files.\n",
+                "Then run:\n",
+                "  caac lint CONTRACT.md\n",
+                "  results=$(mktemp -d)\n",
+                "  caac evidence run caac-evidence.example.json --out \"$results/run\" --zero-trust\n",
+                "  caac map --contract CONTRACT.md --format html --evidence-binding caac-evidence.example.json --evidence-run \"$results/run\" --output \"$results/map.html\"\n",
+                "Optionally connect your agent with caac mcp."
+            ));
             0
         }
         Err(error) => super::argument_error(&error, USAGE),

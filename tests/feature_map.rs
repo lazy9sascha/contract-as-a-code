@@ -285,3 +285,49 @@ fn invalid_selections_and_existing_destinations_leave_files_untouched() {
         assert!(!missing.exists());
     }
 }
+
+#[test]
+fn map_counts_only_the_selected_passing_case_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, _, _) = start(temp.path());
+    let contract_path = root.join(CONTRACT);
+    let contract = fs::read_to_string(&contract_path).unwrap();
+    let heading = "\n\n## Review notes";
+    assert!(contract.contains(heading));
+    fs::write(
+        &contract_path,
+        contract.replacen(
+            heading,
+            "\n| Continue after a second zero divisor | `[(1, 0), (2, 0), (9, 2)]` | `Completed([Error(ZeroDivisor), Error(ZeroDivisor), Ok(4)])` | @BATCH-006 |\n\n## Review notes",
+            1,
+        ),
+    )
+    .unwrap();
+    let run = temp.path().join("multi-case-run");
+    let output = evidence("run", &root, &run);
+    assert!(output.status.success(), "{output:?}");
+
+    for format in ["json", "md", "html"] {
+        let path = temp.path().join(format!("multi-case.{format}"));
+        let mut cmd = command(&root, Path::new(CONTRACT), format, &path);
+        with_receipt(&mut cmd, &run);
+        with_receipt(&mut cmd, &run);
+        let map = rendered(&mut cmd, &path);
+        assert!(map.contains("receipt-only"));
+        match format {
+            "json" => {
+                let value: Value = serde_json::from_str(&map).unwrap();
+                let batch = clause(&value, "BATCH-006");
+                assert_eq!(value["verification_mode"], "receipt-only");
+                assert_eq!(batch["total_cases"], 2);
+                assert_eq!(batch["verified_cases"], 1);
+                assert_eq!(batch["evidence"][0]["verification_mode"], "receipt-only");
+            }
+            "md" => assert!(
+                map.lines()
+                    .any(|line| line.starts_with("| BATCH-006 |") && line.contains("| 1/2 |"))
+            ),
+            _ => assert!(map.contains("1/2 cases verified")),
+        }
+    }
+}

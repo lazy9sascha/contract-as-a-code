@@ -59,13 +59,14 @@ fn receipts(clause: &Clause) -> String {
 pub(super) fn markdown(map: &FeatureMap) -> String {
     let counts = &map.summary;
     let mut page = format!(
-        "# {} · Feature map\n\nContract {} · SHA-256 {}\n\n\
+        "# {} · Feature map\n\nContract {} · SHA-256 {}\n\nVerification mode `{}`\n\n\
          | Clauses | Current pass | Stale | Blocked | Unverified | Open decisions |\n\
          | ---: | ---: | ---: | ---: | ---: | ---: |\n\
          | {} | {} | {} | {} | {} | {} |\n\n",
         markdown_text(&map.title),
         markdown_text(&map.contract),
         map.contract_sha256,
+        map.verification_mode.label(),
         counts.total_clauses,
         counts.current_pass,
         counts.stale,
@@ -77,8 +78,8 @@ pub(super) fn markdown(map: &FeatureMap) -> String {
     for section in &map.sections {
         writeln!(
             page,
-            "## {}\n\n| Clause | Status | Sentence | Cases | Receipt SHA-256 | Gate SHA-256 |\n\
-             | --- | --- | --- | --- | --- | --- |",
+            "## {}\n\n| Clause | Status | Sentence | Cases | Verified cases | Receipt SHA-256 | Gate SHA-256 |\n\
+             | --- | --- | --- | --- | --- | --- | --- |",
             markdown_text(&section_name(&section.headings))
         )
         .unwrap();
@@ -95,11 +96,13 @@ pub(super) fn markdown(map: &FeatureMap) -> String {
                 .collect::<Vec<_>>();
             writeln!(
                 page,
-                "| {} | {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {}/{} | {} | {} |",
                 clause.id,
                 clause.status.slug(),
                 markdown_text(&clause.sentence),
                 cases.join(" · "),
+                clause.verified_cases,
+                clause.total_cases,
                 receipts(clause),
                 gates.join(" · ")
             )
@@ -167,10 +170,12 @@ pub(super) fn html(map: &FeatureMap) -> String {
          <title>{title} · Feature map</title>\n<style>{STYLE}</style>\n</head>\n<body>\n\
          <main>\n<header class=\"page-header\">\n<p class=\"eyebrow\">CAAC · Feature map</p>\n\
          <h1>{title}</h1>\n<dl class=\"revision\"><div><dt>Contract</dt><dd><code>{}</code></dd></div>\n\
-         <div><dt>SHA-256</dt><dd><code>{}</code></dd></div></dl>\n</header>\n\
+         <div><dt>SHA-256</dt><dd><code>{}</code></dd></div>\n\
+         <div><dt>Verification mode</dt><dd><code>{}</code></dd></div></dl>\n</header>\n\
          <dl class=\"scoreboard\" aria-label=\"Verification summary\">\n",
         html_text(&map.contract),
-        map.contract_sha256
+        map.contract_sha256,
+        map.verification_mode.label()
     );
     for (label, key, count) in [
         ("Clauses", "total", counts.total_clauses),
@@ -249,11 +254,14 @@ fn html_clause(page: &mut String, clause: &Clause) {
     writeln!(
         page,
         "<article class=\"card\" data-entry data-status=\"{}\"><header><h3>{}</h3>\n\
-         <span class=\"badge\">{}</span></header><p class=\"sentence\">{}</p>",
+         <span class=\"badge\">{}</span></header><p class=\"sentence\">{}</p>\n\
+         <p>{}/{} cases verified</p>",
         clause.status.slug(),
         clause.id,
         clause.status.label(),
-        html_text(&clause.sentence)
+        html_text(&clause.sentence),
+        clause.verified_cases,
+        clause.total_cases
     )
     .unwrap();
     for case in &clause.cases {

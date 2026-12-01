@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    env, fs, io,
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -126,7 +126,7 @@ enum ObservationFormat {
     Json,
 }
 
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Observation {
     expected: Value,
     actual: Value,
@@ -172,6 +172,40 @@ struct Receipt {
     test: Option<TestRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observation: Option<Observation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zero_trust: Option<ZeroTrustRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ZeroTrustRecord {
+    env_isolated: bool,
+    clean_checkout_required: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VerificationMode {
+    ReceiptOnly,
+    Reverified,
+}
+
+impl VerificationMode {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::ReceiptOnly => "receipt-only",
+            Self::Reverified => "reverified",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct IsolationPolicy {
+    env_cleared: bool,
+    private_home_and_tmpdir: bool,
+    clean_checkout_required: bool,
+    os_sandbox: bool,
+    network_sandbox: bool,
+    permission_isolation: bool,
 }
 
 #[derive(Serialize)]
@@ -189,10 +223,23 @@ pub struct Report {
     pub(crate) reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observation: Option<Observation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    zero_trust: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reverified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) verification_mode: Option<VerificationMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isolation_policy: Option<IsolationPolicy>,
 }
 
 impl Report {
     pub fn exit_code(&self) -> i32 {
+        if self.code.is_some() {
+            return 1;
+        }
         match (self.verdict, self.result) {
             ("pass", _) => 0,
             (_, ResultKind::ExecutionError) => 2,
@@ -206,6 +253,52 @@ impl Report {
 
     pub(crate) fn test_passed(&self) -> bool {
         self.result == ResultKind::Passed
+    }
+
+    fn not_run(reason: &str) -> Self {
+        Self {
+            clause: None,
+            test: None,
+            target: None,
+            command: None,
+            result: ResultKind::NotRun,
+            freshness: "unavailable",
+            verdict: "blocked",
+            changed_paths: Vec::new(),
+            reason: Some(reason.into()),
+            observation: None,
+            code: None,
+            zero_trust: None,
+            reverified: None,
+            verification_mode: None,
+            isolation_policy: None,
+        }
+    }
+
+    fn block(&mut self, code: &'static str, reason: impl Into<String>) {
+        self.verdict = "blocked";
+        self.code = Some(code);
+        self.reason = Some(reason.into());
+    }
+
+    fn use_isolation(&mut self) {
+        self.zero_trust = Some(true);
+        self.isolation_policy = Some(IsolationPolicy {
+            env_cleared: true,
+            private_home_and_tmpdir: true,
+            clean_checkout_required: true,
+            os_sandbox: false,
+            network_sandbox: false,
+            permission_isolation: false,
+        });
+    }
+
+    fn dirty(&mut self) {
+        self.use_isolation();
+        self.block(
+            "dirty-checkout",
+            "Use a clean Git checkout with no staged, modified, or untracked files.",
+        );
     }
 }
 
@@ -251,8 +344,79 @@ fn command_output(command: &mut Command) -> Result<Output, String> {
         .map_err(|error| error.to_string())
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = command_output(Command::new("git").current_dir(root).args(args))?;
+struct ChildEnvironment {
+    temp: PathBuf,
+    home: Option<PathBuf>,
+}
+
+impl ChildEnvironment {
+    fn new(private: &Path, zero_trust: bool) -> Result<Self, String> {
+        let temp = private.join("temp");
+        let home = zero_trust.then(|| private.join("home"));
+        for directory in std::iter::once(&temp).chain(home.iter()) {
+            fs::create_dir(directory).map_err(|error| error.to_string())?;
+        }
+        Ok(Self { temp, home })
+    }
+
+    fn apply(&self, command: &mut Command) {
+        if let Some(home) = &self.home {
+            command
+                .env_clear()
+                .envs(env::var_os("PATH").map(|path| ("PATH", path)))
+                .env("TMPDIR", &self.temp)
+                .env("HOME", home)
+                .env("GIT_CONFIG_NOSYSTEM", "1");
+        } else {
+            command
+                .env("TMPDIR", &self.temp)
+                .env("TMP", &self.temp)
+                .env("TEMP", &self.temp);
+        }
+    }
+
+    fn apply_cargo(&self, command: &mut Command) -> Result<(), String> {
+        self.apply(command);
+        if self.home.is_some() {
+            for (name, default) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+                let path = env::var_os(name)
+                    .filter(|value| !value.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        env::home_dir()
+                            .map(|home| home.join(default))
+                            .filter(|path| path.is_dir())
+                    });
+                if let Some(path) = path {
+                    command.env(
+                        name,
+                        std::path::absolute(path).map_err(|error| error.to_string())?,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn git(
+    root: &Path,
+    args: &[&str],
+    isolation: Option<&ChildEnvironment>,
+) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("git");
+    command.current_dir(root);
+    if let Some(environment) = isolation {
+        environment.apply(&mut command);
+        command.args([
+            "--no-optional-locks",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ]);
+    }
+    let output = command_output(command.args(args))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
@@ -302,8 +466,11 @@ fn stage_link(target: &Path, destination: &Path) -> Result<(), String> {
     }
 }
 
-fn index_gitlinks(root: &Path) -> Result<BTreeMap<String, String>, String> {
-    let data = git(root, &["ls-files", "--stage", "-z"])?;
+fn index_gitlinks(
+    root: &Path,
+    isolation: Option<&ChildEnvironment>,
+) -> Result<BTreeMap<String, String>, String> {
+    let data = git(root, &["ls-files", "--stage", "-z"], isolation)?;
     let data = std::str::from_utf8(&data).map_err(|_| "Evidence paths must use UTF-8")?;
     let mut links = BTreeMap::new();
     for entry in data.split_terminator('\0') {
@@ -356,8 +523,12 @@ fn capture_gitlink(
     })
 }
 
-fn snapshot(root: &Path, destination: Option<&Path>) -> Result<Snapshot, String> {
-    let gitlinks = index_gitlinks(root)?;
+fn snapshot(
+    root: &Path,
+    destination: Option<&Path>,
+    isolation: Option<&ChildEnvironment>,
+) -> Result<Snapshot, String> {
+    let gitlinks = index_gitlinks(root, isolation)?;
     let files = git(
         root,
         &[
@@ -367,6 +538,7 @@ fn snapshot(root: &Path, destination: Option<&Path>) -> Result<Snapshot, String>
             "--others",
             "--exclude-standard",
         ],
+        isolation,
     )?;
     let files = std::str::from_utf8(&files).map_err(|_| "Evidence paths must use UTF-8")?;
     let mut revisions = Snapshot::new();
@@ -606,25 +778,27 @@ fn run_test(
     }
 
     let target_dir = private.join("target");
-    let temporary_files = private.join("temp");
-    fs::create_dir(&temporary_files).map_err(|error| error.to_string())?;
-    let temp_env = ["TMPDIR", "TMP", "TEMP"].map(|name| (name, temporary_files.as_path()));
+    let environment = ChildEnvironment::new(private, receipt.zero_trust.is_some())?;
     let runner = binding.runner()?;
     let (test, executable_sha256) = match &runner {
         Runner::Cargo { target, test } => {
-            let (output, hash) =
-                run_cargo_test(source, &target_dir, out, binding, target, test, temp_env)?;
+            let (output, hash) = run_cargo_test(
+                source,
+                &target_dir,
+                out,
+                binding,
+                target,
+                test,
+                &environment,
+            )?;
             (output, Some(hash))
         }
         Runner::Command { program, args } => {
             let executable = command_program(source, program)?;
-            let output = command_output(
-                Command::new(&executable)
-                    .current_dir(source)
-                    .envs(temp_env)
-                    .args(*args),
-            )
-            .map_err(|error| format!("Cannot run {program}: {error}"))?;
+            let mut command = Command::new(&executable);
+            environment.apply(&mut command);
+            let output = command_output(command.current_dir(source).args(*args))
+                .map_err(|error| format!("Cannot run {program}: {error}"))?;
             (output, None)
         }
     };
@@ -656,12 +830,23 @@ fn run_cargo_test(
     binding: &Binding,
     cargo_target: &str,
     test_name: &str,
-    temp_env: [(&str, &Path); 3],
+    environment: &ChildEnvironment,
 ) -> Result<(Output, String), String> {
+    let build_environment = if environment.home.is_some() {
+        let directory = target_dir.with_file_name("build-env");
+        fs::create_dir(&directory).map_err(|error| error.to_string())?;
+        Some(ChildEnvironment::new(&directory, true)?)
+    } else {
+        None
+    };
+    let mut command = Command::new("cargo");
+    build_environment
+        .as_ref()
+        .unwrap_or(environment)
+        .apply_cargo(&mut command)?;
     let build = command_output(
-        Command::new("cargo")
+        command
             .current_dir(source)
-            .envs(temp_env)
             .env("CARGO_TARGET_DIR", target_dir)
             .env("CARGO_BUILD_BUILD_DIR", target_dir)
             .env("RUSTC_WRAPPER", "")
@@ -683,10 +868,8 @@ fn run_cargo_test(
     let binary = test_binary(&build.stdout, binding, cargo_target, source, target_dir)?;
     let executable_sha256 = digest(&read_regular(&binary, FILE_LIMIT)?);
     let mut command = Command::new(&binary);
-    command
-        .current_dir(source)
-        .envs(temp_env)
-        .args(["--exact", test_name]);
+    environment.apply(&mut command);
+    command.current_dir(source).args(["--exact", test_name]);
     if binding.observation.is_some() {
         command.arg("--show-output");
     }
@@ -729,8 +912,7 @@ fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
     Ok(())
 }
 
-fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
-    let current = snapshot(root, None)?;
+fn report(current: &Snapshot, receipt: &Receipt) -> Report {
     let changed_paths: Vec<_> = current
         .keys()
         .chain(receipt.revisions.keys())
@@ -740,11 +922,11 @@ fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
         .cloned()
         .collect();
     let clean = changed_paths.is_empty();
-    Ok(Report {
-        clause: Some(receipt.binding.clause),
-        test: receipt.binding.test,
+    Report {
+        clause: Some(receipt.binding.clause.clone()),
+        test: receipt.binding.test.clone(),
         target: receipt.binding.command.as_ref().map(|_| "command"),
-        command: receipt.binding.command,
+        command: receipt.binding.command.clone(),
         result: receipt.result,
         freshness: if clean { "current" } else { "stale" },
         verdict: if clean && receipt.result == ResultKind::Passed {
@@ -753,18 +935,24 @@ fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
             "blocked"
         },
         changed_paths,
-        reason: receipt.reason,
-        observation: receipt.observation,
-    })
+        reason: receipt.reason.clone(),
+        observation: receipt.observation.clone(),
+        code: None,
+        zero_trust: None,
+        reverified: None,
+        verification_mode: None,
+        isolation_policy: None,
+    }
 }
 
 fn checkout_selection<'a>(
     root: &Path,
     binding_path: &'a str,
+    isolation: Option<&ChildEnvironment>,
 ) -> Result<(PathBuf, &'a Path), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let binding_file = path_inside(binding_path)?;
-    if git(&root, &["rev-parse", "--show-prefix"])? != b"\n" {
+    if git(&root, &["rev-parse", "--show-prefix"], isolation)? != b"\n" {
         return Err("Set --root to the Git checkout root".into());
     }
     Ok((root, binding_file))
@@ -783,7 +971,23 @@ pub(crate) fn check_receipt(
     binding_path: &str,
     out: &Path,
 ) -> Result<Option<CheckedReceipt>, CheckError> {
-    let (root, _) = checkout_selection(root, binding_path)?;
+    let (root, _) = checkout_selection(root, binding_path, None)?;
+    let Some((receipt, sha256)) = read_receipt(binding_path, out)? else {
+        return Ok(None);
+    };
+    let mut report = report(&snapshot(&root, None, None)?, &receipt);
+    report.verification_mode = Some(VerificationMode::ReceiptOnly);
+    let checked = CheckedReceipt {
+        sha256,
+        contract_sha256: regular_revision(&receipt, &receipt.binding.contract),
+        binding_sha256: regular_revision(&receipt, binding_path),
+        report,
+        binding: receipt.binding,
+    };
+    Ok(Some(checked))
+}
+
+fn read_receipt(binding_path: &str, out: &Path) -> Result<Option<(Receipt, String)>, CheckError> {
     let path = out.join("receipt.json");
     if !path.try_exists().map_err(|error| error.to_string())? {
         return Ok(None);
@@ -794,14 +998,7 @@ pub(crate) fn check_receipt(
         return Err(CheckError::WrongBinding);
     }
     verify_receipt(out, &receipt)?;
-    let checked = CheckedReceipt {
-        sha256: digest(&bytes),
-        binding: receipt.binding.clone(),
-        contract_sha256: regular_revision(&receipt, &receipt.binding.contract),
-        binding_sha256: regular_revision(&receipt, binding_path),
-        report: report(&root, receipt)?,
-    };
-    Ok(Some(checked))
+    Ok(Some((receipt, digest(&bytes))))
 }
 
 #[derive(Serialize)]
@@ -815,7 +1012,7 @@ pub struct CheckReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) contract_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    binding_sha256: Option<String>,
+    pub(crate) binding_sha256: Option<String>,
 }
 
 pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
@@ -829,18 +1026,7 @@ pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport,
         }),
         Ok(None) => Ok(CheckReport {
             binding: None,
-            report: Report {
-                clause: None,
-                test: None,
-                target: None,
-                command: None,
-                result: ResultKind::NotRun,
-                freshness: "unavailable",
-                verdict: "blocked",
-                changed_paths: Vec::new(),
-                reason: Some("No execution receipt has been published".into()),
-                observation: None,
-            },
+            report: missing_receipt(),
             receipt_sha256: None,
             contract_sha256: None,
             binding_sha256: None,
@@ -865,41 +1051,121 @@ fn require_regular_test_file(binding: &Binding, revisions: &Snapshot) -> Result<
     Ok(())
 }
 
+fn missing_receipt() -> Report {
+    let mut report = Report::not_run("No execution receipt has been published");
+    report.verification_mode = Some(VerificationMode::ReceiptOnly);
+    report
+}
+
+struct Workspace {
+    _temporary: tempfile::TempDir,
+    private_root: PathBuf,
+    git_environment: Option<ChildEnvironment>,
+}
+
+impl Workspace {
+    fn new(root: &Path, zero_trust: bool) -> Result<Self, String> {
+        let temporary = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let private_root = temporary
+            .path()
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if private_root.starts_with(root) {
+            return Err("Set the temporary directory outside the source checkout".into());
+        }
+        let git_environment = if zero_trust {
+            let directory = private_root.join("git-env");
+            fs::create_dir(&directory).map_err(|error| error.to_string())?;
+            Some(ChildEnvironment::new(&directory, true)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            _temporary: temporary,
+            private_root,
+            git_environment,
+        })
+    }
+
+    fn source(&self) -> PathBuf {
+        self.private_root.join("source")
+    }
+
+    fn is_dirty(&self, root: &Path) -> Result<bool, String> {
+        let Some(environment) = &self.git_environment else {
+            return Ok(false);
+        };
+        let stdout = git(
+            root,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ],
+            Some(environment),
+        )?;
+        Ok(!stdout.is_empty())
+    }
+
+    fn capture(&self, root: &Path) -> Result<Snapshot, String> {
+        let revisions = snapshot(root, Some(&self.source()), self.git_environment.as_ref())?;
+        if revisions != self.current(root)? {
+            return Err("Source changed during capture. Retry from stable inputs.".into());
+        }
+        Ok(revisions)
+    }
+
+    fn current(&self, root: &Path) -> Result<Snapshot, String> {
+        snapshot(root, None, self.git_environment.as_ref())
+    }
+}
+
+fn dirty_checkout() -> Report {
+    let mut report = Report::not_run("The test did not run.");
+    report.dirty();
+    report
+}
+
 pub fn execute(
     action: Action,
     root: &Path,
     binding_path: &str,
     out: &Path,
 ) -> Result<Report, String> {
-    if matches!(action, Action::Check) {
+    execute_with_isolation(action, root, binding_path, out, false)
+}
+
+pub fn execute_with_isolation(
+    action: Action,
+    root: &Path,
+    binding_path: &str,
+    out: &Path,
+    zero_trust: bool,
+) -> Result<Report, String> {
+    if matches!(action, Action::Check) && !zero_trust {
         return check(root, binding_path, out).map(|checked| checked.report);
     }
 
-    let (root, binding_file) = checkout_selection(root, binding_path)?;
-    let receipt_path = out.join("receipt.json");
-    let out = std::path::absolute(out).map_err(|error| error.to_string())?;
-    let out_parent = out
-        .parent()
-        .ok_or("Provide a new evidence directory")?
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if out_parent.starts_with(&root) {
-        return Err("Put the evidence directory outside the source checkout".into());
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let workspace = Workspace::new(&root, zero_trust)?;
+    let (root, binding_file) =
+        checkout_selection(&root, binding_path, workspace.git_environment.as_ref())?;
+    if workspace.is_dirty(&root)? {
+        return Ok(dirty_checkout());
     }
-    let private = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let private_root = private
-        .path()
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if private_root.starts_with(&root) {
-        return Err("Set the temporary directory outside the source checkout".into());
+    match action {
+        Action::Run => run_evidence(&root, binding_file, binding_path, out, &workspace),
+        Action::Check => reverify_evidence(&root, binding_file, binding_path, out, &workspace),
     }
-    let source = private_root.join("source");
-    let revisions = snapshot(&root, Some(&source))?;
-    if revisions != snapshot(&root, None)? {
-        return Err("Source changed during capture. Retry from stable inputs.".into());
-    }
-    let (binding, _) = read_binding(&source.join(binding_file))?;
+}
+
+fn prepare_receipt(
+    binding: Binding,
+    binding_path: &str,
+    revisions: Snapshot,
+    zero_trust: bool,
+) -> Result<Receipt, String> {
     let runner = binding.runner()?;
     let mut required_files = vec![binding.contract.as_str(), binding.test_file.as_str()];
     match runner {
@@ -926,8 +1192,7 @@ pub fn execute(
         return Err("Use a valid clause and nonempty case fields".into());
     }
     expected_observation(&binding)?;
-    fs::create_dir(&out).map_err(|error| error.to_string())?;
-    let mut receipt = Receipt {
+    Ok(Receipt {
         format: runner.format().into(),
         binding_path: binding_path.into(),
         binding,
@@ -936,18 +1201,131 @@ pub fn execute(
         reason: None,
         test: None,
         observation: None,
-    };
-    receipt.result = match run_test(&source, &private_root, &out, &mut receipt) {
+        zero_trust: zero_trust.then_some(ZeroTrustRecord {
+            env_isolated: true,
+            clean_checkout_required: true,
+        }),
+    })
+}
+
+fn execute_receipt(workspace: &Workspace, out: &Path, receipt: &mut Receipt) {
+    receipt.result = match run_test(&workspace.source(), &workspace.private_root, out, receipt) {
         Ok(result) => result,
         Err(error) => {
             receipt.reason = Some(error);
             ResultKind::ExecutionError
         }
     };
+}
+
+fn run_evidence(
+    root: &Path,
+    binding_file: &Path,
+    binding_path: &str,
+    out: &Path,
+    workspace: &Workspace,
+) -> Result<Report, String> {
+    let out = std::path::absolute(out).map_err(|error| error.to_string())?;
+    let out_parent = out
+        .parent()
+        .ok_or("Provide a new evidence directory")?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if out_parent.starts_with(root) {
+        return Err("Put the evidence directory outside the source checkout".into());
+    }
+    let revisions = workspace.capture(root)?;
+    if workspace.is_dirty(root)? {
+        return Ok(dirty_checkout());
+    }
+    let (binding, _) = read_binding(&workspace.source().join(binding_file))?;
+    let zero_trust = workspace.git_environment.is_some();
+    let mut receipt = prepare_receipt(binding, binding_path, revisions, zero_trust)?;
+    fs::create_dir(&out).map_err(|error| error.to_string())?;
+    execute_receipt(workspace, &out, &mut receipt);
     let pending = out.join("receipt.pending");
     let bytes = serde_json::to_vec_pretty(&receipt).map_err(|error| error.to_string())?;
     fs::write(&pending, bytes)
-        .and_then(|_| fs::rename(&pending, &receipt_path))
+        .and_then(|_| fs::rename(&pending, out.join("receipt.json")))
         .map_err(|error| error.to_string())?;
-    report(&root, receipt)
+    let mut report = report(&workspace.current(root)?, &receipt);
+    if zero_trust {
+        report.use_isolation();
+        if workspace.is_dirty(root)? {
+            report.dirty();
+        }
+    }
+    Ok(report)
+}
+
+fn reverify_evidence(
+    root: &Path,
+    binding_file: &Path,
+    binding_path: &str,
+    out: &Path,
+    workspace: &Workspace,
+) -> Result<Report, String> {
+    let receipt = match read_receipt(binding_path, out) {
+        Ok(Some((receipt, _))) => receipt,
+        Ok(None) => {
+            let mut report = missing_receipt();
+            report.use_isolation();
+            return Ok(report);
+        }
+        Err(CheckError::WrongBinding) => {
+            return Err("Receipt was created for a different binding path".into());
+        }
+        Err(CheckError::Input(error)) => return Err(error),
+    };
+    let revisions = workspace.capture(root)?;
+    if workspace.is_dirty(root)? {
+        return Ok(dirty_checkout());
+    }
+    let mut historical = report(&revisions, &receipt);
+    historical.use_isolation();
+    historical.verification_mode = Some(VerificationMode::ReceiptOnly);
+    historical.reverified = Some(false);
+    if historical.exit_code() != 0 {
+        return Ok(historical);
+    }
+
+    let (binding, binding_sha256) = read_binding(&workspace.source().join(binding_file))?;
+    if binding != receipt.binding
+        || regular_revision(&receipt, binding_path).as_deref() != Some(&binding_sha256)
+    {
+        return Err("Receipt does not match the checkout's evidence binding".into());
+    }
+    let mut replay = prepare_receipt(binding, binding_path, revisions, true)?;
+    let replay_logs = workspace.private_root.join("replay");
+    fs::create_dir(&replay_logs).map_err(|error| error.to_string())?;
+    execute_receipt(workspace, &replay_logs, &mut replay);
+
+    let mut checked = report(&workspace.current(root)?, &receipt);
+    checked.use_isolation();
+    checked.verification_mode = Some(VerificationMode::Reverified);
+    checked.reverified = Some(false);
+    if workspace.is_dirty(root)? {
+        checked.dirty();
+    } else if !checked.is_stale() {
+        if replay.test.as_ref().and_then(|test| test.exit_status) == Some(0)
+            && let (Some(original), Some(replayed)) = (&receipt.observation, &replay.observation)
+            && original.actual != replayed.actual
+        {
+            checked.block(
+                "reverify-observation-mismatch",
+                format!(
+                    "The replay observed {}. The receipt recorded {}.",
+                    replayed.actual, original.actual
+                ),
+            );
+        } else if replay.result != ResultKind::Passed {
+            checked.block(
+                "reverify-failed",
+                "The bound test did not pass in the isolated replay.",
+            );
+        } else {
+            checked.reverified = Some(true);
+        }
+    }
+    Ok(checked)
 }

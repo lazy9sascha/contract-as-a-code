@@ -3,7 +3,8 @@
   "feature_map": {
     "cargo": "Check a named Cargo integration test and preserve caac-cargo-evidence-v1 receipts.",
     "command": "Compare exit status and optional JSON observations from an explicit argument array.",
-    "verification": "Use either adapter in acceptance gates, admission, feature maps, and MCP."
+    "verification": "Use either adapter in acceptance gates, admission, feature maps, and MCP.",
+    "isolated_verification": "Require a clean checkout and a fresh test environment. An isolated check replays the test once before reporting a pass."
   },
   "command_workflow": {
     "target": "command",
@@ -55,6 +56,42 @@
       "test": ["receipt"],
       "receipt": ["check"],
       "check": ["pass", "block"]
+    }
+  },
+  "zero_trust_workflow": {
+    "run": "caac evidence run BINDING --out NEW_DIRECTORY [--root DIR] --zero-trust",
+    "check": "caac evidence check BINDING --out DIRECTORY [--root DIR] --zero-trust",
+    "checkout": "Require clean Git status, including staged, modified, and nonignored untracked files.",
+    "environment": {
+      "clear": true,
+      "allow": ["PATH", "HOME", "TMPDIR", "GIT_CONFIG_NOSYSTEM"],
+      "private_empty_directories": ["HOME", "TMPDIR"],
+      "cargo_build_only_host_paths": ["CARGO_HOME", "RUSTUP_HOME"],
+      "cargo_private_build_directory": true
+    },
+    "host_access": "The process keeps the caller's permissions and access to host files and the network.",
+    "isolation_policy": {
+      "env_cleared": true,
+      "private_home_and_tmpdir": true,
+      "clean_checkout_required": true,
+      "os_sandbox": false,
+      "network_sandbox": false,
+      "permission_isolation": false
+    },
+    "verification_mode": {
+      "receipt-only": "Check the saved record. Gate, admission, map, and MCP use this mode.",
+      "reverified": "An isolated check attempted a replay. Use verdict and reverified to read the replay outcome."
+    },
+    "receipt": { "zero_trust": { "env_isolated": true, "clean_checkout_required": true } },
+    "replay": "Verify the saved logs, input revisions, and current binding. Run the current bound test once. Preserve the old logs and receipt. Receipts without the isolation fields can be reverified.",
+    "pass_report": { "zero_trust": true, "reverified": true },
+    "block_codes": ["dirty-checkout", "reverify-failed", "reverify-observation-mismatch"],
+    "flowchart": {
+      "clean_git_status": ["capture", "block"],
+      "capture": ["run", "verify_saved_record"],
+      "run": ["receipt"],
+      "verify_saved_record": ["replay", "block"],
+      "replay": ["reverified", "block"]
     }
   },
   "bindings": {
