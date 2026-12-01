@@ -1,0 +1,309 @@
+#[path = "support/batch_basis.rs"]
+mod batch_basis;
+
+use batch_basis::fixture_command;
+
+#[path = "support/command_basis.rs"]
+mod command_basis;
+
+use command_basis::{BINDING, Fixture, SOURCE};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Output};
+
+fn fixture_git(root: &Path, args: &[&str]) {
+    expect_exit(
+        &fixture_command("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap(),
+        0,
+    );
+}
+
+fn commit(root: &Path) {
+    fixture_git(root, &["add", "."]);
+    fixture_git(
+        root,
+        &[
+            "-c",
+            "user.name=Evidence Test",
+            "-c",
+            "user.email=evidence@example.invalid",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Pin test inputs",
+        ],
+    );
+}
+
+fn control(file: &str, find: &str, replace: &str) -> Value {
+    json!({"file": file, "find": find, "replace": replace})
+}
+
+fn write_json(path: &Path, value: &Value) {
+    fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+fn bind(fixture: &Fixture, control: Value) {
+    let mut binding = fixture.binding.clone();
+    binding["negative_control"] = control;
+    write_json(&fixture.root.join(BINDING), &binding);
+}
+
+fn expect_exit(output: &Output, exit: i32) {
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
+}
+
+fn report(output: Output, exit: i32) -> Value {
+    expect_exit(&output, exit);
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"))
+}
+
+fn isolated(fixture: &Fixture, action: &str, out: &Path) -> Output {
+    fixture
+        .caac()
+        .args(["evidence", action, BINDING, "--zero-trust", "--out"])
+        .arg(out)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn python_detects_the_mutation_and_replays_it_without_touching_the_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(temp.path());
+    let source = fixture.root.join(SOURCE);
+    let original = fs::read_to_string(&source).unwrap();
+    let test_file = fixture.root.join("test_case.py");
+    let test = fs::read_to_string(&test_file).unwrap().replace(
+        "total(19, 23)",
+        "42 if Path(sys.argv[2]).parent.joinpath('ignore-change').exists() else total(19, 23)",
+    );
+    fs::write(&test_file, &test).unwrap();
+    bind(
+        &fixture,
+        control(SOURCE, "return left + right", "return left - right"),
+    );
+    commit(&fixture.root);
+
+    let out = temp.path().join("run");
+    let run = report(isolated(&fixture, "run", &out), 0);
+    assert_eq!(run["result"], "passed");
+    assert_eq!(run["negative_control"]["status"], "detected-regression");
+    assert_eq!(run["negative_control"]["exit_status"], 0);
+    assert_eq!(
+        run["negative_control"]["observation"]["actual"]["total"],
+        -4
+    );
+    let changed = original.replace("return left + right", "return left - right");
+    assert_eq!(
+        run["negative_control"]["mutated_sha256"],
+        caac::candidate::digest(changed.as_bytes())
+    );
+    let receipt = out.join("receipt.json");
+    let saved = fs::read(&receipt).unwrap();
+    let saved_json = read_json(&receipt);
+    assert_eq!(saved_json["negative_control"], run["negative_control"]);
+    let logs = out.join("negative-control");
+    for kind in ["stdout", "stderr"] {
+        assert_eq!(
+            run["negative_control"][format!("{kind}_sha256")],
+            batch_basis::digest(&logs.join(format!("test.{kind}")))
+        );
+    }
+    let checked = report(fixture.evidence("check", &out), 0);
+    assert_eq!(checked["verification_mode"], "receipt-only");
+    let replayed = report(isolated(&fixture, "check", &out), 0);
+    assert_eq!(replayed["reverified"], true);
+
+    fs::write(temp.path().join("ignore-change"), "").unwrap();
+    let replayed = report(isolated(&fixture, "check", &out), 1);
+    assert_eq!(replayed["code"], "false-green-test");
+    assert_eq!(replayed["verdict"], "blocked");
+    assert_eq!(replayed["reverified"], false);
+    assert_eq!(replayed["negative_control"]["status"], "false-green-test");
+    assert_eq!(fs::read(&receipt).unwrap(), saved);
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    assert_eq!(fs::read_to_string(&test_file).unwrap(), test);
+    assert!(!fixture.root.join("private-marker").exists());
+    let status = fixture_command("git")
+        .current_dir(&fixture.root)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .output()
+        .unwrap();
+    expect_exit(&status, 0);
+    assert!(status.stdout.is_empty(), "{status:?}");
+
+    let mut forged_digest = saved_json.clone();
+    forged_digest["negative_control"]["mutated_sha256"] = json!("f".repeat(64));
+    write_json(&receipt, &forged_digest);
+    let invalid = fixture.evidence("check", &out);
+    expect_exit(&invalid, 2);
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("digest does not match"));
+
+    let mut forged = saved_json;
+    forged.as_object_mut().unwrap().remove("negative_control");
+    write_json(&receipt, &forged);
+    expect_exit(&fixture.evidence("check", &out), 2);
+    forged["binding"]
+        .as_object_mut()
+        .unwrap()
+        .remove("negative_control");
+    write_json(&receipt, &forged);
+    expect_exit(&fixture.evidence("check", &out), 2);
+
+    fs::write(&receipt, saved).unwrap();
+    fs::write(logs.join("test.stdout"), "changed log").unwrap();
+    expect_exit(&fixture.evidence("check", &out), 2);
+}
+
+#[test]
+fn hardcoded_python_observation_blocks_the_run_check_and_gate() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(temp.path());
+    let test_file = fixture.root.join("test_case.py");
+    let real_test = fs::read_to_string(&test_file).unwrap();
+    let fake = real_test
+        .replace("from calculator import total", "")
+        .replace("total(19, 23)", "42");
+    fs::write(&test_file, &fake).unwrap();
+    bind(
+        &fixture,
+        control(SOURCE, "return left + right", "return left - right"),
+    );
+
+    let out = temp.path().join("false-green");
+    for output in [
+        fixture.evidence("run", &out),
+        fixture.evidence("check", &out),
+    ] {
+        let blocked = report(output, 1);
+        assert_eq!(blocked["code"], "false-green-test");
+        assert_eq!(blocked["result"], "failed");
+        assert_eq!(blocked["negative_control"]["status"], "false-green-test");
+    }
+    let manifest = temp.path().join("manifest.json");
+    fixture.write_authority(&out, &manifest, &temp.path().join("request.json"));
+    let gate = fixture
+        .caac()
+        .args(["gate", "check", "--manifest"])
+        .arg(&manifest)
+        .arg("--evidence-run")
+        .arg(&out)
+        .output()
+        .unwrap();
+    let gate = report(gate, 1);
+    assert_eq!(gate["execution_evidence"]["status"], "blocked");
+
+    fs::write(&test_file, fake.replace("\"total\": 42", "\"total\": 99")).unwrap();
+    let failed_out = temp.path().join("baseline-failed");
+    let baseline = report(fixture.evidence("run", &failed_out), 1);
+    assert!(baseline.get("negative_control").is_none());
+    assert!(!failed_out.join("negative-control").exists());
+    assert_eq!(
+        report(fixture.evidence("check", &failed_out), 1)["result"],
+        "failed"
+    );
+}
+
+#[test]
+fn cargo_batch_test_detects_the_changed_division() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, _, _) = batch_basis::start(temp.path());
+    let binding_path = root.join(batch_basis::BINDING);
+    let mut binding = read_json(&binding_path);
+    binding["negative_control"] = control(
+        "src/batch.rs",
+        "ItemResult::Ok(numerator / denominator)",
+        "ItemResult::Ok(numerator / denominator + 1)",
+    );
+    write_json(&binding_path, &binding);
+    commit(&root);
+
+    let out = temp.path().join("controlled-batch");
+    let run = fixture_command(env!("CARGO_BIN_EXE_caac"))
+        .current_dir(&root)
+        .args([
+            "evidence",
+            "run",
+            batch_basis::BINDING,
+            "--zero-trust",
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let run = report(run, 0);
+    assert_eq!(run["clause"], "BATCH-006");
+    assert_eq!(run["negative_control"]["status"], "detected-regression");
+    assert_eq!(run["negative_control"]["exit_status"], 101);
+    let mutant_stdout = fs::read_to_string(out.join("negative-control/test.stdout")).unwrap();
+    assert!(
+        mutant_stdout.contains("test batch_006_continues_after_zero_divisor ... FAILED"),
+        "{mutant_stdout}"
+    );
+    assert_eq!(
+        report(batch_basis::evidence("check", &root, &out), 0)["result"],
+        "passed"
+    );
+}
+
+#[test]
+fn invalid_mutations_are_rejected_before_the_baseline_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(temp.path());
+    let test_file = fixture.root.join("test_case.py");
+    let mut test = fs::read_to_string(&test_file).unwrap();
+    test.push_str("Path(sys.argv[2]).parent.joinpath('started').touch()\n");
+    fs::write(test_file, test).unwrap();
+    fs::write(fixture.root.join("overlap.txt"), "aaa").unwrap();
+    fs::write(fixture.root.join("invalid-utf8"), [0xff]).unwrap();
+    let mut cases = vec![
+        (control(SOURCE, "no match", "x"), "exactly once"),
+        (control(SOURCE, "\n", " "), "exactly once"),
+        (control("overlap.txt", "aa", "b"), "exactly once"),
+        (control(SOURCE, "", "x"), "nonempty"),
+        (control(SOURCE, "left", "left"), "different replacement"),
+        (
+            control("../calculator.py", "left", "right"),
+            "repository-relative",
+        ),
+        (
+            control("missing.py", "left", "right"),
+            "regular captured file",
+        ),
+        (control("invalid-utf8", "left", "right"), "UTF-8"),
+        (
+            json!({"file": SOURCE, "find":"left","replace":"right","extra":1}),
+            "unknown field",
+        ),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(SOURCE, fixture.root.join("alias.py")).unwrap();
+        cases.push((
+            control("alias.py", "left", "right"),
+            "regular captured file",
+        ));
+    }
+    let out = temp.path().join("must-not-exist");
+    for (control, expected) in cases {
+        bind(&fixture, control);
+        let output = fixture.evidence("run", &out);
+        expect_exit(&output, 2);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+        assert!(!out.exists());
+        assert!(!temp.path().join("started").exists());
+    }
+}
