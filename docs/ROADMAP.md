@@ -15,7 +15,10 @@ publication: "review-required"
 | [0.10.0 Contract drafts](#0100-contract-drafts) | A project becomes a reviewable contract with sources and open questions. | Verified scope complete |
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
-| [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | Verified scope complete |
+| [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
+| [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract in five minutes with `caac init`. | In development |
+| [0.15.0 Multilanguage evidence and change impact](#0150-multilanguage-evidence-and-change-impact) | Replay cases with pytest, npm test, or go test. Verify signed approval identities and see affected clauses in a delta matrix. | Planned |
+| [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
@@ -108,11 +111,6 @@ flowchart LR
     Enter --> Recovery["Confirm or reconcile the effect"]
 ```
 
-### Follow-up for 1.0.0
-
-- Integrate `caac admit exec` into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.
-- Bind review and approval to authenticated identities. Carry verified identity and authority through admission and recovery.
-
 ## 0.13.0 Local verification and trusted execution
 
 | Feature | Verified result |
@@ -128,6 +126,37 @@ flowchart LR
     Journal --> Execute["Run the trusted command"]
     Execute -->|Exit 0| Complete["Record completed"]
     Execute -->|Failure| Reconcile["Record uncertain for reconciliation"]
+```
+
+## 0.14.0 Visual feature map and onboarding
+
+| Feature | Scope |
+| --- | --- |
+| `caac map` | Generate an offline visual HTML report, a Markdown table and flowchart, or a JSON report from one contract and its selected verification records. [Feature map guide](feature-map.md) |
+| `caac init` | Start a contract and run its first local check in five minutes. |
+
+## 0.15.0 Multilanguage evidence and change impact
+
+| Feature | Scope |
+| --- | --- |
+| Execution evidence adapters | Capture comparable evidence from `pytest`, `npm test`, and `go test`. |
+| Signed approval identity | Verify signed approval and carry the verified identity and authority through admission and recovery. |
+| `caac impact` | Show which clauses, cases, and receipts a change affects in a delta matrix. |
+
+## 1.0.0 Core CLI and clean checkout replay
+
+| Feature | Scope |
+| --- | --- |
+| Core CLI | Streamline the commands for authoring, inspection, verification, and admission. |
+| Clean checkout replay | Reproduce contracts and evidence for real projects in multiple languages from pinned checkouts. |
+
+Integrate `caac admit exec` into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.
+
+```mermaid
+flowchart LR
+    Map["0.14 · Map and initialize a contract"] --> Evidence["0.15 · Replay in multiple languages"]
+    Evidence --> Review["0.15 · Verify identity and show change impact"]
+    Review --> Replay["1.0 · Replay real projects from clean checkouts"]
 ```
 
 ## Backlog

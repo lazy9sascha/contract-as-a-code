@@ -74,6 +74,7 @@ fn root_help_and_argument_errors_share_command_usage() {
     assert_eq!(usage, error_usage);
     assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
     assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
+    assert!(usage.contains("caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE"));
     assert!(usage.contains("caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]"));
     assert!(usage.contains("caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]"));
     assert!(usage.contains("caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]"));
@@ -87,6 +88,7 @@ fn root_help_and_argument_errors_share_command_usage() {
         "review-check",
         "evidence",
         "gate",
+        "map",
     ] {
         assert_eq!(
             usage
@@ -99,6 +101,14 @@ fn root_help_and_argument_errors_share_command_usage() {
             1,
             "expected one usage line for {command}"
         );
+    }
+    for flag in ["--help", "-h"] {
+        let help = caac()
+            .args(["map", flag])
+            .output()
+            .expect("run caac map help");
+        assert!(help.status.success() && help.stderr.is_empty(), "{help:?}");
+        assert!(String::from_utf8_lossy(&help.stdout).contains("caac map --contract FILE"));
     }
 }
 

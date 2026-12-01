@@ -1,3 +1,4 @@
+use super::parse_clap;
 use caac::{contract_collection, crawk_evidence, review_findings, review_packet};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, value_parser};
 use std::path::{Path, PathBuf};
@@ -41,15 +42,6 @@ fn selection_command(name: &'static str, bin_name: &'static str) -> Command {
         )
 }
 
-fn parse(command: Command, args: &[String]) -> Result<ArgMatches, i32> {
-    command
-        .try_get_matches_from(std::iter::once("caac").chain(args.iter().map(String::as_str)))
-        .map_err(|error| {
-            let _ = error.print();
-            error.exit_code()
-        })
-}
-
 fn required<'a>(matches: &'a ArgMatches, id: &str) -> &'a Path {
     matches.get_one::<PathBuf>(id).expect("required path")
 }
@@ -85,7 +77,7 @@ pub(super) fn collect(args: &[String]) -> i32 {
     let command = selection_command("collect", "caac collect")
         .about("Selected intake only; no recursive discovery or semantic comparison.")
         .arg(path("output").value_name("NEW_FILE").required(true));
-    let matches = match parse(command, args) {
+    let matches = match parse_clap(command, args) {
         Ok(matches) => matches,
         Err(code) => return code,
     };
@@ -111,7 +103,7 @@ pub(super) fn packet(args: &[String]) -> i32 {
         .about("Reproduce exact collect selections and prepare an evidence index.")
         .arg(path("collection").required(true))
         .arg(path("output").value_name("NEW_FILE").required(true));
-    let matches = match parse(command, args) {
+    let matches = match parse_clap(command, args) {
         Ok(matches) => matches,
         Err(code) => return code,
     };
@@ -139,7 +131,7 @@ pub(super) fn findings(args: &[String]) -> i32 {
         .args(HANDOFF.map(|name| path(name).required(true)))
         .arg(path("base").required(true))
         .arg(path("output").value_name("NEW_DIRECTORY").required(true));
-    let matches = match parse(command, args) {
+    let matches = match parse_clap(command, args) {
         Ok(matches) => matches,
         Err(code) => return code,
     };
@@ -183,7 +175,7 @@ pub(super) fn apply(args: &[String]) -> i32 {
                 .multiple(true)
                 .requires("review-receipt"),
         );
-    let matches = match parse(command, args) {
+    let matches = match parse_clap(command, args) {
         Ok(matches) => matches,
         Err(code) => return code,
     };

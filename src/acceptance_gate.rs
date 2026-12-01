@@ -114,12 +114,16 @@ impl Gate {
 pub struct Report {
     #[serde(skip)]
     pub(crate) accepted_policy: Option<AcceptedPolicy>,
+    #[serde(skip)]
+    pub(crate) manifest_sha256: String,
+    #[serde(skip)]
+    pub(crate) receipt_sha256: Option<String>,
     overall: &'static str,
-    contract: String,
-    contract_sha256: String,
+    pub(crate) contract: String,
+    pub(crate) contract_sha256: String,
     scope: String,
-    clause: String,
-    case: String,
+    pub(crate) clause: String,
+    pub(crate) case: String,
     syntax_and_binding: Gate,
     semantic_review: Gate,
     execution_evidence: Gate,
@@ -136,6 +140,17 @@ pub(crate) fn valid_sha256(hash: &str) -> bool {
 impl Report {
     pub fn exit_code(&self) -> i32 {
         i32::from(self.overall != "passed")
+    }
+
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &checker::Diagnostic> {
+        [
+            &self.syntax_and_binding,
+            &self.semantic_review,
+            &self.execution_evidence,
+            &self.owner_acceptance,
+        ]
+        .into_iter()
+        .flat_map(|gate| &gate.diagnostics)
     }
 }
 
@@ -266,7 +281,11 @@ impl Manifest {
         Gate::new(diagnostics)
     }
 
-    fn execution_evidence(&self, root: &Path, out: &Path) -> Result<Gate, String> {
+    fn execution_evidence(
+        &self,
+        root: &Path,
+        out: &Path,
+    ) -> Result<(Gate, Option<String>), String> {
         let name = &self.acceptance.evidence_binding;
         let (binding, binding_sha256) =
             execution_evidence::read_binding(&checkout_file(root, name)?)?;
@@ -275,18 +294,24 @@ impl Manifest {
         let checked = match execution_evidence::check_receipt(root, name, out) {
             Ok(Some(checked)) => checked,
             Ok(None) => {
-                return Ok(Gate::new(vec![diagnostic(
-                    &receipt_path,
-                    "evidence-receipt-missing",
-                    "Run the selected case and record its receipt.",
-                )]));
+                return Ok((
+                    Gate::new(vec![diagnostic(
+                        &receipt_path,
+                        "evidence-receipt-missing",
+                        "Run the selected case and record its receipt.",
+                    )]),
+                    None,
+                ));
             }
             Err(execution_evidence::CheckError::WrongBinding) => {
-                return Ok(Gate::new(vec![diagnostic(
-                    name,
-                    "evidence-binding-mismatch",
-                    "Select a receipt created for this evidence binding.",
-                )]));
+                return Ok((
+                    Gate::new(vec![diagnostic(
+                        name,
+                        "evidence-binding-mismatch",
+                        "Select a receipt created for this evidence binding.",
+                    )]),
+                    None,
+                ));
             }
             Err(execution_evidence::CheckError::Input(error)) => return Err(error),
         };
@@ -336,7 +361,7 @@ impl Manifest {
                 "Obtain a passing execution receipt for the case.",
             ));
         }
-        Ok(Gate::new(diagnostics))
+        Ok((Gate::new(diagnostics), Some(checked.sha256)))
     }
 
     fn owner_acceptance(&self, path: &str) -> Gate {
@@ -389,7 +414,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
     }
     let syntax_and_binding = manifest.syntax_and_binding(&root)?;
     let semantic_review = manifest.semantic_review(&selected);
-    let execution_evidence = manifest.execution_evidence(&root, out)?;
+    let (execution_evidence, receipt_sha256) = manifest.execution_evidence(&root, out)?;
     let owner_acceptance = manifest.owner_acceptance(&selected);
     let accepted = [
         &syntax_and_binding,
@@ -399,12 +424,15 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
     ]
     .iter()
     .all(|gate| gate.status == "passed");
+    let manifest_sha256 = digest(&bytes);
     Ok(Report {
         accepted_policy: accepted.then(|| AcceptedPolicy {
-            manifest_sha256: digest(&bytes),
+            manifest_sha256: manifest_sha256.clone(),
             allowed_targets: manifest.acceptance.allowed_targets,
             accepted_scope: manifest.acceptance.accepted_scope,
         }),
+        manifest_sha256,
+        receipt_sha256,
         overall: if accepted { "passed" } else { "blocked" },
         contract: manifest.contract,
         contract_sha256: manifest.contract_sha256,
