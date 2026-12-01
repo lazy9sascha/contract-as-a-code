@@ -4,7 +4,7 @@
   "links": {
     "feature_map": "feature-map.html",
     "github": "https://github.com/lazy9sascha/contract-as-a-code",
-    "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0",
+    "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0",
     "license": "https://github.com/lazy9sascha/contract-as-a-code/blob/main/LICENSE"
   },
   "feature_map": {
@@ -24,6 +24,7 @@
   "quickstart": [
     "cargo run --locked -- lint examples/batch-division.md",
     "output=$(mktemp -d)",
+    "cargo run --locked -- init \"$output/payment-contract\" --title \"Payment retry\"",
     "cargo run --locked -- map --contract examples/batch-division.md --format html --output \"$output/batch-map.html\"",
     "printf '%s\\n' \"$output/batch-map.html\""
   ],

@@ -1,6 +1,18 @@
 {
   "title": "CAAC changelog",
   "releases": {
+    "0.14.0": {
+      "feature_map": {
+        "Feature map": "Use `caac map` to render a contract and selected execution receipts and acceptance gates. Choose offline HTML, Markdown with Mermaid, or `caac-feature-map-v1` JSON. [Feature map guide](docs/feature-map.md)",
+        "Five-minute onboarding": "Use `caac init` to create `CONTRACT.md` and `caac-evidence.example.json` in one command. Add `--ci` to include a GitHub Actions workflow. The draft starts with one open decision. [Init guide](docs/init.md)",
+        "GitHub Pages": "Read the quickstart on the project homepage and inspect the feature map from the recorded BATCH-006 run. [Project homepage](https://lazy9sascha.github.io/contract-as-a-code/) · [Batch feature map](https://lazy9sascha.github.io/contract-as-a-code/feature-map.html)"
+      },
+      "workflow": [
+        ["init", "lint"],
+        ["lint", "evidence"],
+        ["evidence", "map"]
+      ]
+    },
     "0.13.0": {
       "feature_map": {
         "Local MCP verification": "Use `caac_evidence_check`, `caac_gate_check`, and `caac_admit_check` alongside `caac_lint`. The three new read-only tools return the same decisions as the CLI, including stale evidence and blocked admission. [MCP guide](docs/skill-workflows.md#local-mcp-review)",

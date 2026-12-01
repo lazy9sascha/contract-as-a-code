@@ -52,12 +52,15 @@
     },
     "0.14.0": {
       "name": "Visual feature map and onboarding",
-      "status": "in development",
+      "status": "verified scope complete",
       "feature_map": {
-        "caac map": "Generate an offline visual HTML report, a Markdown table and flowchart, or a JSON report from one contract and its selected verification records.",
-        "caac init": "Start a contract and run its first local check in five minutes."
+        "caac map": "Render the same contract and selected verification records as offline HTML, Markdown with Mermaid, and JSON. The BATCH-006 test checks that all three formats show stale evidence after a one-byte source edit.",
+        "caac init": "Create a draft, a matching Cargo evidence binding, and an optional CI workflow. The new draft has one open decision. Removing the decision makes lint pass.",
+        "GitHub Pages": "The homepage and BATCH-006 feature map returned HTTP 200. The published map shows one current pass and 18 unverified clauses for the captured checkout."
       },
-      "guide": "feature-map.md"
+      "guide": "feature-map.md",
+      "init_guide": "init.md",
+      "homepage": "https://lazy9sascha.github.io/contract-as-a-code/"
     },
     "0.15.0": {
       "name": "Multilanguage evidence and change impact",

@@ -4,7 +4,7 @@
 
 Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.
 
-[Open Live Feature Map](feature-map.html) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.13.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0)
+[Open Live Feature Map](feature-map.html) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.14.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0)
 
 ## Feature map
 
@@ -26,11 +26,12 @@ flowchart LR
     Admit --> Map["Map &amp; MCP"]
 ```
 
-From the repository root, lint the batch example and render its feature map. The map reports unverified clauses because this command supplies no receipts.
+From the repository root, lint the batch example and create a starter contract. Render the batch map with unverified clauses.
 
 ```sh
 cargo run --locked -- lint examples/batch-division.md
 output=$(mktemp -d)
+cargo run --locked -- init "$output/payment-contract" --title "Payment retry"
 cargo run --locked -- map --contract examples/batch-division.md \
   --format html --output "$output/batch-map.html"
 printf '%s\n' "$output/batch-map.html"
