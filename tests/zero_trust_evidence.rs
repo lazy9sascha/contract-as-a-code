@@ -239,18 +239,28 @@ print("CAAC_OBSERVATION " + value)
     let verified = report(isolated(&root, &out, "check", BINDING), 0);
     assert_eq!(verified["zero_trust"], true);
     assert_eq!(verified["reverified"], true);
+    assert_eq!(verified["verification_mode"], "reverified");
+    assert_eq!(
+        verified["isolation_policy"],
+        json!({
+            "env_cleared": true, "private_home_and_tmpdir": true, "clean_checkout_required": true,
+            "os_sandbox": false, "network_sandbox": false, "permission_isolation": false
+        })
+    );
     assert_eq!(fs::read_to_string(&history).unwrap(), "run\nrun\n");
 
     fs::write(&input, "41").unwrap();
     let mismatch = report(isolated(&root, &out, "check", BINDING), 1);
     assert_eq!(mismatch["code"], "reverify-observation-mismatch");
     assert_eq!(mismatch["reverified"], false);
+    assert_eq!(mismatch["verification_mode"], "reverified");
     assert_eq!(mismatch["result"], "passed");
     assert_eq!(mismatch["freshness"], "current");
     assert_eq!(mismatch["verdict"], "blocked");
     assert_eq!(fs::read_to_string(&history).unwrap(), "run\nrun\nrun\n");
     let legacy = report(evidence(&root, &out, "check", BINDING).output().unwrap(), 0);
     assert!(legacy.get("reverified").is_none());
+    assert_eq!(legacy["verification_mode"], "receipt-only");
     assert_eq!(fs::read_to_string(&history).unwrap(), "run\nrun\nrun\n");
 
     fs::write(&input, "fail").unwrap();

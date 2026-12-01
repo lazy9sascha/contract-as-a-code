@@ -182,6 +182,32 @@ struct ZeroTrustRecord {
     clean_checkout_required: bool,
 }
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VerificationMode {
+    ReceiptOnly,
+    Reverified,
+}
+
+impl VerificationMode {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::ReceiptOnly => "receipt-only",
+            Self::Reverified => "reverified",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct IsolationPolicy {
+    env_cleared: bool,
+    private_home_and_tmpdir: bool,
+    clean_checkout_required: bool,
+    os_sandbox: bool,
+    network_sandbox: bool,
+    permission_isolation: bool,
+}
+
 #[derive(Serialize)]
 pub struct Report {
     clause: Option<String>,
@@ -203,6 +229,10 @@ pub struct Report {
     zero_trust: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reverified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) verification_mode: Option<VerificationMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    isolation_policy: Option<IsolationPolicy>,
 }
 
 impl Report {
@@ -240,6 +270,8 @@ impl Report {
             code: None,
             zero_trust: None,
             reverified: None,
+            verification_mode: None,
+            isolation_policy: None,
         }
     }
 
@@ -249,8 +281,20 @@ impl Report {
         self.reason = Some(reason.into());
     }
 
-    fn dirty(&mut self) {
+    fn use_isolation(&mut self) {
         self.zero_trust = Some(true);
+        self.isolation_policy = Some(IsolationPolicy {
+            env_cleared: true,
+            private_home_and_tmpdir: true,
+            clean_checkout_required: true,
+            os_sandbox: false,
+            network_sandbox: false,
+            permission_isolation: false,
+        });
+    }
+
+    fn dirty(&mut self) {
+        self.use_isolation();
         self.block(
             "dirty-checkout",
             "Use a clean Git checkout with no staged, modified, or untracked files.",
@@ -896,6 +940,8 @@ fn report(current: &Snapshot, receipt: &Receipt) -> Report {
         code: None,
         zero_trust: None,
         reverified: None,
+        verification_mode: None,
+        isolation_policy: None,
     }
 }
 
@@ -929,11 +975,13 @@ pub(crate) fn check_receipt(
     let Some((receipt, sha256)) = read_receipt(binding_path, out)? else {
         return Ok(None);
     };
+    let mut report = report(&snapshot(&root, None, None)?, &receipt);
+    report.verification_mode = Some(VerificationMode::ReceiptOnly);
     let checked = CheckedReceipt {
         sha256,
         contract_sha256: regular_revision(&receipt, &receipt.binding.contract),
         binding_sha256: regular_revision(&receipt, binding_path),
-        report: report(&snapshot(&root, None, None)?, &receipt),
+        report,
         binding: receipt.binding,
     };
     Ok(Some(checked))
@@ -964,7 +1012,7 @@ pub struct CheckReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) contract_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    binding_sha256: Option<String>,
+    pub(crate) binding_sha256: Option<String>,
 }
 
 pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
@@ -1004,7 +1052,9 @@ fn require_regular_test_file(binding: &Binding, revisions: &Snapshot) -> Result<
 }
 
 fn missing_receipt() -> Report {
-    Report::not_run("No execution receipt has been published")
+    let mut report = Report::not_run("No execution receipt has been published");
+    report.verification_mode = Some(VerificationMode::ReceiptOnly);
+    report
 }
 
 struct Workspace {
@@ -1200,7 +1250,7 @@ fn run_evidence(
         .map_err(|error| error.to_string())?;
     let mut report = report(&workspace.current(root)?, &receipt);
     if zero_trust {
-        report.zero_trust = Some(true);
+        report.use_isolation();
         if workspace.is_dirty(root)? {
             report.dirty();
         }
@@ -1219,7 +1269,7 @@ fn reverify_evidence(
         Ok(Some((receipt, _))) => receipt,
         Ok(None) => {
             let mut report = missing_receipt();
-            report.zero_trust = Some(true);
+            report.use_isolation();
             return Ok(report);
         }
         Err(CheckError::WrongBinding) => {
@@ -1232,7 +1282,8 @@ fn reverify_evidence(
         return Ok(dirty_checkout());
     }
     let mut historical = report(&revisions, &receipt);
-    historical.zero_trust = Some(true);
+    historical.use_isolation();
+    historical.verification_mode = Some(VerificationMode::ReceiptOnly);
     historical.reverified = Some(false);
     if historical.exit_code() != 0 {
         return Ok(historical);
@@ -1250,7 +1301,8 @@ fn reverify_evidence(
     execute_receipt(workspace, &replay_logs, &mut replay);
 
     let mut checked = report(&workspace.current(root)?, &receipt);
-    checked.zero_trust = Some(true);
+    checked.use_isolation();
+    checked.verification_mode = Some(VerificationMode::Reverified);
     checked.reverified = Some(false);
     if workspace.is_dirty(root)? {
         checked.dirty();

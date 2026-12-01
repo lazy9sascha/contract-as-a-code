@@ -5,13 +5,13 @@ use crate::{
     candidate::digest,
     checker::{self, Diagnostic},
     codegen::Case,
-    execution_evidence::{self, ResultKind},
+    execution_evidence::{self, ResultKind, VerificationMode},
     markdown::{self, Kind},
     output, source_intake,
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -98,6 +98,8 @@ struct Clause {
     line: usize,
     status: Status,
     cases: Vec<Case>,
+    verified_cases: usize,
+    total_cases: usize,
     evidence: Vec<Evidence>,
     gates: Vec<Gate>,
 }
@@ -121,6 +123,7 @@ struct FeatureMap {
     title: String,
     contract: String,
     contract_sha256: String,
+    verification_mode: VerificationMode,
     summary: Summary,
     sections: Vec<Section>,
     open_decisions: Vec<Decision>,
@@ -182,12 +185,15 @@ impl FeatureMap {
                     });
                     sections.len() - 1
                 });
+                let cases = cases.get(id).cloned().unwrap_or_default();
                 sections[index].clauses.push(Clause {
                     id: id.into(),
                     sentence: sentence.into(),
                     line: record.number,
                     status: Status::Unverified,
-                    cases: cases.get(id).cloned().unwrap_or_default(),
+                    total_cases: cases.len(),
+                    verified_cases: 0,
+                    cases,
                     evidence: Vec::new(),
                     gates: Vec::new(),
                 });
@@ -207,6 +213,7 @@ impl FeatureMap {
                 .unwrap_or_else(|| name.clone()),
             contract: name,
             contract_sha256: digest(bytes),
+            verification_mode: VerificationMode::ReceiptOnly,
             summary: Summary::default(),
             sections,
             open_decisions,
@@ -246,7 +253,7 @@ impl FeatureMap {
             .and_then(Path::to_str)
             .ok_or_else(|| format!("Select an evidence binding inside {}", root.display()))?;
         execution_evidence::path_inside(path)?;
-        let (binding, _) = execution_evidence::read_binding(&file)?;
+        let (binding, binding_sha256) = execution_evidence::read_binding(&file)?;
         if !run.is_dir() {
             return Err(format!(
                 "Provide an evidence run directory: {}",
@@ -263,6 +270,12 @@ impl FeatureMap {
         let status = match (report.report.result, report.report.freshness) {
             (ResultKind::Failed | ResultKind::ExecutionError, _) => Status::Blocked,
             (_, "stale") => Status::Stale,
+            (ResultKind::Passed, "current")
+                if basis != &binding
+                    || report.binding_sha256.as_deref() != Some(binding_sha256.as_str()) =>
+            {
+                Status::Blocked
+            }
             (ResultKind::Passed, "current")
                 if report.contract_sha256.as_deref() == Some(&self.contract_sha256) =>
             {
@@ -313,6 +326,27 @@ impl FeatureMap {
                 .chain(clause.gates.iter().map(|entry| entry.status))
                 .max()
                 .unwrap_or(Status::Unverified);
+            clause.verified_cases = clause
+                .cases
+                .iter()
+                .filter(|case| {
+                    let evidence = clause.evidence.iter().filter_map(|entry| {
+                        let binding = entry.report.binding.as_ref()?;
+                        (entry.case == case.name
+                            && binding.input == case.input
+                            && binding.expected == case.expected)
+                            .then_some(entry.status)
+                    });
+                    let gates = clause
+                        .gates
+                        .iter()
+                        .filter(|entry| entry.report.case == case.name)
+                        .map(|entry| entry.status);
+                    evidence.chain(gates).max() == Some(Status::CurrentPass)
+                })
+                .map(|case| &case.name)
+                .collect::<BTreeSet<_>>()
+                .len();
             self.summary.total_clauses += 1;
             *match clause.status {
                 Status::Unverified => &mut self.summary.unverified,

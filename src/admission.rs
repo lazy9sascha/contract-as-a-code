@@ -1,6 +1,6 @@
 use crate::{
     acceptance_gate::{self, valid_sha256},
-    execution_evidence::path_inside,
+    execution_evidence::{VerificationMode, path_inside},
     source_intake::read_regular,
 };
 use serde::{Deserialize, Serialize};
@@ -56,10 +56,11 @@ impl Request {
         Ok(request)
     }
 
-    fn blocked(&self, code: &'static str) -> Report {
+    fn blocked(&self, code: &'static str, verification_mode: VerificationMode) -> Report {
         Report::Blocked {
             action_id: self.action_id.clone(),
             code,
+            verification_mode: Some(verification_mode),
         }
     }
 }
@@ -194,6 +195,7 @@ pub enum Report {
         action_id: String,
         actor: String,
         basis_sha256: String,
+        verification_mode: VerificationMode,
     },
     Recorded {
         action_id: String,
@@ -203,6 +205,8 @@ pub enum Report {
     Blocked {
         action_id: String,
         code: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        verification_mode: Option<VerificationMode>,
     },
 }
 
@@ -306,7 +310,9 @@ pub fn execute(
         ..
     } = &admission
     else {
-        if let Report::Blocked { action_id, code } = &mut admission
+        if let Report::Blocked {
+            action_id, code, ..
+        } = &mut admission
             && *code == "basis-not-accepted"
             && let Some(entry) = Journal::read(&journal)?.latest(action_id)
         {
@@ -378,15 +384,17 @@ fn decide(
     journal: Option<JournalUse<'_>>,
 ) -> Result<Report, String> {
     let request = Request::read(request)?;
-    let Some(policy) = acceptance_gate::check(root, manifest, evidence_run)?.accepted_policy else {
-        return Ok(request.blocked("basis-not-accepted"));
+    let gate = acceptance_gate::check(root, manifest, evidence_run)?;
+    let verification_mode = gate.verification_mode;
+    let Some(policy) = gate.accepted_policy else {
+        return Ok(request.blocked("basis-not-accepted", verification_mode));
     };
     if request
         .target_paths
         .iter()
         .any(|path| !policy.allowed_targets.contains(path))
     {
-        return Ok(request.blocked("out-of-scope-target"));
+        return Ok(request.blocked("out-of-scope-target", verification_mode));
     }
     if request
         .requested_scope
@@ -400,7 +408,7 @@ fn decide(
                     .any(|scope| !parent.contains(scope))
         })
     {
-        return Ok(request.blocked("scope-expansion-denied"));
+        return Ok(request.blocked("scope-expansion-denied", verification_mode));
     }
     let conflict = match journal {
         Some(JournalUse::Inspect(path)) => Journal::read(path)?
@@ -419,12 +427,13 @@ fn decide(
         None => None,
     };
     if let Some(code) = conflict {
-        return Ok(request.blocked(code));
+        return Ok(request.blocked(code, verification_mode));
     }
     Ok(Report::Admitted {
         action_id: request.action_id,
         actor: request.actor,
         basis_sha256: policy.manifest_sha256,
+        verification_mode,
     })
 }
 
@@ -504,6 +513,7 @@ pub fn record(
         return Ok(Report::Blocked {
             action_id: action_id.into(),
             code,
+            verification_mode: None,
         });
     }
     Ok(Report::Recorded {

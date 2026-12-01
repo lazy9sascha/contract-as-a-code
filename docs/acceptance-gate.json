@@ -7,6 +7,7 @@
     "review": ["author", "reviewer", "verdict", "open_findings", "contract_sha256"],
     "acceptance": ["owner", "status", "contract_sha256", "evidence_binding", "evidence_receipt_sha256", "allowed_targets", "accepted_scope"]
   },
+  "verification_mode": "receipt-only",
   "feature_map": {
     "syntax_and_binding": ["contract digest matches", "exact clause and case pass lint"],
     "semantic_review": ["same revision", "nonblank distinct identities after trimming and lowercasing", "accepted review", "zero open findings"],

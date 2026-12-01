@@ -119,6 +119,7 @@ pub struct Report {
     #[serde(skip)]
     pub(crate) receipt_sha256: Option<String>,
     overall: &'static str,
+    pub(crate) verification_mode: execution_evidence::VerificationMode,
     pub(crate) contract: String,
     pub(crate) contract_sha256: String,
     scope: String,
@@ -434,6 +435,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
         manifest_sha256,
         receipt_sha256,
         overall: if accepted { "passed" } else { "blocked" },
+        verification_mode: execution_evidence::VerificationMode::ReceiptOnly,
         contract: manifest.contract,
         contract_sha256: manifest.contract_sha256,
         scope: manifest.scope,

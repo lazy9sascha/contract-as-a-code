@@ -1,5 +1,10 @@
 {
   "title": "View a contract feature map",
+  "verification_mode": "receipt-only",
+  "case_coverage": {
+    "total_cases": "Declared case rows for the clause",
+    "verified_cases": "Distinct cases with a selected current pass and no stale or blocked result"
+  },
   "command": "caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE",
   "output_format": "caac-feature-map-v1",
   "feature_map": {

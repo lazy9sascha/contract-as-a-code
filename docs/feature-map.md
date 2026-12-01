@@ -40,7 +40,9 @@ Substitute paths to your recorded binding, run, and acceptance manifest. Repeat 
 | `current-pass` | A selected record proves a passing run on the current revision. All selected gates for the clause pass. |
 | `unverified` | The selected checks contain no execution result for the clause. |
 
-The summary counts a clause once. Blocked takes precedence over stale, then current pass. Cases with no selected checks remain outside the verification scope. Open decisions are listed separately.
+The summary counts a clause once. Blocked takes precedence over stale, then current pass. Each clause shows the number of verified cases over the number of declared cases. A case counts once when its selected checks show a current pass with no stale or blocked result. Cases with no selected checks remain outside the verification scope. Open decisions are listed separately.
+
+The map reports `verification_mode: receipt-only`. Renderers inspect recorded evidence without replaying the cases.
 
 The HTML uses local styles and a local filter script. It loads no external resources. All three formats describe the inputs checked when you ran the command. Recreate the report after an edit.
 

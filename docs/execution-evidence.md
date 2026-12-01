@@ -122,7 +122,7 @@ CAAC checks Git status for staged, modified, and nonignored untracked files. A d
 
 The test starts in a private checkout copy with a cleared environment. CAAC supplies the caller's `PATH`, a fresh empty `HOME` and `TMPDIR`, and `GIT_CONFIG_NOSYSTEM=1`. For an offline Cargo build, CAAC also supplies the Cargo and rustup homes when configured or present in the caller's home. Cargo builds use a private target directory. Command bindings receive neither cache path.
 
-Use trusted test commands and toolchains. The process retains the caller's permissions and access to host files and the network. Tools on `PATH`, Cargo configuration, and external dependencies can affect the result.
+The JSON report includes an `isolation_policy` object when `--zero-trust` is selected. It records the cleared environment, private `HOME` and `TMPDIR`, and clean-checkout requirement. It also reports `os_sandbox: false`, `network_sandbox: false`, and `permission_isolation: false`. The test retains the caller's permissions and access to host files and the network. Use trusted test commands and toolchains.
 
 The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required` to the receipt. The check verifies the saved logs and revisions, reads the binding from the private copy, and runs the current bound test once. It can reverify an older receipt that has no isolation fields. It leaves the saved receipt and logs untouched.
 
@@ -132,7 +132,7 @@ The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required
 | Test fails or cannot run | `reverify-failed` | `1` |
 | Test exits successfully but emits a different observation | `reverify-observation-mismatch` | `1` |
 
-`result` still describes the historical run. Use `verdict` and `reverified` for the current check.
+`verification_mode: receipt-only` means the command checks the saved record. Gate, admission, map, and MCP evidence checks use this mode. `verification_mode: reverified` means the isolated check attempted a replay. Use `verdict` and `reverified` to distinguish a passing replay from a failed one. `result` describes the historical run.
 
 ```mermaid
 flowchart LR

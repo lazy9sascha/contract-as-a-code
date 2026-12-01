@@ -88,39 +88,58 @@ fn run_review_check(args: &[String]) -> i32 {
 }
 
 fn run_execution_evidence(args: &[String]) -> i32 {
-    let usage = "Usage: caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]";
-    if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h")) {
-        println!(
-            "{usage}\nRun or check one bound test. Use --zero-trust for an isolated run and clean-checkout replay."
+    use clap::{Arg, ArgAction, builder::PossibleValuesParser, value_parser};
+
+    let command = Command::new("evidence")
+        .bin_name("caac evidence")
+        .about("Run or check one bound test.")
+        .override_usage("caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]")
+        .arg(
+            Arg::new("action")
+                .value_parser(PossibleValuesParser::new(["run", "check"]))
+                .required(true),
+        )
+        .arg(Arg::new("binding").value_name("BINDING").required(true))
+        .arg(
+            Arg::new("out")
+                .long("out")
+                .value_name("DIR")
+                .value_parser(value_parser!(PathBuf))
+                .required(true),
+        )
+        .arg(
+            Arg::new("root")
+                .long("root")
+                .value_name("DIR")
+                .value_parser(value_parser!(PathBuf))
+                .default_value("."),
+        )
+        .arg(
+            Arg::new("zero-trust")
+                .long("zero-trust")
+                .action(ArgAction::SetTrue)
+                .help("Require a clean checkout and isolate the execution environment"),
         );
-        return 0;
-    }
-    let (args, zero_trust) = match args.split_last() {
-        Some((flag, prefix)) if flag == "--zero-trust" && matches!(prefix.len(), 4 | 6) => {
-            (prefix, true)
-        }
-        _ => (args, false),
+    let matches = match parse_clap(command, args) {
+        Ok(matches) => matches,
+        Err(code) => return code,
     };
-    let (action, binding, output, root) = match args {
-        [action, binding, flag, output] if flag == "--out" => (action, binding, output, "."),
-        [action, binding, flag, output, root_flag, root]
-            if flag == "--out" && root_flag == "--root" =>
-        {
-            (action, binding, output, root.as_str())
-        }
-        _ => return argument_error("Expected an action, binding, and output directory", usage),
+    let action = match matches.get_one::<String>("action").map(String::as_str) {
+        Some("run") => caac::execution_evidence::Action::Run,
+        Some("check") => caac::execution_evidence::Action::Check,
+        _ => unreachable!("clap validates the evidence action"),
     };
-    let action = match action.as_str() {
-        "run" => caac::execution_evidence::Action::Run,
-        "check" => caac::execution_evidence::Action::Check,
-        _ => return argument_error("Expected run or check", usage),
-    };
+    let binding = matches
+        .get_one::<String>("binding")
+        .expect("required binding");
+    let root = matches.get_one::<PathBuf>("root").expect("default root");
+    let output = matches.get_one::<PathBuf>("out").expect("required output");
     match caac::execution_evidence::execute_with_isolation(
         action,
-        Path::new(root),
+        root,
         binding,
-        Path::new(output),
-        zero_trust,
+        output,
+        matches.get_flag("zero-trust"),
     ) {
         Ok(report) => {
             let exit = report.exit_code();
