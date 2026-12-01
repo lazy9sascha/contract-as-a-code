@@ -15,31 +15,38 @@ Use a nonblank title on one line. The default clause prefix is `APP`. Use upperc
 
 | File | Use |
 | --- | --- |
-| `CONTRACT.md` | Edit one starter clause, one case, and one open decision. The draft records owner acceptance as pending. |
-| `caac-evidence.example.json` | Bind the starter case to a Cargo integration test. The contract and case fields match the draft. |
-| `.github/workflows/caac.yml` | With `--ci`, install CAAC at a pinned commit, upload the HTML feature map, and lint the contract on pushes and pull requests. |
+| `CONTRACT.md` | Review one starter clause, one case, and one open decision. Owner acceptance remains pending. |
+| `caac-evidence.example.json` | Bind the starter case to the included Python command and its JSON observation. |
+| `tests/starter_test.py` | Run the example responder with Python 3 and report the response as a JSON observation. |
+| `.github/workflows/caac.yml` | With `--ci`, lint, run isolated evidence, and upload an HTML feature map on pushes and pull requests. |
 
-## Check the draft
+## Verify the starter case
 
-1. Run `caac lint CONTRACT.md`. The starter draft reports one `open-decision` and exits with code 1. Resolve the decision with the owner and update the clause and case for your project. Lint exits with code 0 when the contract has no diagnostics.
-2. Run `caac map --contract CONTRACT.md --format html --output feature-map.html`. Open the report. The starter clause is `unverified` until you supply verified evidence. Choose a new output path for each report.
-3. Set your coding agent's MCP server command to `caac mcp`. Use it to check the contract and read verification results.
+Install Python 3 and Git. For this walkthrough, remove the line starting with `OPEN:` to keep the starter example. For a project contract, resolve the decision with the owner and update the binding when the clause or case changes.
+
+```sh
+git init
+git add .
+git commit -m "Add the starter contract"
+caac lint CONTRACT.md
+results=$(mktemp -d)
+caac evidence run caac-evidence.example.json --out "$results/run" --zero-trust
+caac map --contract CONTRACT.md --format html \
+  --evidence-binding caac-evidence.example.json --evidence-run "$results/run" \
+  --output "$results/map.html"
+```
+
+Open `map.html` in the results directory. The starter clause shows `1/1 cases verified`. The map validates the saved receipt. To replay the case independently, run `caac evidence check caac-evidence.example.json --out "$results/run" --zero-trust`.
+
+Use an output directory outside the checkout. Run the generated workflow with the starter files at the repository root. An unresolved decision blocks lint and stops the workflow before execution.
 
 ```mermaid
 flowchart LR
-    Init["Create the starter draft"] --> Lint["Lint the contract"]
-    Lint --> Resolve["Resolve the open decision"]
-    Resolve --> Map["Render a feature map"]
-    Map --> MCP["Connect the local MCP server"]
+    Init["Generate the contract, binding, and Python test"] --> Resolve["Resolve the open decision"]
+    Resolve --> Commit["Commit the starter files"]
+    Commit --> Lint["Lint the contract"]
+    Lint --> Run["Run the bound case with isolation"]
+    Run --> Map["Render the map with case coverage"]
 ```
 
-## Run a contract case
-
-In a Cargo project, set `test_file`, `target`, and `test` in the binding to the path, Cargo integration test target, and exact test name. Update the binding's contract and case fields when you edit the corresponding text. Resolve the open decision before the first evidence run.
-
-```sh
-results=$(mktemp -d)
-caac evidence run caac-evidence.example.json --out "$results/run"
-```
-
-Run the command at the Git checkout root and keep evidence output outside the checkout. For the GitHub Actions template, put the generated files at the repository root. The workflow uploads the feature map before lint, so the map remains available when an open decision blocks lint. [Execution evidence guide](execution-evidence.md) · [Feature map guide](feature-map.md)
+[Execution evidence guide](execution-evidence.md) · [Feature map guide](feature-map.md)

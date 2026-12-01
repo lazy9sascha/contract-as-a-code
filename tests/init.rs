@@ -87,11 +87,13 @@ fn default_project_lints_and_renders_with_one_open_decision() {
         assert!(contract.contains(&format!("## {section}\n")));
     }
     assert!(directory.join("caac-evidence.example.json").is_file());
+    assert!(directory.join("tests/starter_test.py").is_file());
     assert!(!directory.join(".github").exists());
     for fragment in [
         "CONTRACT.md",
         "caac-evidence.example.json",
         "caac lint",
+        "caac evidence run",
         "caac map",
         "caac mcp",
     ] {
@@ -131,7 +133,7 @@ fn default_project_lints_and_renders_with_one_open_decision() {
 }
 
 #[test]
-fn custom_prefix_includes_ci_and_binds_a_real_cargo_test() {
+fn custom_prefix_includes_ci_and_binds_the_python_test() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let directory = root.join("payment");
@@ -158,12 +160,18 @@ fn custom_prefix_includes_ci_and_binds_a_real_cargo_test() {
             .unwrap();
     assert_eq!(binding["contract"], "CONTRACT.md");
     assert_eq!(binding["clause"], "PAY-001");
+    assert_eq!(binding["target"], "command");
+    assert_eq!(binding["test_file"], "tests/starter_test.py");
+    assert_eq!(binding["observation"], "json");
     let workflow = fs::read_to_string(directory.join(".github/workflows/caac.yml")).unwrap();
     for step in [
         "pull_request:",
         "push:",
         "caac lint CONTRACT.md",
+        "caac evidence run caac-evidence.example.json",
+        "--zero-trust",
         "caac map --contract CONTRACT.md --format html",
+        "--evidence-binding caac-evidence.example.json --evidence-run",
         "actions/upload-artifact@",
     ] {
         assert!(workflow.contains(step), "{workflow}");
@@ -175,44 +183,92 @@ fn custom_prefix_includes_ci_and_binds_a_real_cargo_test() {
     assert_eq!(preview["summary"]["open_decisions"], 1);
     assert_eq!(preview["diagnostics"], json!([]));
 
+    let lint_step = workflow.find("caac lint CONTRACT.md").unwrap();
+    let run_step = workflow.find("caac evidence run").unwrap();
+    let map_step = workflow.find("caac map").unwrap();
+    assert!(lint_step < run_step && run_step < map_step);
+}
+
+#[test]
+fn init_to_verified_map_works_in_a_clean_new_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let directory = root.join("starter");
+    checked(
+        caac(root)
+            .args(["init", "starter", "--title", "Runnable example", "--ci"])
+            .output()
+            .unwrap(),
+    );
     resolve_open_decision(&directory);
+    for args in [
+        &["init", "-q", "--template="][..],
+        &["add", "."][..],
+        &[
+            "-c",
+            "user.name=Starter Test",
+            "-c",
+            "user.email=starter@example.invalid",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Keep the starter example",
+        ][..],
+    ] {
+        checked(
+            fixture_command("git")
+                .current_dir(&directory)
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    }
     checked(lint(&directory));
-    fs::write(
-        directory.join("Cargo.toml"),
-        "[package]\nname = \"starter\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .unwrap();
-    fs::create_dir(directory.join("tests")).unwrap();
-    fs::write(
-        directory.join("tests/contract.rs"),
-        "#[test]\nfn echo_request() {\n    assert_eq!(String::from(\"ping\"), \"ping\");\n}\n",
-    )
-    .unwrap();
-    checked(
-        fixture_command("cargo")
-            .current_dir(&directory)
-            .args(["generate-lockfile", "--offline"])
-            .output()
-            .unwrap(),
-    );
-    checked(
-        fixture_command("git")
-            .current_dir(&directory)
-            .args(["init", "-q", "--template="])
-            .output()
-            .unwrap(),
-    );
+    let receipt = root.join("receipt");
     let report = checked(
         caac(&directory)
-            .args(["evidence", "run", "caac-evidence.example.json", "--out"])
-            .arg(root.join("receipt"))
+            .args([
+                "evidence",
+                "run",
+                "caac-evidence.example.json",
+                "--zero-trust",
+                "--out",
+            ])
+            .arg(&receipt)
             .output()
             .unwrap(),
     );
     let report: Value = serde_json::from_str(&report).unwrap();
-    assert_eq!(report["clause"], "PAY-001");
+    assert_eq!(report["clause"], "APP-001");
     assert_eq!(report["result"], "passed");
     assert_eq!(report["freshness"], "current");
+    assert_eq!(report["zero_trust"], true);
+    assert_eq!(report["observation"]["actual"], "ping");
+
+    let map = root.join("map.html");
+    checked(
+        caac(&directory)
+            .args([
+                "map",
+                "--contract",
+                "CONTRACT.md",
+                "--format",
+                "html",
+                "--evidence-binding",
+                "caac-evidence.example.json",
+                "--evidence-run",
+            ])
+            .arg(&receipt)
+            .arg("--output")
+            .arg(&map)
+            .output()
+            .unwrap(),
+    );
+    let html = fs::read_to_string(map).unwrap();
+    assert!(html.contains("1/1 cases verified"), "{html}");
+    assert!(html.contains("receipt-only"));
 }
 
 #[test]

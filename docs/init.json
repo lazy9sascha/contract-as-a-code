@@ -6,22 +6,27 @@
   "prefix_groups": "One or more uppercase ASCII letters per group, separated by single hyphens",
   "feature_map": {
     "CONTRACT.md": "Draft with owner acceptance pending, a starter clause, a case, and one open decision",
-    "caac-evidence.example.json": "Matching binding for one Cargo integration test",
-    ".github/workflows/caac.yml": "With --ci, render and upload a feature map before linting on push and pull request"
+    "caac-evidence.example.json": "Matching command binding for the included Python test and its JSON observation",
+    "tests/starter_test.py": "Run the example responder with Python 3 and emit a JSON observation",
+    ".github/workflows/caac.yml": "With --ci, lint, run isolated evidence, and upload a feature map on push and pull request"
   },
   "initial_diagnostics": ["open-decision"],
   "initial_map": {"unverified": 1, "open_decisions": 1},
+  "verified_map": {"verified_cases": 1, "total_cases": 1, "verification_mode": "receipt-only"},
   "next_commands": [
+    "git init",
+    "git add .",
+    "git commit -m \"Add the starter contract\"",
     "caac lint CONTRACT.md",
-    "caac map --contract CONTRACT.md --format html --output feature-map.html",
-    "caac mcp"
+    "caac evidence run caac-evidence.example.json --out RUN_DIRECTORY --zero-trust",
+    "caac map --contract CONTRACT.md --format html --evidence-binding caac-evidence.example.json --evidence-run RUN_DIRECTORY --output MAP_FILE"
   ],
-  "cargo_test_fields": ["test_file", "target", "test"],
   "workflow": [
-    ["create_starter_draft", "lint_contract"],
-    ["lint_contract", "resolve_open_decision"],
-    ["resolve_open_decision", "render_feature_map"],
-    ["render_feature_map", "connect_local_mcp_server"]
+    ["create_starter_draft", "resolve_open_decision"],
+    ["resolve_open_decision", "commit_starter_files"],
+    ["commit_starter_files", "lint_contract"],
+    ["lint_contract", "run_isolated_evidence"],
+    ["run_isolated_evidence", "render_feature_map"]
   ],
   "guide": "init.md"
 }

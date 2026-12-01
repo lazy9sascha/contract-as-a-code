@@ -6,11 +6,11 @@ pub const DEFAULT_PREFIX: &str = "APP";
 
 const CONTRACT_FILE: &str = "CONTRACT.md";
 const EVIDENCE_FILE: &str = "caac-evidence.example.json";
+const STARTER_TEST: &str = "tests/starter_test.py";
 const CI_FILE: &str = ".github/workflows/caac.yml";
 const CLAUSE: &str = "The example responder must return the request text unchanged.";
 const CASE: &str = "Echo a request";
-const INPUT: &str = "`ping`";
-const EXPECTED: &str = "`ping`";
+const REQUEST: &str = "ping";
 
 pub fn create(
     destination: &Path,
@@ -34,13 +34,15 @@ pub fn create(
 
     let id = format!("{prefix}-001");
     let title = heading_text(title.trim());
+    let input = format!("`{REQUEST}`");
+    let expected = format!("`{}`", json!(REQUEST));
     let contract = format!(
         "# {title}\n\nRevision: draft-1. Status: draft. Owner acceptance: pending.\n\n\
          ## Scope\n\nThis draft contains a starter example for review. Replace it with behavior from your project.\n\n\
          ## Meaning of terms\n\nA request is a text value supplied to the example responder.\n\n\
          ## Core rules\n\n{id} | {CLAUSE}\n\n\
          ## Contract cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n\
-         | {CASE} | {INPUT} | {EXPECTED} | {id} |\n\n\
+         | {CASE} | {input} | {expected} | {id} |\n\n\
          ## Open decisions\n\nOPEN: Which project behavior replaces the starter example?\n"
     );
     let binding = json!({
@@ -48,17 +50,19 @@ pub fn create(
         "clause": id,
         "clause_text": CLAUSE,
         "case": CASE,
-        "input": INPUT,
-        "expected": EXPECTED,
-        "test_file": "tests/contract.rs",
-        "target": "contract",
-        "test": "echo_request"
+        "input": input,
+        "expected": expected,
+        "test_file": STARTER_TEST,
+        "target": "command",
+        "command": ["python3", "-B", STARTER_TEST, REQUEST],
+        "observation": "json"
     });
     let evidence =
         serde_json::to_string_pretty(&binding).map_err(|error| error.to_string())? + "\n";
     let mut files = vec![
         (CONTRACT_FILE, contract.as_bytes()),
         (EVIDENCE_FILE, evidence.as_bytes()),
+        (STARTER_TEST, include_bytes!("init/starter_test.py")),
     ];
     if ci {
         files.push((CI_FILE, include_bytes!("init/ci.yml")));
