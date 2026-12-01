@@ -7,6 +7,7 @@
 | Cargo | Set `target` to the Cargo integration test target and supply its exact `test` name. | Check that the test harness ran the named test. Preserve existing `caac-cargo-evidence-v1` receipts. |
 | Command | Set `target` to `"command"` and supply an argument array. | Check the exit status and optional JSON observation. Record the run as `caac-command-evidence-v1`. |
 | Verification | Use the same binding and output directory for either adapter. | Check receipt freshness and use the result in acceptance gates, admission, feature maps, and MCP. |
+| Isolated verification | Add `--zero-trust` to `run` or `check`. | Require a clean checkout and a fresh test environment. An isolated check replays the test once before reporting a pass. |
 
 ## Run an existing Cargo test
 
@@ -92,11 +93,11 @@ caac evidence run command-evidence.json --out "$results/run"
 caac evidence check command-evidence.json --out "$results/run"
 ```
 
-CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. The process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
+CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. By default, the process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
 
 A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone.
 
-The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. `check` verifies the logs and compares file revisions without rerunning the command.
+The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. By default, `check` verifies the logs and compares file revisions.
 
 ```mermaid
 flowchart LR
@@ -105,6 +106,45 @@ flowchart LR
     Execute --> Receipt["Record the status, logs, and observation"]
     Receipt --> Check["Check the receipt and current file hashes"]
     Check --> Review["Use the result in a gate, feature map, or MCP"]
+```
+
+## Verify from a clean checkout
+
+Commit the contract, binding, and test inputs. Use an output directory outside the checkout.
+
+```sh
+results=$(mktemp -d)
+caac evidence run caac-evidence.json --out "$results/run" --zero-trust
+caac evidence check caac-evidence.json --out "$results/run" --zero-trust
+```
+
+CAAC checks Git status for staged, modified, and nonignored untracked files. A dirty checkout gives `dirty-checkout` and exits with code 1. A change during a run can also invalidate its result.
+
+The test starts in a private checkout copy with a cleared environment. CAAC supplies the caller's `PATH`, a fresh empty `HOME` and `TMPDIR`, and `GIT_CONFIG_NOSYSTEM=1`. For an offline Cargo build, CAAC also supplies the Cargo and rustup homes when configured or present in the caller's home. Cargo builds use a private target directory. Command bindings receive neither cache path.
+
+Use trusted test commands and toolchains. The process retains the caller's permissions and access to host files and the network. Tools on `PATH`, Cargo configuration, and external dependencies can affect the result.
+
+The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required` to the receipt. The check verifies the saved logs and revisions, reads the binding from the private copy, and runs the current bound test once. It can reverify an older receipt that has no isolation fields. It leaves the saved receipt and logs untouched.
+
+| Replay result | Report | Exit |
+| --- | --- | --- |
+| Pass with matching observation when applicable | `zero_trust: true` and `reverified: true` | `0` |
+| Test fails or cannot run | `reverify-failed` | `1` |
+| Test exits successfully but emits a different observation | `reverify-observation-mismatch` | `1` |
+
+`result` still describes the historical run. Use `verdict` and `reverified` for the current check.
+
+```mermaid
+flowchart LR
+    Clean["Require clean Git status"] --> Capture["Copy current files"]
+    Clean -->|Dirty| Block["Block"]
+    Capture --> Check{"Run or check?"}
+    Check -->|Run| Run["Run once with a cleared environment"]
+    Run --> Receipt["Write receipt and logs"]
+    Check -->|Check| Record["Verify saved logs, revisions, and binding"]
+    Record --> Replay["Replay once with a cleared environment"]
+    Replay -->|Current pass and matching observation| Pass["Report reverified"]
+    Record & Replay -->|Failure| Block
 ```
 
 ## Compare a JSON observation with the contract

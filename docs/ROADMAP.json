@@ -64,12 +64,12 @@
       "homepage": "https://lazy9sascha.github.io/contract-as-a-code/"
     },
     "0.15.0": {
-      "name": "Multilanguage evidence and change impact",
+      "name": "Multilanguage evidence and isolated verification",
       "status": "in development",
       "feature_map": {
-        "execution evidence adapters": "Run an explicit command in a private checkout copy. The Python integration test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
-        "signed approval identity": "Verify signed approval and carry the verified identity and authority through admission and recovery.",
-        "caac impact": "Show which clauses, cases, and receipts a change affects in a delta matrix."
+        "command adapter": "Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
+        "isolated execution and replay": "Use --zero-trust to require a clean checkout, isolate the test environment, and replay a recorded pass.",
+        "negative control": "Planned. Run a controlled change and block false-green-test when the test still passes."
       }
     },
     "1.0.0": {
@@ -81,13 +81,15 @@
       }
     }
   },
+  "backlog": { "caac impact": "Show which clauses, cases, and receipts a change affects." },
   "follow_up_for_1.0.0": [
     "Integrate caac admit exec into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal."
   ],
   "workflow": [
     ["map_and_initialize", "replay_in_multiple_languages"],
-    ["replay_in_multiple_languages", "verify_identity_and_show_change_impact"],
-    ["verify_identity_and_show_change_impact", "replay_real_projects_from_clean_checkouts"]
+    ["replay_in_multiple_languages", "isolate_execution_and_replay"],
+    ["isolate_execution_and_replay", "run_negative_control"],
+    ["run_negative_control", "replay_real_projects_from_clean_checkouts"]
   ],
   "guide": "ROADMAP.md"
 }

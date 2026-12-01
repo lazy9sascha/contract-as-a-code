@@ -17,7 +17,7 @@ publication: "review-required"
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
 | [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
-| [0.15.0 Multilanguage evidence and change impact](#0150-multilanguage-evidence-and-change-impact) | Replay cases with pytest, npm test, or go test. Verify signed approval identities and see affected clauses in a delta matrix. | In development |
+| [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | In development |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
@@ -136,13 +136,13 @@ flowchart LR
 | `caac init` | Create a draft, a matching Cargo evidence binding, and an optional CI workflow. The new draft has one open decision. Removing the decision makes lint pass. [Init guide](init.md) |
 | GitHub Pages | The homepage and BATCH-006 feature map returned HTTP 200. The published map shows one current pass and 18 unverified clauses for the captured checkout. [Project homepage](https://lazy9sascha.github.io/contract-as-a-code/) |
 
-## 0.15.0 Multilanguage evidence and change impact
+## 0.15.0 Multilanguage evidence and isolated verification
 
 | Feature | Scope |
 | --- | --- |
-| Execution evidence adapters | Run an explicit command in a private checkout copy. The Python integration test verifies receipt freshness, observation comparison, gate checks, and the feature map. [Command adapter](execution-evidence.md#run-an-existing-test-command) |
-| Signed approval identity | Verify signed approval and carry the verified identity and authority through admission and recovery. |
-| `caac impact` | Show which clauses, cases, and receipts a change affects in a delta matrix. |
+| Command adapter | Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map. [Command adapter](execution-evidence.md#run-an-existing-test-command) |
+| Isolated execution and replay | Use `--zero-trust` to require a clean checkout, isolate the test environment, and replay a recorded pass. [Isolated verification](execution-evidence.md#verify-from-a-clean-checkout) |
+| Negative control | Planned. Run a controlled change and block `false-green-test` when the test still passes. |
 
 ## 1.0.0 Core CLI and clean checkout replay
 
@@ -156,13 +156,16 @@ Integrate `caac admit exec` into a trusted service that selects and protects the
 ```mermaid
 flowchart LR
     Map["0.14 · Map and initialize a contract"] --> Evidence["0.15 · Replay in multiple languages"]
-    Evidence --> Review["0.15 · Verify identity and show change impact"]
-    Review --> Replay["1.0 · Replay real projects from clean checkouts"]
+    Evidence --> Isolation["0.15 · Isolate execution and replay"]
+    Isolation --> Control["0.15 · Run a negative control"]
+    Control --> Replay["1.0 · Replay real projects from clean checkouts"]
 ```
 
 ## Backlog
 
 Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign individual items to a release during planning. Before writing general-purpose tooling, try a maintained library on a passing case and a failing case.
+
+`caac impact` remains in the backlog. It would show which clauses, cases, and receipts a change affects.
 
 ### Draft-generation follow-up
 

@@ -73,6 +73,9 @@ fn root_help_and_argument_errors_share_command_usage() {
     let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
     assert_eq!(usage, error_usage);
     assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
+    assert!(
+        usage.contains("caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]")
+    );
     assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
     assert!(usage.contains("caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]"));
     assert!(usage.contains("caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE"));
