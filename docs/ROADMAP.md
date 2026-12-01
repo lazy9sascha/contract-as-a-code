@@ -16,7 +16,7 @@ publication: "review-required"
 | [0.11.0 Execution evidence](#0110-execution-evidence) | Check declared case bindings, run selected cases, and report whether their results still apply. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0) |
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
-| [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract in five minutes with `caac init`. | In development |
+| [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | Verified scope complete |
 | [0.15.0 Multilanguage evidence and change impact](#0150-multilanguage-evidence-and-change-impact) | Replay cases with pytest, npm test, or go test. Verify signed approval identities and see affected clauses in a delta matrix. | Planned |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
@@ -130,10 +130,11 @@ flowchart LR
 
 ## 0.14.0 Visual feature map and onboarding
 
-| Feature | Scope |
+| Feature | Verified result |
 | --- | --- |
-| `caac map` | Generate an offline visual HTML report, a Markdown table and flowchart, or a JSON report from one contract and its selected verification records. [Feature map guide](feature-map.md) |
-| `caac init` | Start a contract and run its first local check in five minutes. |
+| `caac map` | Render the same contract and selected verification records as offline HTML, Markdown with Mermaid, and JSON. The BATCH-006 test checks that all three formats show stale evidence after a one-byte source edit. [Feature map guide](feature-map.md) |
+| `caac init` | Create a draft, a matching Cargo evidence binding, and an optional CI workflow. The new draft has one open decision. Removing the decision makes lint pass. [Init guide](init.md) |
+| GitHub Pages | The homepage and BATCH-006 feature map returned HTTP 200. The published map shows one current pass and 18 unverified clauses for the captured checkout. [Project homepage](https://lazy9sascha.github.io/contract-as-a-code/) |
 
 ## 0.15.0 Multilanguage evidence and change impact
 

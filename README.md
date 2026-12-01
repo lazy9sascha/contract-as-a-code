@@ -9,6 +9,8 @@ Run selected cases and check whether their execution evidence still applies.
 Check acceptance for an exact revision and admit actions within an owner policy.
 Inspect verification results over local MCP and run trusted commands after admission.
 
+[Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/)
+
 ## Project description
 
 In PigeonMQ, a conflicting resend must return `Conflict` and leave the original
@@ -38,7 +40,8 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 
 | Task | Guide |
 | --- | --- |
-| Draft a contract | [Create a draft](docs/quickstart.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
+| Draft a contract | [Start with `caac init`](docs/init.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
+| View clauses and verification status | [Render a report with `caac map`](docs/feature-map.md). |
 | Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
 | Inspect evidence, acceptance, or admission from an MCP client | [Use the read-only verification tools](docs/skill-workflows.md#local-mcp-review). |
 | Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
@@ -49,11 +52,12 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 
 ```mermaid
 flowchart LR
-    Draft["Write a clause and case"] --> Lint["Lint the contract"]
+    Draft["Create a draft with caac init"] --> Lint["Lint the contract"]
     Lint --> Run["Run the bound case"]
     Run --> Compare["Compare expected and observed values"]
     Compare --> Review["Review the result and its revision"]
     Review --> Gate["Check acceptance"]
+    Gate --> Map["View verification status with caac map"]
     Gate --> Admit["Record admission"]
     Admit --> Exec["Run the trusted command and record its outcome"]
 ```
@@ -63,7 +67,8 @@ flowchart LR
 - **[0.10.1 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.10.1).** Create, verify, and trace a contract draft.
 - **[0.11.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files. [Verification scope](docs/ROADMAP.md#0110-execution-evidence)
 - **[0.12.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
-- **[0.13.0 · Release preparation](docs/ROADMAP.md#0130-local-verification-and-trusted-execution).** Use local MCP to inspect verification results and `caac admit exec` to run a trusted command and record its outcome. [Changes](CHANGELOG.md#0130)
+- **[0.13.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0).** Inspect verification results over local MCP and run a trusted command with `caac admit exec`. [Changes](CHANGELOG.md#0130)
+- **[0.14.0 · Release preparation](docs/ROADMAP.md#0140-visual-feature-map-and-onboarding).** Create a starter contract with `caac init` and view its verification status with `caac map`. [Changes](CHANGELOG.md#0140)
 
 ## Run
 

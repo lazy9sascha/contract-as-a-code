@@ -141,7 +141,7 @@
         <div class="actions">
           <a class="button primary" href="./feature-map.html">Open Live Feature Map</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code">View on GitHub</a>
-          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0">v0.13.0 Release</a>
+          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0">v0.14.0 Release</a>
         </div>
       </div>
       <section class="preview" aria-labelledby="preview-title">
@@ -203,8 +203,8 @@
       </ol>
       <div class="quickstart" id="quickstart">
         <div>
-          <h3>Try the batch example</h3>
-          <p>Run these commands from the repository root. <code>map</code> writes an HTML report with unverified clauses because this command supplies no receipts.</p>
+          <h3>Create a draft and view a map</h3>
+          <p>Run these commands from the repository root. <code>init</code> creates a starter contract. <code>map</code> renders the batch example with unverified clauses.</p>
           <p><a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/execution-evidence.md">Run and check a case</a></p>
         </div>
         <div class="terminal">
@@ -214,6 +214,7 @@
           </div>
           <pre id="commands"><code>cargo run --locked -- lint examples/batch-division.md
 output=$(mktemp -d)
+cargo run --locked -- init "$output/payment-contract" --title "Payment retry"
 cargo run --locked -- map --contract examples/batch-division.md \
   --format html --output "$output/batch-map.html"
 printf '%s\n' "$output/batch-map.html"</code></pre>

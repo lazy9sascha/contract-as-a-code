@@ -2,6 +2,23 @@
 
 [Machine-readable changelog](CHANGELOG.json)
 
+## [0.14.0]
+
+### Feature map
+
+- **Feature map.** Use `caac map` to render a contract and selected execution receipts and acceptance gates. Choose offline HTML, Markdown with Mermaid, or `caac-feature-map-v1` JSON. [Feature map guide](docs/feature-map.md)
+- **Five-minute onboarding.** Use `caac init` to create `CONTRACT.md` and `caac-evidence.example.json` in one command. Add `--ci` to include a GitHub Actions workflow. The draft starts with one open decision. [Init guide](docs/init.md)
+- **GitHub Pages.** Read the quickstart on the project homepage and inspect the feature map from the recorded BATCH-006 run. [Project homepage](https://lazy9sascha.github.io/contract-as-a-code/) · [Batch feature map](https://lazy9sascha.github.io/contract-as-a-code/feature-map.html)
+
+### Workflow
+
+```mermaid
+flowchart LR
+    Init["Create a starter contract"] --> Lint["Lint the draft and resolve the open decision"]
+    Lint --> Evidence["Run the bound case"]
+    Evidence --> Map["Render the contract with selected receipts and gates"]
+```
+
 ## [0.13.0]
 
 ### Feature map
