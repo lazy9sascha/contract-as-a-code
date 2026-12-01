@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Batch division contract · Feature map</title>
+<style>:root {
+  color-scheme: light dark;
+  --page: #f5f7fa;
+  --panel: #ffffff;
+  --ink: #142136;
+  --muted: #43536c;
+  --line: #cbd5e2;
+  --accent: #154ca5;
+  --accent-bg: #e7effd;
+  --pass: #245e40;
+  --pass-bg: #e7f5ec;
+  --stale: #80500b;
+  --stale-bg: #fbf0d9;
+  --blocked: #99283d;
+  --blocked-bg: #fbe8ec;
+  --open: #654298;
+  --open-bg: #f1e9ff;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #101720;
+    --panel: #182331;
+    --ink: #eaf0f8;
+    --muted: #b3c1d5;
+    --line: #394b64;
+    --accent: #a9c8ff;
+    --accent-bg: #22395c;
+    --pass: #a2e5bf;
+    --pass-bg: #1c392c;
+    --stale: #ffd387;
+    --stale-bg: #3a301e;
+    --blocked: #ffafbc;
+    --blocked-bg: #422634;
+    --open: #dcc3ff;
+    --open-bg: #382b50;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--ink); background: var(--page); }
+main { max-width: 80rem; margin-inline: auto; padding: clamp(1rem, 3vw, 3rem); }
+h1, h2, h3, p, dl, dd { margin: 0; }
+pre, code { overflow-wrap: anywhere; }
+code { font: 0.875em/1.5 ui-monospace, monospace; }
+.page-header { padding-block: 0.5rem 1.5rem; border-bottom: 1px solid var(--line); }
+.eyebrow { color: var(--accent); font-size: 0.875rem; font-weight: 700; }
+h1 { font-size: clamp(1.8rem, 4vw, 3.5rem); line-height: 1.12; margin-block: 0.35em; overflow-wrap: anywhere; }
+.revision { display: grid; gap: 0.25rem; color: var(--muted); }
+.revision div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); }
+.revision dt { font-weight: 600; }
+.scoreboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.65rem;
+  margin-block: 1.5rem;
+}
+.scoreboard div, .card { border: 1px solid var(--line); border-radius: 0.8rem; background: var(--panel); }
+.scoreboard div { padding: 0.75rem 1rem; border-top: 3px solid var(--status, var(--line)); }
+.scoreboard dt { color: var(--muted); font-size: 0.875rem; font-weight: 650; }
+.scoreboard dd { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+button {
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.9rem;
+  cursor: pointer;
+}
+button:hover, button[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+section { margin-block: 1.5rem; }
+h2 { font-size: clamp(1.1rem, 2.5vw, 1.4rem); margin-bottom: 0.65rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0.75rem; }
+.card { padding: 0.9rem 1rem; min-width: 0; overflow-wrap: anywhere; }
+.card > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; margin-bottom: 0.65rem; }
+h3 { font: 700 0.95rem/1.4 ui-monospace, monospace; }
+.badge { border-radius: 1rem; padding: 0.15rem 0.62rem; font-size: 0.8rem; font-weight: 750; color: var(--status, var(--muted)); background: var(--status-bg, var(--page)); }
+[data-status="current-pass"] { --status: var(--pass); --status-bg: var(--pass-bg); }
+[data-status="stale"] { --status: var(--stale); --status-bg: var(--stale-bg); }
+[data-status="blocked"] { --status: var(--blocked); --status-bg: var(--blocked-bg); }
+[data-status="open"] { --status: var(--open); --status-bg: var(--open-bg); }
+small, #empty { color: var(--muted); }
+details { font-size: 0.875rem; padding-top: 0.6rem; }
+summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+details p, details dl { color: var(--muted); margin-block: 0.5rem; overflow-wrap: anywhere; }
+details dt { font-weight: 700; }
+.diagnostics { border-top: 1px solid var(--line); margin-top: 1.5rem; }
+</style>
+</head>
+<body>
+<main>
+<header class="page-header">
+<p class="eyebrow">CAAC · Feature map</p>
+<h1>Batch division contract</h1>
+<dl class="revision"><div><dt>Contract</dt><dd><code>examples/batch-division.md</code></dd></div>
+<div><dt>SHA-256</dt><dd><code>a8ed00dd58ea0ab0547a3c5feb33b24c698c9012a4266868c725f9c01a026362</code></dd></div></dl>
+</header>
+<dl class="scoreboard" aria-label="Verification summary">
+<div data-status="total"><dt>Clauses</dt><dd>19</dd></div>
+<div data-status="current-pass"><dt>Current Pass</dt><dd>1</dd></div>
+<div data-status="stale"><dt>Stale</dt><dd>0</dd></div>
+<div data-status="blocked"><dt>Blocked</dt><dd>0</dd></div>
+<div data-status="unverified"><dt>Unverified</dt><dd>18</dd></div>
+<div data-status="open"><dt>Open Decisions</dt><dd>0</dd></div>
+</dl>
+<div class="filters" aria-label="Filter entries" role="group">
+<button type="button" data-filter="all" aria-pressed="true">All</button>
+<button type="button" data-filter="current-pass" aria-pressed="false">Current Pass</button>
+<button type="button" data-filter="stale" aria-pressed="false">Stale</button>
+<button type="button" data-filter="blocked" aria-pressed="false">Blocked</button>
+<button type="button" data-filter="unverified" aria-pressed="false">Unverified</button>
+<button type="button" data-filter="open" aria-pressed="false">Open</button>
+</div>
+<p id="empty" role="status" hidden>No entries match this filter.</p>
+<section data-group>
+<h2>Abstract base: Batch, revision draft-1</h2>
+<div class="cards">
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-001</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must return `InvalidInput` if the entire input is invalid.</p>
+<details class="case"><summary>Invalid later item</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (1001, 1)]`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Excess length</summary><dl>
+<dt>Input</dt><dd>101 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Wrong field type</summary><dl>
+<dt>Input</dt><dd>`[{numerator: true, denominator: 1}]`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Wrong shape</summary><dl>
+<dt>Input</dt><dd>Missing input, a scalar, a missing field, or an extra field</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls for each case</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-002</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must not call `apply` when the entire input is invalid.</p>
+<details class="case"><summary>Invalid later item</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (1001, 1)]`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Excess length</summary><dl>
+<dt>Input</dt><dd>101 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Wrong field type</summary><dl>
+<dt>Input</dt><dd>`[{numerator: true, denominator: 1}]`</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls</dd></dl></details>
+<details class="case"><summary>Wrong shape</summary><dl>
+<dt>Input</dt><dd>Missing input, a scalar, a missing field, or an extra field</dd><dt>Expected</dt><dd>`InvalidInput`, zero `apply` calls for each case</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-003</h3>
+<span class="badge">Unverified</span></header><p class="sentence">For valid input, `BatchProcessor` must call `apply` exactly once per item, in ascending list-index order.</p>
+<details class="case"><summary>Positive fraction</summary><dl>
+<dt>Input</dt><dd>`[(7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Duplicate pairs</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (4, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(2), Ok(2)])`, two `apply` calls</dd></dl></details>
+<details class="case"><summary>Maximum length</summary><dl>
+<dt>Input</dt><dd>100 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`Completed` with 100 `Ok(1)` results</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-004</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must complete each `apply` call before starting the next call.</p>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-005</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must append each `apply` result to `results` in the same order as the input items.</p>
+<details class="case"><summary>Positive fraction</summary><dl>
+<dt>Input</dt><dd>`[(7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+<details class="case"><summary>Duplicate pairs</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (4, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(2), Ok(2)])`, two `apply` calls</dd></dl></details>
+<details class="case"><summary>Maximum length</summary><dl>
+<dt>Input</dt><dd>100 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`Completed` with 100 `Ok(1)` results</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="current-pass"><header><h3>BATCH-006</h3>
+<span class="badge">Current Pass</span></header><p class="sentence">`BatchProcessor` must continue with the next item after an `Error` result.</p>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+<details class="verification"><summary>Evidence · Continue after error · Current Pass</summary>
+<p>File <code>batch-binding.json</code><br>Run <code>run</code></p>
+<p>Receipt SHA-256<br><code>1cee544103b8fd5f0a450918a3309e84335910a39dca71659f171d4a28d9bafe</code></p>
+</details>
+<details class="verification"><summary>Gate · Continue after error · Current Pass</summary>
+<p>File <code>acceptance.json</code><br>Run <code>run</code></p>
+<p>Manifest SHA-256<br><code>1b15fdedf904cd71ace9acaebc5f76cceebfd7baa25e9c80ae25f6530b2a1a9f</code></p>
+<p>Receipt SHA-256<br><code>1cee544103b8fd5f0a450918a3309e84335910a39dca71659f171d4a28d9bafe</code></p>
+</details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-007</h3>
+<span class="badge">Unverified</span></header><p class="sentence">After processing every item, `BatchProcessor` must return `Completed(results)`.</p>
+<details class="case"><summary>Positive fraction</summary><dl>
+<dt>Input</dt><dd>`[(7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Negative numerator</summary><dl>
+<dt>Input</dt><dd>`[(-7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-3)])`</dd></dl></details>
+<details class="case"><summary>Negative denominator</summary><dl>
+<dt>Input</dt><dd>`[(7, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-3)])`</dd></dl></details>
+<details class="case"><summary>Both negative</summary><dl>
+<dt>Input</dt><dd>`[(-7, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Zero numerator</summary><dl>
+<dt>Input</dt><dd>`[(0, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(0)])`</dd></dl></details>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+<details class="case"><summary>Duplicate pairs</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (4, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(2), Ok(2)])`, two `apply` calls</dd></dl></details>
+<details class="case"><summary>Lower bound</summary><dl>
+<dt>Input</dt><dd>`[(-1000, 1)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-1000)])`</dd></dl></details>
+<details class="case"><summary>Upper bound</summary><dl>
+<dt>Input</dt><dd>`[(1000, 1)]`</dd><dt>Expected</dt><dd>`Completed([Ok(1000)])`</dd></dl></details>
+<details class="case"><summary>Maximum length</summary><dl>
+<dt>Input</dt><dd>100 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`Completed` with 100 `Ok(1)` results</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-008</h3>
+<span class="badge">Unverified</span></header><p class="sentence">For empty input, `BatchProcessor` must return `Completed([])` without calling `apply`.</p>
+<details class="case"><summary>Empty</summary><dl>
+<dt>Input</dt><dd>`[]`</dd><dt>Expected</dt><dd>`Completed([])`, zero `apply` calls</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-009</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must not change the input or produce external effects.</p>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-010</h3>
+<span class="badge">Unverified</span></header><p class="sentence">For valid input, `BatchProcessor` must initialize `results` to `[]` before processing any item.</p>
+<details class="case"><summary>Positive fraction</summary><dl>
+<dt>Input</dt><dd>`[(7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Duplicate pairs</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (4, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(2), Ok(2)])`, two `apply` calls</dd></dl></details>
+<details class="case"><summary>Maximum length</summary><dl>
+<dt>Input</dt><dd>100 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`Completed` with 100 `Ok(1)` results</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-011</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must terminate each `apply` call for every valid pair.</p>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-012</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must return exactly one declared result from each `apply` call.</p>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-013</h3>
+<span class="badge">Unverified</span></header><p class="sentence">The extension author must replace behavior only within `apply`.</p>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>BATCH-014</h3>
+<span class="badge">Unverified</span></header><p class="sentence">The extension author must define `apply` for every valid pair.</p>
+</article>
+</div>
+</section>
+<section data-group>
+<h2>Concrete extension: Divide, revision draft-1</h2>
+<div class="cards">
+<article class="card" data-entry data-status="unverified"><header><h3>DIV-001</h3>
+<span class="badge">Unverified</span></header><p class="sentence">If the denominator is zero, `BatchProcessor` must return `Error(ZeroDivisor)` from `apply`.</p>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>DIV-002</h3>
+<span class="badge">Unverified</span></header><p class="sentence">Otherwise, if the numerator and denominator have opposite signs, `BatchProcessor` must return `Ok(-magnitude)` from `apply`.</p>
+<details class="case"><summary>Negative numerator</summary><dl>
+<dt>Input</dt><dd>`[(-7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-3)])`</dd></dl></details>
+<details class="case"><summary>Negative denominator</summary><dl>
+<dt>Input</dt><dd>`[(7, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-3)])`</dd></dl></details>
+<details class="case"><summary>Lower bound</summary><dl>
+<dt>Input</dt><dd>`[(-1000, 1)]`</dd><dt>Expected</dt><dd>`Completed([Ok(-1000)])`</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>DIV-003</h3>
+<span class="badge">Unverified</span></header><p class="sentence">Otherwise, `BatchProcessor` must return `Ok(magnitude)` from `apply`.</p>
+<details class="case"><summary>Positive fraction</summary><dl>
+<dt>Input</dt><dd>`[(7, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Both negative</summary><dl>
+<dt>Input</dt><dd>`[(-7, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(3)])`</dd></dl></details>
+<details class="case"><summary>Zero numerator</summary><dl>
+<dt>Input</dt><dd>`[(0, -2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(0)])`</dd></dl></details>
+<details class="case"><summary>Continue after error</summary><dl>
+<dt>Input</dt><dd>`[(1, 0), (9, 2)]`</dd><dt>Expected</dt><dd>`Completed([Error(ZeroDivisor), Ok(4)])`</dd></dl></details>
+<details class="case"><summary>Duplicate pairs</summary><dl>
+<dt>Input</dt><dd>`[(4, 2), (4, 2)]`</dd><dt>Expected</dt><dd>`Completed([Ok(2), Ok(2)])`, two `apply` calls</dd></dl></details>
+<details class="case"><summary>Upper bound</summary><dl>
+<dt>Input</dt><dd>`[(1000, 1)]`</dd><dt>Expected</dt><dd>`Completed([Ok(1000)])`</dd></dl></details>
+<details class="case"><summary>Maximum length</summary><dl>
+<dt>Input</dt><dd>100 copies of `(1, 1)`</dd><dt>Expected</dt><dd>`Completed` with 100 `Ok(1)` results</dd></dl></details>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>DIV-004</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must not evaluate `magnitude` when the denominator is zero.</p>
+</article>
+<article class="card" data-entry data-status="unverified"><header><h3>DIV-005</h3>
+<span class="badge">Unverified</span></header><p class="sentence">`BatchProcessor` must evaluate @DIV-001 through @DIV-003 in order and execute exactly one branch.</p>
+</article>
+</div>
+</section>
+</main>
+<script type="module">const filters = document.querySelector(".filters");
+const buttons = [...filters.querySelectorAll("button")];
+const entries = [...document.querySelectorAll("[data-entry]")];
+const groups = [...document.querySelectorAll("[data-group]")];
+const empty = document.querySelector("#empty");
+
+function select(filter) {
+  for (const button of buttons) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+  }
+  for (const entry of entries) {
+    entry.hidden = filter !== "all" && entry.dataset.status !== filter;
+  }
+  for (const group of groups) {
+    group.hidden = !group.querySelector("[data-entry]:not([hidden])");
+  }
+  empty.hidden = entries.some((entry) => !entry.hidden);
+}
+
+filters.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (button) select(button.dataset.filter);
+});
+select("all");
+</script>
+</body>
+</html>
