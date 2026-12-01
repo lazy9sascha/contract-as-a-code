@@ -1,5 +1,13 @@
 # Run and check execution evidence
 
+## Feature map
+
+| Adapter | Binding | Result |
+| --- | --- | --- |
+| Cargo | Set `target` to the Cargo integration test target and supply its exact `test` name. | Check that the test harness ran the named test. Preserve existing `caac-cargo-evidence-v1` receipts. |
+| Command | Set `target` to `"command"` and supply an argument array. | Check the exit status and optional JSON observation. Record the run as `caac-command-evidence-v1`. |
+| Verification | Use the same binding and output directory for either adapter. | Check receipt freshness and use the result in acceptance gates, admission, feature maps, and MCP. |
+
 ## Run an existing Cargo test
 
 Choose one existing Rust integration test. Create an evidence binding in the Git checkout. Use a repository-relative path for the contract and the file that declares the Cargo test target. The named test can be in a Rust module imported by that file.
@@ -46,6 +54,57 @@ flowchart LR
     Receipt --> Check["Compare file revisions"]
     Check -->|Current and passed| Pass["Pass"]
     Check -->|Stale or failed| Block["Block"]
+```
+
+## Run an existing test command
+
+Copy the clause and case text from the contract. Set `test_file` to a regular file in the Git snapshot. Use a repository-relative path without symbolic links. Set `target` to `"command"`.
+
+```json
+{
+  "contract": "CONTRACT.md",
+  "clause": "PY-001",
+  "clause_text": "The calculator must report the sum of its inputs.",
+  "case": "Add",
+  "input": "19 and 23",
+  "expected": "`{\"status\":\"ok\",\"total\":42}`",
+  "test_file": "tests/check_sum.py",
+  "target": "command",
+  "command": ["python3", "tests/check_sum.py"],
+  "observation": "json"
+}
+```
+
+Give the executable as the first array element and each argument as a separate element. CAAC passes the arguments directly to the executable. Use a tool on `PATH`, an absolute executable path, or a relative executable path inside the snapshot. Reserve `target: "command"` for this adapter and omit `test`. Cargo bindings still take a Cargo target name and `test`.
+
+| Runner | Example `test_file` | Example `command` |
+| --- | --- | --- |
+| Python script | `tests/check_sum.py` | `["python3", "tests/check_sum.py"]` |
+| pytest | `tests/test_sum.py` | `["python3", "-m", "pytest", "-q", "-s", "tests/test_sum.py::test_add"]` |
+| Node | `test/sum.test.js` | `["node", "--test", "test/sum.test.js"]` |
+| Go | `sum_test.go` | `["go", "test", ".", "-run", "^TestAdd$"]` |
+
+Save the binding as `command-evidence.json` at the checkout root. Use an output directory outside the checkout.
+
+```sh
+results=$(mktemp -d)
+caac evidence run command-evidence.json --out "$results/run"
+caac evidence check command-evidence.json --out "$results/run"
+```
+
+CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. The process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
+
+A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone.
+
+The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. `check` verifies the logs and compares file revisions without rerunning the command.
+
+```mermaid
+flowchart LR
+    Capture["Copy the checkout"] --> Lint["Check the clause and case"]
+    Lint --> Execute["Execute the argument list directly"]
+    Execute --> Receipt["Record the status, logs, and observation"]
+    Receipt --> Check["Check the receipt and current file hashes"]
+    Check --> Review["Use the result in a gate, feature map, or MCP"]
 ```
 
 ## Compare a JSON observation with the contract

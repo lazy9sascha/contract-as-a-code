@@ -11,6 +11,9 @@ use std::time::Duration;
 mod batch_basis;
 use batch_basis::{BINDING, CONTRACT, RECEIPT, digest, evidence, fixture_command, start};
 
+#[path = "support/command_basis.rs"]
+mod command_basis;
+
 const BIN: &str = env!("CARGO_BIN_EXE_caac");
 const MAIN: &str = "BOX-001 | Queue must retain the request.\n\n## Cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Save | Request | Retained | @BOX-001 |\n";
 
@@ -401,6 +404,37 @@ fn mcp_verification_matches_cli_and_preserves_the_journal() {
         fs::metadata(&journal).unwrap().modified().unwrap(),
         modified
     );
+}
+
+#[test]
+fn mcp_reads_a_python_receipt_through_evidence_gate_and_admission_tools() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::new(temporary.path());
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let manifest = temporary.path().join("approval.json");
+    let request = temporary.path().join("request.json");
+    let journal = temporary.path().join("journal.json");
+    fixture.write_authority(&run, &manifest, &request);
+    let mut session = Session::open_in(&fixture.root);
+    let evidence = session.call(
+        "caac_evidence_check",
+        json!({"binding":command_basis::BINDING,"out":run}),
+    );
+    assert_eq!(payload(&evidence)["command"], fixture.binding["command"]);
+    assert_eq!(payload(&evidence)["verdict"], "pass");
+    let gate = session.call(
+        "caac_gate_check",
+        json!({"manifest":manifest,"evidence_run":run}),
+    );
+    assert_eq!(payload(&gate)["overall"], "passed");
+    let admit = session.call(
+        "caac_admit_check",
+        json!({"request":request,"manifest":manifest,"evidence_run":run,"journal":journal}),
+    );
+    assert_eq!(payload(&admit)["decision"], "admitted");
+    assert!(!journal.exists());
 }
 
 #[test]

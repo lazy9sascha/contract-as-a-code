@@ -1,5 +1,41 @@
 {
   "title": "Run and check execution evidence",
+  "feature_map": {
+    "cargo": "Check a named Cargo integration test and preserve caac-cargo-evidence-v1 receipts.",
+    "command": "Compare exit status and optional JSON observations from an explicit argument array.",
+    "verification": "Use either adapter in acceptance gates, admission, feature maps, and MCP."
+  },
+  "command_workflow": {
+    "target": "command",
+    "receipt_format": "caac-command-evidence-v1",
+    "required": ["contract", "clause", "clause_text", "case", "input", "expected", "test_file", "target", "command"],
+    "optional": {"observation": "json"},
+    "test_file": "A repository-relative regular file inside the snapshot, without symbolic links",
+    "command": "A nonempty array containing the executable and each argument",
+    "test": "Omit this field for the command adapter.",
+    "examples": [
+      {"test_file": "tests/check_sum.py", "command": ["python3", "tests/check_sum.py"]},
+      {"test_file": "tests/test_sum.py", "command": ["python3", "-m", "pytest", "-q", "-s", "tests/test_sum.py::test_add"]},
+      {"test_file": "test/sum.test.js", "command": ["node", "--test", "test/sum.test.js"]},
+      {"test_file": "sum_test.go", "command": ["go", "test", ".", "-run", "^TestAdd$"]}
+    ],
+    "run": "caac evidence run command-evidence.json --out NEW_DIRECTORY",
+    "check": "caac evidence check command-evidence.json --out DIRECTORY",
+    "cwd": "Private copy of tracked and nonignored checkout files",
+    "host_access": "The command retains the caller's permissions and access to the environment, host files, tools, and network.",
+    "nonzero_exit": "failed",
+    "spawn_error": "execution-error",
+    "zero_exit_missing_malformed_or_repeated_observation": "execution-error",
+    "observation_mismatch": "failed",
+    "writes": ["receipt.json", "test.stdout", "test.stderr"],
+    "flowchart": {
+      "capture": ["lint"],
+      "lint": ["execute"],
+      "execute": ["receipt"],
+      "receipt": ["check"],
+      "check": ["review"]
+    }
+  },
   "cargo_workflow": {
     "run": "caac evidence run BINDING --out NEW_DIRECTORY [--root DIR]",
     "check": "caac evidence check BINDING --out DIRECTORY [--root DIR]",

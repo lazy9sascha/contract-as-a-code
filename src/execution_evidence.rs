@@ -8,7 +8,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-const FORMAT: &str = "caac-cargo-evidence-v1";
+const CARGO_FORMAT: &str = "caac-cargo-evidence-v1";
+const COMMAND_FORMAT: &str = "caac-command-evidence-v1";
 const FILE_LIMIT: usize = 128 * 1024 * 1024;
 const OBSERVATION_PREFIX: &[u8] = b"CAAC_OBSERVATION ";
 
@@ -28,9 +29,95 @@ pub(crate) struct Binding {
     pub(crate) expected: String,
     test_file: String,
     target: String,
-    test: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    test: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    command: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observation: Option<ObservationFormat>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+enum Runner<'a> {
+    Cargo {
+        target: &'a str,
+        test: &'a str,
+    },
+    Command {
+        program: &'a str,
+        args: &'a [String],
+    },
+}
+
+impl Runner<'_> {
+    fn format(&self) -> &'static str {
+        match self {
+            Self::Cargo { .. } => CARGO_FORMAT,
+            Self::Command { .. } => COMMAND_FORMAT,
+        }
+    }
+}
+
+impl Binding {
+    fn runner(&self) -> Result<Runner<'_>, String> {
+        if self.target == "command" {
+            if self.test.is_some() {
+                return Err("Omit test when target is command".into());
+            }
+            let Some([program, args @ ..]) = self.command.as_deref() else {
+                return Err("Provide a nonempty command argument list".into());
+            };
+            if program.trim().is_empty()
+                || std::iter::once(program)
+                    .chain(args)
+                    .any(|arg| arg.contains('\0'))
+            {
+                return Err("Provide an executable and arguments without NUL bytes".into());
+            }
+            return Ok(Runner::Command { program, args });
+        }
+        if self.command.is_some() {
+            return Err("Use target command for a command argument list".into());
+        }
+        let test = self
+            .test
+            .as_deref()
+            .filter(|name| !name.trim().is_empty() && !name.starts_with('-'));
+        match test {
+            Some(test)
+                if !self.target.is_empty()
+                    && self
+                        .target
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) =>
+            {
+                Ok(Runner::Cargo {
+                    target: &self.target,
+                    test,
+                })
+            }
+            _ => Err("Select a named Cargo integration test and target".into()),
+        }
+    }
+
+    fn validate_paths(&self) -> Result<(), String> {
+        path_inside(&self.contract)?;
+        path_inside(&self.test_file)?;
+        Ok(())
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +154,8 @@ type Snapshot = BTreeMap<String, FileRevision>;
 
 #[derive(Serialize, Deserialize)]
 struct TestRecord {
-    executable_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    executable_sha256: Option<String>,
     stdout_sha256: String,
     stderr_sha256: String,
     exit_status: Option<i32>,
@@ -90,6 +178,10 @@ struct Receipt {
 pub struct Report {
     clause: Option<String>,
     test: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<Vec<String>>,
     pub(crate) result: ResultKind,
     pub(crate) freshness: &'static str,
     verdict: &'static str,
@@ -344,11 +436,6 @@ fn snapshot(root: &Path, destination: Option<&Path>) -> Result<Snapshot, String>
     Ok(revisions)
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
-    let bytes = read_input(path)?;
-    parse_json(path, &bytes)
-}
-
 fn read_input(path: &Path) -> Result<Vec<u8>, String> {
     read_regular(path, FILE_LIMIT).map_err(|error| format!("{}: {error}", path.display()))
 }
@@ -360,8 +447,8 @@ fn parse_json<T: for<'de> Deserialize<'de>>(path: &Path, bytes: &[u8]) -> Result
 pub(crate) fn read_binding(path: &Path) -> Result<(Binding, String), String> {
     let bytes = read_input(path)?;
     let binding: Binding = parse_json(path, &bytes)?;
-    path_inside(&binding.contract)?;
-    path_inside(&binding.test_file)?;
+    binding.validate_paths()?;
+    binding.runner()?;
     Ok((binding, digest(&bytes)))
 }
 
@@ -407,10 +494,15 @@ fn expected_observation(binding: &Binding) -> Result<Option<Value>, String> {
 
 fn assess_run(
     binding: &Binding,
+    runner: &Runner<'_>,
     exit_status: Option<i32>,
     stdout: &[u8],
 ) -> Result<(ResultKind, Option<Observation>), String> {
-    let result = assess_test(&binding.test, exit_status, stdout)?;
+    let result = match runner {
+        Runner::Cargo { test, .. } => assess_test(test, exit_status, stdout)?,
+        Runner::Command { .. } if exit_status == Some(0) => ResultKind::Passed,
+        Runner::Command { .. } => ResultKind::Failed,
+    };
     let Some(expected) = expected_observation(binding)? else {
         return Ok((result, None));
     };
@@ -419,8 +511,15 @@ fn assess_run(
         .filter_map(|line| line.strip_prefix(OBSERVATION_PREFIX));
     let actual = match (observations.next(), observations.next()) {
         (Some(line), None) => serde_json::from_slice(line)
-            .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}"))?,
-        _ => return Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
+            .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}")),
+        _ => Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
+    };
+    let actual = match actual {
+        Ok(value) => value,
+        Err(_) if matches!(runner, Runner::Command { .. }) && result == ResultKind::Failed => {
+            return Ok((result, None));
+        }
+        Err(error) => return Err(error),
     };
     let result = if expected == actual {
         result
@@ -433,6 +532,7 @@ fn assess_run(
 fn test_binary(
     output: &[u8],
     binding: &Binding,
+    cargo_target: &str,
     source: &Path,
     target: &Path,
 ) -> Result<PathBuf, String> {
@@ -444,7 +544,7 @@ fn test_binary(
     {
         let entry: Value = serde_json::from_slice(line).map_err(|error| error.to_string())?;
         if entry["reason"] == "compiler-artifact"
-            && entry["target"]["name"] == binding.target
+            && entry["target"]["name"] == cargo_target
             && entry["target"]["kind"] == serde_json::json!(["test"])
             && entry["profile"]["test"] == true
             && entry["target"]["src_path"].as_str().map(Path::new)
@@ -466,7 +566,7 @@ fn test_binary(
         [path] => Ok(path.clone()),
         _ => Err(format!(
             "Cargo did not build exactly one {} test target from {}",
-            binding.target, binding.test_file
+            cargo_target, binding.test_file
         )),
     }
 }
@@ -505,16 +605,65 @@ fn run_test(
         return Ok(ResultKind::NotRun);
     }
 
-    let target = private.join("target");
+    let target_dir = private.join("target");
     let temporary_files = private.join("temp");
     fs::create_dir(&temporary_files).map_err(|error| error.to_string())?;
     let temp_env = ["TMPDIR", "TMP", "TEMP"].map(|name| (name, temporary_files.as_path()));
+    let runner = binding.runner()?;
+    let (test, executable_sha256) = match &runner {
+        Runner::Cargo { target, test } => {
+            let (output, hash) =
+                run_cargo_test(source, &target_dir, out, binding, target, test, temp_env)?;
+            (output, Some(hash))
+        }
+        Runner::Command { program, args } => {
+            let executable = command_program(source, program)?;
+            let output = command_output(
+                Command::new(&executable)
+                    .current_dir(source)
+                    .envs(temp_env)
+                    .args(*args),
+            )
+            .map_err(|error| format!("Cannot run {program}: {error}"))?;
+            (output, None)
+        }
+    };
+    write_logs(out, "test", &test)?;
+    receipt.test = Some(TestRecord {
+        executable_sha256,
+        stdout_sha256: digest(&test.stdout),
+        stderr_sha256: digest(&test.stderr),
+        exit_status: test.status.code(),
+    });
+    let (result, observation) = assess_run(binding, &runner, test.status.code(), &test.stdout)?;
+    receipt.observation = observation;
+    Ok(result)
+}
+
+fn command_program(source: &Path, program: &str) -> Result<PathBuf, String> {
+    let path = Path::new(program);
+    if path.is_absolute() || path.file_name() == Some(path.as_os_str()) {
+        return Ok(path.to_owned());
+    }
+    let relative = path_inside(program.strip_prefix("./").unwrap_or(program))?;
+    Ok(source.join(relative))
+}
+
+fn run_cargo_test(
+    source: &Path,
+    target_dir: &Path,
+    out: &Path,
+    binding: &Binding,
+    cargo_target: &str,
+    test_name: &str,
+    temp_env: [(&str, &Path); 3],
+) -> Result<(Output, String), String> {
     let build = command_output(
         Command::new("cargo")
             .current_dir(source)
             .envs(temp_env)
-            .env("CARGO_TARGET_DIR", &target)
-            .env("CARGO_BUILD_BUILD_DIR", &target)
+            .env("CARGO_TARGET_DIR", target_dir)
+            .env("CARGO_BUILD_BUILD_DIR", target_dir)
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
             .args([
@@ -522,7 +671,7 @@ fn run_test(
                 "--offline",
                 "--locked",
                 "--test",
-                &binding.target,
+                cargo_target,
                 "--no-run",
                 "--message-format=json",
             ]),
@@ -531,38 +680,42 @@ fn run_test(
     if !build.status.success() {
         return Err("Cargo could not build the test. See build.stderr and build.stdout.".into());
     }
-    let binary = test_binary(&build.stdout, binding, source, &target)?;
+    let binary = test_binary(&build.stdout, binding, cargo_target, source, target_dir)?;
     let executable_sha256 = digest(&read_regular(&binary, FILE_LIMIT)?);
     let mut command = Command::new(&binary);
     command
         .current_dir(source)
         .envs(temp_env)
-        .args(["--exact", &binding.test]);
+        .args(["--exact", test_name]);
     if binding.observation.is_some() {
         command.arg("--show-output");
     }
-    let test = command_output(&mut command)?;
-    write_logs(out, "test", &test)?;
-    receipt.test = Some(TestRecord {
-        executable_sha256,
-        stdout_sha256: digest(&test.stdout),
-        stderr_sha256: digest(&test.stderr),
-        exit_status: test.status.code(),
-    });
-    let (result, observation) = assess_run(binding, test.status.code(), &test.stdout)?;
-    receipt.observation = observation;
-    Ok(result)
+    Ok((command_output(&mut command)?, executable_sha256))
 }
 
 fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
-    if receipt.format != FORMAT {
+    let runner = receipt.binding.runner()?;
+    receipt.binding.validate_paths()?;
+    if receipt.format != runner.format() {
         return Err("Unsupported evidence receipt format".into());
+    }
+    if matches!(runner, Runner::Command { .. }) {
+        require_regular_test_file(&receipt.binding, &receipt.revisions)?;
+    }
+    if matches!(runner, Runner::Cargo { .. })
+        && receipt
+            .test
+            .as_ref()
+            .is_some_and(|record| record.executable_sha256.is_none())
+    {
+        return Err("Cargo receipt has no executable digest".into());
     }
     if matches!(receipt.result, ResultKind::Passed | ResultKind::Failed) {
         let record = receipt.test.as_ref().ok_or("Receipt has no test record")?;
         let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
         let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
-        let (result, observation) = assess_run(&receipt.binding, record.exit_status, &stdout)?;
+        let (result, observation) =
+            assess_run(&receipt.binding, &runner, record.exit_status, &stdout)?;
         if digest(&stdout) != record.stdout_sha256
             || digest(&stderr) != record.stderr_sha256
             || result != receipt.result
@@ -589,7 +742,9 @@ fn report(root: &Path, receipt: Receipt) -> Result<Report, String> {
     let clean = changed_paths.is_empty();
     Ok(Report {
         clause: Some(receipt.binding.clause),
-        test: Some(receipt.binding.test),
+        test: receipt.binding.test,
+        target: receipt.binding.command.as_ref().map(|_| "command"),
+        command: receipt.binding.command,
         result: receipt.result,
         freshness: if clean { "current" } else { "stale" },
         verdict: if clean && receipt.result == ResultKind::Passed {
@@ -677,6 +832,8 @@ pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport,
             report: Report {
                 clause: None,
                 test: None,
+                target: None,
+                command: None,
                 result: ResultKind::NotRun,
                 freshness: "unavailable",
                 verdict: "blocked",
@@ -693,6 +850,19 @@ pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport,
         }
         Err(CheckError::Input(error)) => Err(error),
     }
+}
+
+fn require_regular_test_file(binding: &Binding, revisions: &Snapshot) -> Result<(), String> {
+    if !revisions
+        .get(&binding.test_file)
+        .is_some_and(|revision| !revision.symlink && revision.gitlink.is_none())
+    {
+        return Err(format!(
+            "Command test_file must be a regular file in the source snapshot: {}",
+            binding.test_file
+        ));
+    }
+    Ok(())
 }
 
 pub fn execute(
@@ -729,14 +899,14 @@ pub fn execute(
     if revisions != snapshot(&root, None)? {
         return Err("Source changed during capture. Retry from stable inputs.".into());
     }
-    let binding: Binding = read_json(&source.join(binding_file))?;
-    for name in [
-        binding.contract.as_str(),
-        binding.test_file.as_str(),
-        "Cargo.toml",
-        "Cargo.lock",
-    ] {
-        path_inside(name)?;
+    let (binding, _) = read_binding(&source.join(binding_file))?;
+    let runner = binding.runner()?;
+    let mut required_files = vec![binding.contract.as_str(), binding.test_file.as_str()];
+    match runner {
+        Runner::Cargo { .. } => required_files.extend(["Cargo.toml", "Cargo.lock"]),
+        Runner::Command { .. } => require_regular_test_file(&binding, &revisions)?,
+    }
+    for name in required_files {
         if !revisions.contains_key(name) {
             return Err(format!(
                 "Required input is missing from the source snapshot: {name}"
@@ -749,25 +919,16 @@ pub fn execute(
             &binding.case,
             &binding.input,
             &binding.expected,
-            &binding.test,
         ]
         .iter()
         .any(|field| field.trim().is_empty())
-        || binding.target.is_empty()
-        || !binding
-            .target
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-        || binding.test.starts_with('-')
     {
-        return Err(
-            "Use a valid clause, nonempty case fields, and a named Cargo integration test".into(),
-        );
+        return Err("Use a valid clause and nonempty case fields".into());
     }
     expected_observation(&binding)?;
     fs::create_dir(&out).map_err(|error| error.to_string())?;
     let mut receipt = Receipt {
-        format: FORMAT.into(),
+        format: runner.format().into(),
         binding_path: binding_path.into(),
         binding,
         revisions,

@@ -52,7 +52,8 @@
     },
     "0.14.0": {
       "name": "Visual feature map and onboarding",
-      "status": "verified scope complete",
+      "status": "released",
+      "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0",
       "feature_map": {
         "caac map": "Render the same contract and selected verification records as offline HTML, Markdown with Mermaid, and JSON. The BATCH-006 test checks that all three formats show stale evidence after a one-byte source edit.",
         "caac init": "Create a draft, a matching Cargo evidence binding, and an optional CI workflow. The new draft has one open decision. Removing the decision makes lint pass.",
@@ -64,9 +65,9 @@
     },
     "0.15.0": {
       "name": "Multilanguage evidence and change impact",
-      "status": "planned",
+      "status": "in development",
       "feature_map": {
-        "execution evidence adapters": "Capture comparable evidence from pytest, npm test, and go test.",
+        "execution evidence adapters": "Run an explicit command in a private checkout copy. The Python integration test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
         "signed approval identity": "Verify signed approval and carry the verified identity and authority through admission and recovery.",
         "caac impact": "Show which clauses, cases, and receipts a change affects in a delta matrix."
       }
