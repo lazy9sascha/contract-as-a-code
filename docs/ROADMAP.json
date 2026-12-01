@@ -65,11 +65,12 @@
     },
     "0.15.0": {
       "name": "Multilanguage evidence and isolated verification",
-      "status": "in development",
+      "status": "verified scope complete",
       "feature_map": {
         "command adapter": "Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
         "isolated execution and replay": "Use --zero-trust to require a clean checkout, isolate the test environment, and replay a recorded pass.",
-        "negative control": "Complete. Run the declared change in a separate snapshot and block false-green-test when the test still passes."
+        "negative control": "Complete. Run the declared change in a separate snapshot and block false-green-test when the test still passes.",
+        "evidence reporting and starter": "Complete. Reports distinguish receipt checks from replays. The map counts verified cases, and the Python starter runs from a clean checkout."
       }
     },
     "1.0.0": {
