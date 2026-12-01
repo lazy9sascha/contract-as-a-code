@@ -5,11 +5,11 @@
 
 CAAC is a command-line tool for drafting and checking software contracts.
 Give each rule a stable ID and describe its expected behavior with a case.
-Run selected cases and check whether their execution evidence still applies.
+Run cases with Cargo, Python, Node.js, or another test command. Add `--zero-trust` to replay from a clean checkout with an isolated environment. Declare `negative_control` to catch tests that still pass after a controlled change.
 Check acceptance for an exact revision and admit actions within an owner policy.
 Inspect verification results over local MCP and run trusted commands after admission.
 
-[Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/)
+[Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
 
 ## Project description
 
@@ -68,7 +68,8 @@ flowchart LR
 - **[0.11.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0).** Lint contract cases, run bound tests, and check whether the evidence applies to the current source files. [Verification scope](docs/ROADMAP.md#0110-execution-evidence)
 - **[0.12.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
 - **[0.13.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0).** Inspect verification results over local MCP and run a trusted command with `caac admit exec`. [Changes](CHANGELOG.md#0130)
-- **[0.14.0 · Release preparation](docs/ROADMAP.md#0140-visual-feature-map-and-onboarding).** Create a starter contract with `caac init` and view its verification status with `caac map`. [Changes](CHANGELOG.md#0140)
+- **[0.14.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0).** Create a starter contract with `caac init` and view its verification status with `caac map`. [Changes](CHANGELOG.md#0140)
+- **[0.15.0 · Release preparation](docs/ROADMAP.md#0150-multilanguage-evidence-and-isolated-verification).** Run tests across languages, replay with an isolated environment, and check that tests detect a declared change. [Changes](CHANGELOG.md#0150)
 
 ## Run
 

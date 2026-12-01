@@ -17,7 +17,7 @@ publication: "review-required"
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
 | [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
-| [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | In development |
+| [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | Verified scope complete |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
@@ -143,6 +143,7 @@ flowchart LR
 | Command adapter | Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map. [Command adapter](execution-evidence.md#run-an-existing-test-command) |
 | Isolated execution and replay | Use `--zero-trust` to require a clean checkout, isolate the test environment, and replay a recorded pass. [Isolated verification](execution-evidence.md#verify-from-a-clean-checkout) |
 | Negative control | Complete. Run the declared change in a separate snapshot and block `false-green-test` when the test still passes. [Negative controls](execution-evidence.md#check-that-a-test-detects-a-regression) |
+| Evidence reporting and starter | Complete. Reports distinguish receipt checks from replays. The map counts verified cases, and the Python starter runs from a clean checkout. |
 
 ## 1.0.0 Core CLI and clean checkout replay
 

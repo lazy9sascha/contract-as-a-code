@@ -4,13 +4,13 @@
 
 Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.
 
-[Open Live Feature Map](feature-map.html) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.14.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0)
+[Open Live Feature Map](feature-map.html) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.15.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
 
 ## Feature map
 
 | Feature | What it checks |
 | --- | --- |
-| `caac evidence` | A one-byte change to the captured contract, code, or test makes a recorded pass stale. |
+| `caac evidence` | A one-byte change to the captured contract, code, or test makes a recorded pass stale. Replay tests with zero-trust environment isolation and use a negative control to catch tests that still pass after a declared change. |
 | `caac gate check` | Check syntax and binding, semantic review by someone other than the author, current evidence, and owner acceptance separately. |
 | `caac admit exec` | Check owner-approved paths and scope. Record admission under the journal lock before launching the trusted command. Record child failure or signal as uncertain and block retry until reconciliation. |
 | `caac map` and `caac mcp` | Render HTML, Markdown, or JSON. Use the read-only MCP tools `caac_lint`, `caac_evidence_check`, `caac_gate_check`, and `caac_admit_check`. |
