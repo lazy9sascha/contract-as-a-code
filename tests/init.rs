@@ -167,6 +167,7 @@ fn custom_prefix_includes_ci_and_binds_the_python_test() {
     for step in [
         "pull_request:",
         "push:",
+        "--rev fff8f4f9ca15fb645a21011255d11237f9d21eee caac",
         "caac lint CONTRACT.md",
         "caac evidence run caac-evidence.example.json",
         "--zero-trust",
