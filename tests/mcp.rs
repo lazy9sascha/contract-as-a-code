@@ -123,7 +123,7 @@ fn mcp_lint_matches_cli_and_preserves_the_declared_scope() {
     let mut session = Session::open();
     let tools = session.request("tools/list", json!({}));
     let tools = tools["result"]["tools"].as_array().unwrap();
-    let expected: [(&str, &[&str], &[&str]); 4] = [
+    let expected: [(&str, &[&str], &[&str]); 5] = [
         ("caac_lint", &["documents", "scope"], &[]),
         ("caac_evidence_check", &["binding", "out"], &["root"]),
         ("caac_gate_check", &["evidence_run", "manifest"], &["root"]),
@@ -132,6 +132,7 @@ fn mcp_lint_matches_cli_and_preserves_the_declared_scope() {
             &["evidence_run", "manifest", "request"],
             &["journal", "root"],
         ),
+        ("caac_impact", &["base", "bindings"], &["head", "root"]),
     ];
     assert_eq!(tools.len(), expected.len());
     for (tool, (name, required, optional)) in tools.iter().zip(expected) {
@@ -477,4 +478,29 @@ fn mcp_verification_rejects_unknown_fields_and_invalid_paths() {
     }
     assert_eq!(session.request("ping", json!({}))["result"], json!({}));
     assert!(fs::read_dir(root).unwrap().next().is_none());
+}
+
+#[test]
+fn mcp_impact_matches_cli_for_a_revision_pair() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let binding = "examples/pigeonmq-conflict/binding.json";
+    let result = Session::open().call(
+        "caac_impact",
+        json!({"root":root,"base":"HEAD","head":"HEAD","bindings":[binding]}),
+    );
+    let expected = cli_report(
+        root,
+        &[
+            "impact",
+            "--base",
+            "HEAD",
+            "--head",
+            "HEAD",
+            "--binding",
+            binding,
+        ],
+        0,
+    );
+    assert_eq!(payload(&result), &expected);
+    assert_eq!(expected["affected_bindings"][0]["status"], "unchanged");
 }

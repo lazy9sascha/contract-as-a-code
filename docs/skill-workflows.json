@@ -35,7 +35,7 @@
       "request": "Find which clauses need review or replay after a change.",
       "skill": "caac-impact",
       "path": "../.agents/skills/caac-impact/SKILL.md",
-      "result": "Affected clauses and cases, their evidence status, and changes without a declared mapping."
+      "result": "Use [caac impact](impact.md) to list affected clauses, cases, matched paths, and changes without a declared mapping."
     }
   ],
   "implementation_roles": [
@@ -82,7 +82,8 @@
       { "name": "caac_lint", "arguments": "`scope`, `documents`", "result": "Declared lint status, document hashes, diagnostics, and pending semantic review." },
       { "name": "caac_evidence_check", "arguments": "`binding`, `out`, optional `root`", "result": "Historical result, freshness, current verdict, changed paths, and the receipt hash and recorded contract and binding hashes when available." },
       { "name": "caac_gate_check", "arguments": "`manifest`, `evidence_run`, optional `root`", "result": "Four independent gate reports and their overall decision." },
-      { "name": "caac_admit_check", "arguments": "`request`, `manifest`, `evidence_run`, optional `root` and `journal`", "result": "Read-only admission decision, including the reason for a blocked action." }
+      { "name": "caac_admit_check", "arguments": "`request`, `manifest`, `evidence_run`, optional `root` and `journal`", "result": "Read-only admission decision, including the reason for a blocked action." },
+      { "name": "caac_impact", "arguments": "`base`, `bindings`, optional `head` and `root`", "result": "Changed paths, per-binding impact, and unmapped changes." }
     ],
     "input": "For lint, send scope as `complete`, `partial`, or `unknown` and one to eight objects with `name` and `markdown`. Use unique nonblank names of at most 128 Unicode characters and at most 256 KiB of UTF-8 Markdown per document. For file checks, `root` defaults to the server's working directory. Resolve `binding` relative to the checkout and other paths relative to the server's working directory. The transport discards malformed JSON frames and lines over 16 MiB.",
     "result": "A failed lint, stale receipt, or blocked decision remains a structured result. Invalid arguments and unreadable inputs return a tool error. The evidence, gate, and admission tools report `verification_mode: receipt-only`. Admission can read an existing journal. Use the CLI to run an evidence case, record admission, or update a journal.",
@@ -127,6 +128,7 @@
       { "from": "case_review", "to": "findings" },
       { "from": "review", "to": "mcp", "label": "MCP lint or verification" },
       { "from": "mcp", "to": "findings" },
+      { "from": "mcp", "to": "impact_result", "label": "caac_impact" },
       { "from": "goal", "to": "implement", "label": "Implement" },
       { "from": "implement", "to": "mock" },
       { "from": "mock", "to": "candidate_a" },

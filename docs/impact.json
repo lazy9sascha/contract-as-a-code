@@ -1,0 +1,50 @@
+{
+  "title": "Contract impact",
+  "format": "caac-impact-v1",
+  "description": "Select one or more execution evidence bindings to find cases affected by Git changes. Pass several files after --binding or repeat the option. Run from the checkout root or select it with --root.",
+  "command": "caac impact --base HEAD --binding examples/pigeonmq-conflict/binding.json --format md",
+  "mcp": {
+    "name": "caac_impact",
+    "arguments": {
+      "base": "HEAD",
+      "bindings": [
+        "examples/pigeonmq-conflict/binding.json"
+      ]
+    }
+  },
+  "features": [
+    {
+      "feature": "Working tree",
+      "behavior": "Compare the base commit with the current checkout, including staged, unstaged and nonignored untracked files."
+    },
+    {
+      "feature": "Commit pair",
+      "behavior": "Supply --head to compare two commits. Both modes read the selected bindings from the current checkout."
+    },
+    {
+      "feature": "Direct impact",
+      "behavior": "A changed path equals the contract, test_file or negative_control.file. matched_paths lists every overlap."
+    },
+    {
+      "feature": "Snapshot impact",
+      "behavior": "Other changes can invalidate the evidence snapshot. Replay the case when current evidence is required."
+    },
+    {
+      "feature": "Unchanged",
+      "behavior": "The comparison returned no changed paths."
+    },
+    {
+      "feature": "Unmapped files",
+      "behavior": "unmapped_changed_files lists paths outside all selected bindings’ direct inputs."
+    },
+    {
+      "feature": "Output",
+      "behavior": "JSON lists sorted paths and bindings. Markdown includes a binding table, unmapped paths and a Mermaid summary."
+    },
+    {
+      "feature": "Errors",
+      "behavior": "Invalid refs, missing bindings and unsafe repository-relative paths produce a diagnostic on stderr and exit 2. A completed report exits 0 for every impact status."
+    }
+  ],
+  "mermaid": "flowchart TD\n  base[Compare Git revisions or working tree] --> changed{Changed files?}\n  changed -->|No| unchanged[unchanged]\n  changed -->|Yes| match{Path matches this binding?}\n  match -->|Yes| direct[direct-impact]\n  match -->|No| snapshot[snapshot-impact]"
+}

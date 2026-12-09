@@ -13,7 +13,7 @@
     "caac gate check": "Check syntax and binding, semantic review by someone other than the author, current evidence, and owner acceptance separately.",
     "caac admit exec": "Check owner-approved paths and scope. Record admission under the journal lock before launching the trusted command. Record child failure or signal as uncertain and block retry until reconciliation.",
     "caac map": "Render one contract to offline HTML, Markdown, or JSON.",
-    "caac mcp": ["caac_lint", "caac_evidence_check", "caac_gate_check", "caac_admit_check"]
+    "caac mcp": ["caac_lint", "caac_evidence_check", "caac_gate_check", "caac_admit_check", "caac_impact"]
   },
   "workflow": [
     ["draft-xs-xl", "lint"],

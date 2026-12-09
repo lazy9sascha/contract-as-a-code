@@ -10,7 +10,7 @@ Choose a CAAC skill for the task in front of you. The CLI checks cases and execu
 | Review an existing draft or package. | [`caac-review`](../.agents/skills/caac-review/SKILL.md) | Cited findings that connect the Markdown, intermediate design, implementation, and tests. |
 | Implement a reviewed clause with independent candidates. | [`caac-implement`](../.agents/skills/caac-implement/SKILL.md) | A selected implementation with a recorded comparison and replay evidence. |
 | Replay a case or check a saved execution receipt. | [`caac-verify`](../.agents/skills/caac-verify/SKILL.md) | The case result, its evidence, and the revision it applies to. |
-| Find which clauses need review or replay after a change. | [`caac-impact`](../.agents/skills/caac-impact/SKILL.md) | Affected clauses and cases, their evidence status, and changes without a declared mapping. |
+| Find which clauses need review or replay after a change. | [`caac-impact`](../.agents/skills/caac-impact/SKILL.md) | Use [caac impact](impact.md) to list affected clauses, cases, matched paths, and changes without a declared mapping. |
 
 ## Contract-first implementation
 
@@ -85,6 +85,7 @@ Start the installed binary with `caac mcp` as a local stdio server. The CLI and 
 | `caac_evidence_check` | `binding`, `out`, optional `root` | Historical result, freshness, current verdict, changed paths, and the receipt hash and recorded contract and binding hashes when available. |
 | `caac_gate_check` | `manifest`, `evidence_run`, optional `root` | Four independent gate reports and their overall decision. |
 | `caac_admit_check` | `request`, `manifest`, `evidence_run`, optional `root` and `journal` | Read-only admission decision, including the reason for a blocked action. |
+| `caac_impact` | `base`, `bindings`, optional `head` and `root` | Changed paths, per-binding impact, and unmapped changes. |
 
 For lint, send scope as `complete`, `partial`, or `unknown` and one to eight objects with `name` and `markdown`. Use unique nonblank names of at most 128 Unicode characters and at most 256 KiB of UTF-8 Markdown per document. For file checks, `root` defaults to the server's working directory. Resolve `binding` relative to the checkout and other paths relative to the server's working directory. The transport discards malformed JSON frames and lines over 16 MiB.
 
@@ -144,6 +145,7 @@ flowchart TD
     case_review --> findings
     review -->|MCP lint or verification| mcp
     mcp --> findings
+    mcp -->|caac_impact| impact_result
     goal -->|Implement| implement
     implement --> mock
     mock --> candidate_a
