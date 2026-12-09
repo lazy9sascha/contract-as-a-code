@@ -7,7 +7,45 @@ use clap::{ArgMatches, Command};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const ROOT_USAGE: &str = "Usage:\n  caac review-findings --collection FILE --packet FILE --findings FILE --base FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_DIRECTORY\n  caac review-packet --collection FILE [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac discover --directory DIR [--directory DIR...] [--depth 0..4]\n  caac collect [--contract FILE]... [--run-input FILE]... [--root FILE | --root-assessment FILE] [--baseline FILE] [--crawk-modules FILE --crawk-deps FILE --crawk-snapshot FILE --crawk-source-root DIR] --output NEW_FILE\n  caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]\n  caac scratch OUTPUT --title TITLE [--size XS|S|M]\n  caac plugin OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac migration OUTPUT --title TITLE --source FILE... [--size XS|S|M]\n  caac candidate schema\n  caac candidate apply --base DRAFT --answers ANSWERS --output NEW_DIRECTORY [--review-receipt RECEIPT --findings FILE --collection FILE --packet FILE ...]\n  caac candidate interview --base DRAFT --answers JOURNAL --output NEW_DIRECTORY [--resume]\n  caac candidate verify --candidate FILE --provenance FILE --review FILE [--trace ID]\n  caac candidate view --candidate FILE --provenance FILE --review FILE\n  caac candidate compare-review --candidate FILE --provenance FILE --review ORIGINAL --edited EDITED --output NEW_DIRECTORY\n  caac candidate revise --candidate FILE --provenance FILE --review ORIGINAL (--proposal PROPOSAL | --presentation REQUEST) --output NEW_DIRECTORY\n  caac baseline check BASELINE\n  caac check [--json] FILE...\n  caac lint [--json] [--profile compact|structured] FILE...\n  caac review-check MANIFEST [--root DIR]\n  caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]\n  caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE\n  caac gate check --manifest FILE --evidence-run DIR [--root DIR]\n  caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]\n  caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]\n  caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]\n  caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]\n  caac mcp\n  caac watch [--interval SECS] FILE...\n  caac interview [--auto] [--suggest] [--source FILE | --baseline FILE] FILE...\n  caac resume FILE...\n  caac run [--source FILE | --baseline FILE] [--max-iterations N] FILE...\n  caac gen INPUT... --output FILE\n  caac md INPUT... --output FILE\n  caac parse INPUT --output FILE\n  caac extract INPUT --output FILE\n  caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]\n  caac pattern list\n  caac pattern gen ID --output FILE\n  caac compare-observations --before FILE --after FILE\n  caac --help";
+const ROOT_USAGE: &str = "Usage: caac <command> [arguments]
+
+Core:
+  init      Create a runnable starter contract, test, and evidence binding
+  lint      Check declared contract syntax and case bindings
+  evidence  Run and verify revision-pinned execution evidence (--zero-trust, negative controls)
+  gate      Evaluate the four independent acceptance gates
+  admit     Check policy bounds, enter the recovery journal, or run an admitted command
+  map       Render a self-contained HTML, Markdown, or JSON feature map
+  mcp       Serve read-only CAAC verification tools over stdio MCP";
+
+const HELP_ALL_HINT: &str =
+    "Run 'caac --help-all' to list authoring, collection, and legacy commands.";
+
+const ADDITIONAL_COMMANDS: &str = "Authoring & Collection:
+  scratch               Create a draft contract
+  plugin                Draft a contract from selected plugin sources
+  migration             Draft a contract from selected migration sources
+  discover              Find contract inputs in selected directories
+  collect               Collect selected inputs into one artifact
+  baseline              Check a baseline
+  review-packet         Prepare a packet for review
+  review-findings       Record findings from a reviewed packet
+  review-check          Check a recorded case and its reviewed artifacts
+  candidate             Build and review typed candidates (see 'caac candidate schema')
+  compare-observations  Compare before and after observations
+
+Legacy:
+  check      Check contract syntax
+  watch      Recheck files when they change
+  interview  Interview against selected files
+  resume     Resume a previous interview
+  run        Run the contract harness
+  gen        Generate code from a contract schema
+  md         Render a contract schema as Markdown
+  parse      Parse Markdown into a contract schema
+  extract    Recover the schema from unchanged CAAC-generated Rust
+  sync       Generate code and documentation from a schema
+  pattern    List patterns or generate a contract from a pattern";
 
 fn parse_clap(command: Command, args: &[String]) -> Result<ArgMatches, i32> {
     command
@@ -24,11 +62,19 @@ where
 {
     let args = args.into_iter().collect::<Vec<_>>();
     let Some((command, rest)) = args.split_first() else {
-        return argument_error("A command is required.", ROOT_USAGE);
+        return argument_error(
+            "A command is required.",
+            &format!("{ROOT_USAGE}\n\n{HELP_ALL_HINT}"),
+        );
     };
 
+    if command == "--help-all" || (command == "help" && rest == ["--all"]) {
+        println!("{ROOT_USAGE}\n\n{ADDITIONAL_COMMANDS}");
+        return 0;
+    }
+
     if matches!(command.as_str(), "--help" | "-h" | "help") {
-        print_root_help();
+        println!("{ROOT_USAGE}\n\n{HELP_ALL_HINT}");
         return 0;
     }
 
@@ -59,7 +105,10 @@ where
         "sync" => run_sync_cmd(rest),
         "pattern" => run_pattern_cmd(rest),
         "run" => run_run_cmd(rest),
-        _ => argument_error(&format!("Unknown command: {command}"), ROOT_USAGE),
+        _ => argument_error(
+            &format!("Unknown command: {command}"),
+            &format!("{ROOT_USAGE}\n\n{HELP_ALL_HINT}"),
+        ),
     }
 }
 
@@ -498,7 +547,10 @@ fn run_watch(args: &[String]) -> i32 {
             {
                 Some(value) => value,
                 None => {
-                    return argument_error("--interval requires a positive integer", ROOT_USAGE);
+                    return argument_error(
+                        "--interval requires a positive integer",
+                        "Usage: caac watch [--interval SECS] FILE...",
+                    );
                 }
             };
         } else if args[index].starts_with("--interval=") {
@@ -510,7 +562,10 @@ fn run_watch(args: &[String]) -> i32 {
             {
                 Some(value) => value,
                 None => {
-                    return argument_error("--interval requires a positive integer", ROOT_USAGE);
+                    return argument_error(
+                        "--interval requires a positive integer",
+                        "Usage: caac watch [--interval SECS] FILE...",
+                    );
                 }
             };
         } else if matches!(args[index].as_str(), "--help" | "-h") {
@@ -991,7 +1046,10 @@ fn run_sync_cmd(args: &[String]) -> i32 {
             {
                 Some(value) => value,
                 None => {
-                    return argument_error("--interval requires a positive integer", ROOT_USAGE);
+                    return argument_error(
+                        "--interval requires a positive integer",
+                        "Usage: caac sync INPUT --code FILE --docs FILE [--watch] [--interval SECS]",
+                    );
                 }
             };
         } else if matches!(args[index].as_str(), "--help" | "-h") {
@@ -1182,12 +1240,6 @@ fn authoring_usage(mode: &str) -> String {
     } else {
         format!("Usage: caac {mode} OUTPUT --title TITLE --source FILE... [--size XS|S|M]")
     }
-}
-
-fn print_root_help() {
-    println!(
-        "Contract authoring, declared syntax checks, repair watch, and interview.\n\n{ROOT_USAGE}"
-    );
 }
 
 fn print_authoring_help(mode: &str) {

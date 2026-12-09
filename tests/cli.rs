@@ -60,56 +60,100 @@ fn assert_code(value: &Value, expected: &str) {
     );
 }
 
-#[test]
-fn root_help_and_argument_errors_share_command_usage() {
-    let output = caac().arg("--help").output().expect("run caac --help");
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).expect("decode help");
-    let (_, usage) = help.split_once("Usage:\n").expect("root help usage");
+const CORE_COMMANDS: &[&str] = &["init", "lint", "evidence", "gate", "admit", "map", "mcp"];
 
+fn help_output(args: &[&str]) -> String {
+    let output = caac().args(args).output().expect("run help");
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    String::from_utf8(output.stdout).expect("decode help")
+}
+
+fn command_names(section: &str) -> Vec<&str> {
+    section
+        .lines()
+        .filter_map(|line| {
+            let row = line.strip_prefix("  ")?;
+            let (name, description) = row.split_once(' ').expect("command and description");
+            assert!(
+                !description.trim().is_empty(),
+                "missing description for {name}"
+            );
+            Some(name)
+        })
+        .collect()
+}
+
+#[test]
+fn root_help_lists_the_core_commands_and_points_to_full_help() {
+    let help = help_output(&["--help"]);
+    assert_eq!(command_names(&help), CORE_COMMANDS);
+    assert!(help.lines().count() <= 25);
+    assert!(
+        help.trim_end()
+            .ends_with("Run 'caac --help-all' to list authoring, collection, and legacy commands.")
+    );
+    for alias in ["-h", "help"] {
+        assert_eq!(help_output(&[alias]), help);
+    }
     let output = caac()
         .arg("unknown-command")
         .output()
-        .expect("run caac with an unknown command");
+        .expect("run unknown command");
     assert_eq!(output.status.code(), Some(2));
-    let error = String::from_utf8(output.stderr).expect("decode error");
-    let (_, error_usage) = error.split_once("Usage:\n").expect("root error usage");
-    assert_eq!(usage, error_usage);
-    assert!(usage.contains("caac compare-observations --before FILE --after FILE"));
-    assert!(
-        usage.contains("caac evidence <run|check> BINDING --out DIR [--root DIR] [--zero-trust]")
-    );
-    assert!(usage.contains("caac gate check --manifest FILE --evidence-run DIR [--root DIR]"));
-    assert!(usage.contains("caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]"));
-    assert!(usage.contains("caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE"));
-    assert!(usage.contains("caac admit check --request FILE --manifest FILE --evidence-run DIR [--journal FILE] [--root DIR]"));
-    assert!(usage.contains("caac admit enter --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR]"));
-    assert!(usage.contains("caac admit exec --request FILE --manifest FILE --evidence-run DIR --journal FILE [--root DIR] -- COMMAND [ARG...]"));
-    assert!(usage.contains("caac admit journal --journal FILE --action-id ID --state admitted|uncertain|completed --basis-sha256 SHA256 [--note TEXT]"));
+    assert!(String::from_utf8_lossy(&output.stderr).ends_with(&help));
+}
 
-    for command in [
-        "sync",
-        "compare-observations",
-        "lint",
-        "mcp",
-        "review-check",
-        "evidence",
-        "gate",
-        "map",
-        "init",
-    ] {
-        assert_eq!(
-            usage
-                .lines()
-                .filter(|line| {
-                    let mut tokens = line.split_ascii_whitespace();
-                    tokens.next() == Some("caac") && tokens.next() == Some(command)
-                })
-                .count(),
-            1,
-            "expected one usage line for {command}"
-        );
-    }
+#[test]
+fn full_help_lists_each_command_once_in_its_group() {
+    let help = help_output(&["--help-all"]);
+    assert_eq!(help_output(&["help", "--all"]), help);
+    let (core, rest) = help
+        .split_once("Authoring & Collection:")
+        .expect("authoring group");
+    let (authoring, legacy) = rest.split_once("Legacy:").expect("legacy group");
+    assert_eq!(
+        command_names(core.split_once("Core:").unwrap().1),
+        CORE_COMMANDS
+    );
+    assert_eq!(
+        command_names(authoring),
+        [
+            "scratch",
+            "plugin",
+            "migration",
+            "discover",
+            "collect",
+            "baseline",
+            "review-packet",
+            "review-findings",
+            "review-check",
+            "candidate",
+            "compare-observations"
+        ]
+    );
+    assert_eq!(
+        command_names(legacy),
+        [
+            "check",
+            "watch",
+            "interview",
+            "resume",
+            "run",
+            "gen",
+            "md",
+            "parse",
+            "extract",
+            "sync",
+            "pattern"
+        ]
+    );
+}
+
+#[test]
+fn map_and_init_help_show_their_usage() {
     for (command, prefix) in [
         ("map", "caac map --contract FILE"),
         ("init", "caac init OUTPUT_DIR --title TITLE"),
