@@ -66,10 +66,19 @@ pub fn manifest(contract_sha256: &str, receipt_sha256: &str) -> Value {
 }
 
 fn prepare_batch(root: &Path) {
+    let serde_json = include_str!("../../Cargo.toml")
+        .lines()
+        .find(|line| {
+            line.split_once('=')
+                .is_some_and(|(name, _)| name.trim() == "serde_json")
+        })
+        .expect("serde_json dependency in the repository manifest");
     write(
         root,
         "Cargo.toml",
-        "[package]\nname = \"caac\"\nversion = \"0.11.0\"\nedition = \"2024\"\n\n[dependencies]\nserde_json = \"=1.0.154\"\n",
+        format!(
+            "[package]\nname = \"caac\"\nversion = \"0.11.0\"\nedition = \"2024\"\n\n[dependencies]\n{serde_json}\n"
+        ),
     );
     write(root, "src/lib.rs", "pub mod batch;\n");
     write(root, "src/batch.rs", include_bytes!("../../src/batch.rs"));
