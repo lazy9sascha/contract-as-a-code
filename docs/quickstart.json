@@ -1,0 +1,19 @@
+{
+  "title": "CAAC quickstart",
+  "guide": "quickstart.md",
+  "feature_map": {
+    "download": "Download SHA256SUMS.txt and the matching Apple Silicon macOS or x86-64 GNU/Linux archive from GitHub Releases",
+    "verify": "Check the selected SHA-256 digest, extract caac, and run ./caac --help",
+    "build": "Build the CLI from source with cargo build",
+    "scratch": "Create a scratch contract with a scope estimate",
+    "inspect": "Read the draft and resolve OPEN decisions",
+    "check": "Check declared syntax",
+    "fix": "Edit the contract to resolve findings",
+    "review": "Review the meaning of the contract"
+  },
+  "workflow": [
+    ["download", "verify"], ["verify", "scratch"], ["build", "scratch"],
+    ["scratch", "inspect"], ["inspect", "check"], ["check", "fix"],
+    ["fix", "check"], ["check", "review"]
+  ]
+}

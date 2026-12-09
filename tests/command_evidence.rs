@@ -157,6 +157,46 @@ fn zero_exit_with_a_different_observation_fails_and_captures_both_values() {
 }
 
 #[test]
+fn adjacent_large_integers_are_distinct_in_an_observation() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(temporary.path());
+    let expected = "18446744073709551616";
+    let different = "18446744073709551617";
+    let contract = fixture.root.join(CONTRACT);
+    let text = fs::read_to_string(&contract)
+        .unwrap()
+        .replace("42", expected);
+    fs::write(contract, text).unwrap();
+    let mut binding = fixture.binding.clone();
+    binding["expected"] = json!(
+        fixture.binding["expected"]
+            .as_str()
+            .unwrap()
+            .replace("42", expected)
+    );
+    fs::write(
+        fixture.root.join(BINDING),
+        serde_json::to_vec(&binding).unwrap(),
+    )
+    .unwrap();
+
+    for (actual, exit, verdict) in [(different, 1, "blocked"), (expected, 0, "pass")] {
+        fs::write(
+            fixture.root.join("test_case.py"),
+            format!(r#"print('CAAC_OBSERVATION {{"total":{actual},"status":"ok"}}')"#),
+        )
+        .unwrap();
+        let out = temporary.path().join(actual);
+        let run = report(fixture.evidence("run", &out), exit);
+        assert_eq!(run["verdict"], verdict);
+        assert_receipt_check_matches_run(report(fixture.evidence("check", &out), exit), run);
+        let saved = fs::read_to_string(out.join("receipt.json")).unwrap();
+        assert!(saved.contains(expected), "{saved}");
+        assert!(saved.contains(actual), "{saved}");
+    }
+}
+
+#[test]
 fn one_byte_python_edit_blocks_a_previous_pass() {
     let temporary = tempfile::tempdir().unwrap();
     let fixture = Fixture::new(temporary.path());

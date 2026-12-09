@@ -180,7 +180,7 @@ fn schema_cli_rejects_options_and_help_is_discoverable() {
         assert!(output.stdout.is_empty());
     }
     for args in [
-        vec!["--help"],
+        vec!["--help-all"],
         vec!["candidate", "--help"],
         vec!["candidate", "schema", "--help"],
     ] {

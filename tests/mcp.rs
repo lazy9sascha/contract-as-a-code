@@ -442,6 +442,73 @@ fn mcp_reads_a_python_receipt_through_evidence_gate_and_admission_tools() {
 }
 
 #[test]
+fn evidence_tools_reject_mismatched_receipt_without_a_negative_control() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::new(temporary.path());
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let path = run.join("receipt.json");
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(original.get("negative_control").is_none());
+    let mut session = Session::open_in(&fixture.root);
+    let arguments = json!({"binding":command_basis::BINDING,"out":run});
+    assert_eq!(
+        payload(&session.call("caac_evidence_check", arguments.clone()))["verdict"],
+        "pass"
+    );
+
+    for (field, other) in [("clause", "PY-002"), ("case", "Subtract")] {
+        let mut mismatched = original.clone();
+        mismatched["binding"][field] = json!(other);
+        fs::write(&path, serde_json::to_vec(&mismatched).unwrap()).unwrap();
+        let checked = fixture.evidence("check", &run);
+        assert_eq!(checked.status.code(), Some(2), "{checked:?}");
+        let message = "Receipt does not match the checkout's evidence binding";
+        assert!(String::from_utf8_lossy(&checked.stderr).contains(message));
+        let result = session.call("caac_evidence_check", arguments.clone());
+        assert_eq!(result["isError"], true, "{result}");
+        assert!(result["structuredContent"].is_null(), "{result}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(message)
+        );
+    }
+
+    let manifest = temporary.path().join("approval.json");
+    fixture.write_authority(&run, &manifest, &temporary.path().join("request.json"));
+    let approved = session.call(
+        "caac_gate_check",
+        json!({"manifest":manifest,"evidence_run":run}),
+    );
+    assert_eq!(payload(&approved)["overall"], "blocked");
+    let output_path = temporary.path().join("map.json");
+    let output = fixture
+        .caac()
+        .args([
+            "map",
+            "--contract",
+            command_basis::CONTRACT,
+            "--format",
+            "json",
+            "--output",
+        ])
+        .arg(&output_path)
+        .args([
+            "--evidence-binding",
+            command_basis::BINDING,
+            "--evidence-run",
+        ])
+        .arg(&run)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!output_path.exists());
+}
+
+#[test]
 fn mcp_verification_rejects_unknown_fields_and_invalid_paths() {
     let temporary = tempfile::tempdir().unwrap();
     let mut session = Session::open();

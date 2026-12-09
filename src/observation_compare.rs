@@ -124,6 +124,10 @@ fn decode<'a>(raw: &'a RawValue, depth: usize, nodes: &mut usize) -> Result<Node
     Ok(Node { raw, value })
 }
 
+pub(crate) fn json_values_match(left: &RawValue, right: &RawValue) -> Result<bool, String> {
+    Ok(decode(left, 0, &mut 0)? == decode(right, 0, &mut 0)?)
+}
+
 fn object<'a, 'b>(node: &'b Node<'a>) -> Result<&'b BTreeMap<String, Node<'a>>, String> {
     match &node.value {
         Data::Object(value) => Ok(value),
