@@ -10,12 +10,36 @@ publication: "review-required"
 
 This guide creates a first contract in five minutes.
 
-## Prerequisites
+## Step 1: Install CAAC
 
-- Rust toolchain with Cargo.
-- A terminal.
+### Download a prebuilt binary
 
-## Step 1: Build
+From [GitHub Releases](https://github.com/lazy9sascha/contract-as-a-code/releases), download
+`SHA256SUMS.txt` and the archive for your platform into an empty directory.
+
+| Platform | Archive suffix |
+| --- | --- |
+| Apple Silicon macOS | `aarch64-apple-darwin.tar.gz` |
+| x86-64 Linux with glibc | `x86_64-unknown-linux-gnu.tar.gz` |
+
+In that directory, verify the downloaded archive, then extract and run it:
+
+```sh
+(
+  set -eu
+  set -- caac-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v file="$1" '$2 == file' SHA256SUMS.txt | shasum -a 256 -c -
+  tar -xzf "$1" caac
+  ./caac --help
+)
+```
+
+Use `./caac` in place of `cargo run --` in the steps below.
+
+### Build from source
+
+With Rust and Cargo installed, run this command from the repository root:
 
 ```sh
 cargo build
@@ -80,3 +104,20 @@ findings. Fix them. Repeat.
 - Read [examples/batch-division.md](../examples/batch-division.md) for a complete
   example.
 - Read [contracts/tooling.md](../contracts/tooling.md) for CLI and checker rules.
+
+
+## Quickstart workflow
+
+```mermaid
+flowchart LR
+    Download[Download archive and checksums] --> Verify[Verify and extract]
+    Verify --> Scratch[Create scratch contract]
+    Build[Build with Cargo] --> Scratch
+    Scratch --> Inspect[Inspect draft]
+    Inspect --> Check[Check syntax]
+    Check -->|Findings| Fix[Edit contract]
+    Fix --> Check
+    Check -->|Pass| Review[Review meaning]
+```
+
+See the [quickstart feature map](quickstart.json).
