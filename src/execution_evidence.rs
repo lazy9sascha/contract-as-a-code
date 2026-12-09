@@ -84,6 +84,12 @@ impl Runner<'_> {
 }
 
 impl Binding {
+    pub(crate) fn bound_paths(&self) -> impl Iterator<Item = &str> {
+        [self.contract.as_str(), self.test_file.as_str()]
+            .into_iter()
+            .chain(self.negative_control.iter().map(|spec| spec.file.as_str()))
+    }
+
     fn runner(&self) -> Result<Runner<'_>, String> {
         if self.target == "command" {
             if self.test.is_some() {

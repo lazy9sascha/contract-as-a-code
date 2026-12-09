@@ -17,6 +17,7 @@ use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+const IMPACT: &str = "caac_impact";
 const LINT: &str = "caac_lint";
 const EVIDENCE_CHECK: &str = "caac_evidence_check";
 const GATE_CHECK: &str = "caac_gate_check";
@@ -128,6 +129,27 @@ impl LintRequest {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ImpactRequest {
+    root: Option<String>,
+    base: String,
+    head: Option<String>,
+    #[schemars(length(min = 1))]
+    bindings: Vec<String>,
+}
+
+impl ImpactRequest {
+    fn analyze(self) -> Result<caac::impact::Report, String> {
+        caac::impact::analyze(
+            path(self.root.as_deref().unwrap_or("."))?,
+            &self.base,
+            self.head.as_deref(),
+            &self.bindings,
+        )
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct EvidenceRequest {
     root: Option<String>,
     binding: String,
@@ -226,6 +248,10 @@ impl VerificationService {
                 ADMIT_CHECK,
                 "Check bounded admission and read an optional recovery journal.",
             ),
+            tool::<ImpactRequest>(
+                IMPACT,
+                "Map changed checkout paths to bound contract cases.",
+            ),
         ];
         Self {
             tool_catalog: RpcResult {
@@ -285,6 +311,7 @@ fn call_tool(params: CallToolRequestParams) -> Result<CallToolResult, RpcError> 
         LINT => run_tool(arguments, |request: LintRequest| {
             request.lint().map_err(str::to_owned)
         }),
+        IMPACT => run_tool(arguments, ImpactRequest::analyze),
         EVIDENCE_CHECK => run_tool(arguments, EvidenceRequest::check),
         GATE_CHECK => run_tool(arguments, GateRequest::check),
         ADMIT_CHECK => run_tool(arguments, AdmitRequest::check),

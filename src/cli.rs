@@ -1,4 +1,5 @@
 mod feature_map;
+mod impact;
 mod init;
 mod selection;
 
@@ -16,6 +17,7 @@ Core:
   gate      Evaluate the four independent acceptance gates
   admit     Check policy bounds, enter the recovery journal, or run an admitted command
   map       Render a self-contained HTML, Markdown, or JSON feature map
+  impact    Show which evidence bindings a Git change affects
   mcp       Serve read-only CAAC verification tools over stdio MCP";
 
 const HELP_ALL_HINT: &str =
@@ -89,6 +91,7 @@ where
         "evidence" => run_execution_evidence(rest),
         "gate" => run_acceptance_gate(rest),
         "init" => init::run(rest),
+        "impact" => impact::run(rest),
         "map" => feature_map::run(rest),
         "admit" => run_admission(rest),
         "check" | "lint" => run_check(command, rest),

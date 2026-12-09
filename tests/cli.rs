@@ -60,7 +60,9 @@ fn assert_code(value: &Value, expected: &str) {
     );
 }
 
-const CORE_COMMANDS: &[&str] = &["init", "lint", "evidence", "gate", "admit", "map", "mcp"];
+const CORE_COMMANDS: &[&str] = &[
+    "init", "lint", "evidence", "gate", "admit", "map", "impact", "mcp",
+];
 
 fn help_output(args: &[&str]) -> String {
     let output = caac().args(args).output().expect("run help");

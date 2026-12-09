@@ -10,7 +10,7 @@ const LOG_DIRECTORY: &str = "negative-control";
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Spec {
-    file: String,
+    pub(super) file: String,
     find: String,
     replace: String,
 }
