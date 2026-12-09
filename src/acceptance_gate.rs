@@ -324,7 +324,8 @@ impl Manifest {
                 "Select the exact execution receipt named in the acceptance record.",
             ));
         }
-        if checked.binding != binding
+        if checked.report.binding_mismatched()
+            || checked.binding != binding
             || checked.binding_sha256.as_deref() != Some(binding_sha256.as_str())
         {
             diagnostics.push(diagnostic(

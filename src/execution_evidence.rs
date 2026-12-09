@@ -1,8 +1,10 @@
 mod negative_control;
 
-use crate::{candidate::digest, checker, source_intake::read_regular};
+use crate::{
+    candidate::digest, checker, observation_compare::json_values_match, source_intake::read_regular,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
@@ -14,6 +16,8 @@ const CARGO_FORMAT: &str = "caac-cargo-evidence-v1";
 const COMMAND_FORMAT: &str = "caac-command-evidence-v1";
 const FILE_LIMIT: usize = 128 * 1024 * 1024;
 const OBSERVATION_PREFIX: &[u8] = b"CAAC_OBSERVATION ";
+const BINDING_MISMATCH: &str = "Receipt does not match the checkout's evidence binding";
+const BINDING_MISMATCH_CODE: &str = "evidence-binding-mismatch";
 
 pub enum Action {
     Run,
@@ -137,10 +141,17 @@ enum ObservationFormat {
     Json,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Observation {
-    expected: Value,
-    actual: Value,
+    expected: Box<RawValue>,
+    actual: Box<RawValue>,
+}
+
+impl Observation {
+    fn matches(&self, other: &Self) -> Result<bool, String> {
+        Ok(json_values_match(&self.expected, &other.expected)?
+            && json_values_match(&self.actual, &other.actual)?)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +279,10 @@ impl Report {
 
     pub(crate) fn test_passed(&self) -> bool {
         self.result == ResultKind::Passed
+    }
+
+    pub(crate) fn binding_mismatched(&self) -> bool {
+        self.code == Some(BINDING_MISMATCH_CODE)
     }
 
     fn not_run(reason: &str) -> Self {
@@ -640,7 +655,7 @@ pub(crate) fn read_binding(path: &Path) -> Result<(Binding, String), String> {
     Ok((binding, digest(&bytes)))
 }
 
-fn assess_test(test: &str, exit_status: Option<i32>, stdout: &[u8]) -> Result<ResultKind, String> {
+fn assess_test(test: &str, exit_status: i32, stdout: &[u8]) -> Result<ResultKind, String> {
     let lines: Vec<_> = stdout.split(|byte| *byte == b'\n').collect();
     let passed = format!("test {test} ... ok");
     let failed = format!("test {test} ... FAILED");
@@ -650,10 +665,10 @@ fn assess_test(test: &str, exit_status: Option<i32>, stdout: &[u8]) -> Result<Re
         .count()
         == 1
     {
-        if exit_status == Some(0) && lines.contains(&passed.as_bytes()) {
+        if exit_status == 0 && lines.contains(&passed.as_bytes()) {
             return Ok(ResultKind::Passed);
         }
-        if exit_status == Some(101) && lines.contains(&failed.as_bytes()) {
+        if exit_status == 101 && lines.contains(&failed.as_bytes()) {
             return Ok(ResultKind::Failed);
         }
     }
@@ -662,7 +677,7 @@ fn assess_test(test: &str, exit_status: Option<i32>, stdout: &[u8]) -> Result<Re
     ))
 }
 
-fn expected_observation(binding: &Binding) -> Result<Option<Value>, String> {
+fn expected_observation(binding: &Binding) -> Result<Option<Box<RawValue>>, String> {
     match binding.observation {
         None => Ok(None),
         Some(ObservationFormat::Json) => {
@@ -686,9 +701,10 @@ fn assess_run(
     exit_status: Option<i32>,
     stdout: &[u8],
 ) -> Result<(ResultKind, Option<Observation>), String> {
+    let exit_status = exit_status.ok_or("The test process terminated without an exit code.")?;
     let result = match runner {
         Runner::Cargo { test, .. } => assess_test(test, exit_status, stdout)?,
-        Runner::Command { .. } if exit_status == Some(0) => ResultKind::Passed,
+        Runner::Command { .. } if exit_status == 0 => ResultKind::Passed,
         Runner::Command { .. } => ResultKind::Failed,
     };
     let Some(expected) = expected_observation(binding)? else {
@@ -697,7 +713,7 @@ fn assess_run(
     let mut observations = stdout
         .split(|byte| *byte == b'\n')
         .filter_map(|line| line.strip_prefix(OBSERVATION_PREFIX));
-    let actual = match (observations.next(), observations.next()) {
+    let actual: Result<Box<RawValue>, String> = match (observations.next(), observations.next()) {
         (Some(line), None) => serde_json::from_slice(line)
             .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}")),
         _ => Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
@@ -709,7 +725,7 @@ fn assess_run(
         }
         Err(error) => return Err(error),
     };
-    let result = if expected == actual {
+    let result = if json_values_match(&expected, &actual)? {
         result
     } else {
         ResultKind::Failed
@@ -905,9 +921,14 @@ fn verify_test_logs(
     let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
     let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
     let (result, observation) = assess_run(binding, &runner, record.exit_status, &stdout)?;
+    let observation_matches = match (observation.as_ref(), recorded_observation) {
+        (Some(computed), Some(recorded)) => computed.matches(recorded)?,
+        (None, None) => true,
+        _ => false,
+    };
     if digest(&stdout) != record.stdout_sha256
         || digest(&stderr) != record.stderr_sha256
-        || observation.as_ref() != recorded_observation
+        || !observation_matches
     {
         return Err("Test logs do not match the recorded run".into());
     }
@@ -1013,28 +1034,28 @@ fn regular_revision(receipt: &Receipt, path: &str) -> Option<String> {
         .map(|revision| revision.sha256.clone())
 }
 
+fn matching_binding(receipt: &Receipt, root: &Path) -> Result<Option<Binding>, String> {
+    let (binding, sha256) = read_binding(&root.join(&receipt.binding_path))?;
+    let matches = binding == receipt.binding
+        && regular_revision(receipt, &receipt.binding_path).as_deref() == Some(sha256.as_str());
+    Ok(matches.then_some(binding))
+}
+
 pub(crate) fn check_receipt(
     root: &Path,
     binding_path: &str,
     out: &Path,
 ) -> Result<Option<CheckedReceipt>, CheckError> {
-    let (root, binding_file) = checkout_selection(root, binding_path, None)?;
+    let (root, _) = checkout_selection(root, binding_path, None)?;
     let Some((receipt, sha256)) = read_receipt(binding_path, out)? else {
         return Ok(None);
     };
     let mut report = report(&snapshot(&root, None, None)?, &receipt);
     report.verification_mode = Some(VerificationMode::ReceiptOnly);
     if !report.is_stale() {
-        let (binding, binding_sha256) = read_binding(&root.join(binding_file))?;
-        if (binding.negative_control.is_some() || receipt.binding.negative_control.is_some())
-            && (binding != receipt.binding
-                || regular_revision(&receipt, binding_path).as_deref() != Some(&binding_sha256))
-        {
-            return Err(CheckError::Input(
-                "Receipt does not match the checkout's negative control binding".into(),
-            ));
-        }
-        if let Some(control) = &receipt.negative_control {
+        if matching_binding(&receipt, &root)?.is_none() {
+            report.block(BINDING_MISMATCH_CODE, BINDING_MISMATCH);
+        } else if let Some(control) = &receipt.negative_control {
             control.verify_mutation(&receipt, &root)?;
         }
     }
@@ -1078,6 +1099,7 @@ pub struct CheckReport {
 
 pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
     match check_receipt(root, binding_path, out) {
+        Ok(Some(checked)) if checked.report.binding_mismatched() => Err(BINDING_MISMATCH.into()),
         Ok(Some(checked)) => Ok(CheckReport {
             binding: Some(checked.binding),
             report: checked.report,
@@ -1217,7 +1239,7 @@ pub fn execute_with_isolation(
     }
     match action {
         Action::Run => run_evidence(&root, binding_file, binding_path, out, &workspace),
-        Action::Check => reverify_evidence(&root, binding_file, binding_path, out, &workspace),
+        Action::Check => reverify_evidence(&root, binding_path, out, &workspace),
     }
 }
 
@@ -1333,7 +1355,6 @@ fn run_evidence(
 
 fn reverify_evidence(
     root: &Path,
-    binding_file: &Path,
     binding_path: &str,
     out: &Path,
     workspace: &Workspace,
@@ -1362,12 +1383,7 @@ fn reverify_evidence(
         return Ok(historical);
     }
 
-    let (binding, binding_sha256) = read_binding(&workspace.source().join(binding_file))?;
-    if binding != receipt.binding
-        || regular_revision(&receipt, binding_path).as_deref() != Some(&binding_sha256)
-    {
-        return Err("Receipt does not match the checkout's evidence binding".into());
-    }
+    let binding = matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?;
     if let Some(control) = &receipt.negative_control {
         control.verify_mutation(&receipt, &workspace.source())?;
     }
@@ -1394,7 +1410,7 @@ fn reverify_evidence(
     } else if !checked.is_stale() {
         if replay.test.as_ref().and_then(|test| test.exit_status) == Some(0)
             && let (Some(original), Some(replayed)) = (&receipt.observation, &replay.observation)
-            && original.actual != replayed.actual
+            && !json_values_match(&original.actual, &replayed.actual)?
         {
             checked.block(
                 "reverify-observation-mismatch",

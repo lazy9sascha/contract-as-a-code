@@ -16,7 +16,7 @@ jobs:
         with:
           toolchain: '1.100.1'
       - name: Install CAAC
-        run: cargo install --locked --git https://github.com/lazy9sascha/contract-as-a-code --rev 35395871fd6ca351b8811a1fbc34a7cf60175f8c caac
+        run: cargo install --locked --git https://github.com/lazy9sascha/contract-as-a-code --rev fff8f4f9ca15fb645a21011255d11237f9d21eee caac
       - name: Lint contract
         run: caac lint CONTRACT.md
       - name: Run starter evidence

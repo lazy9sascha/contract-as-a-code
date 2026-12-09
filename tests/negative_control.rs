@@ -76,6 +76,42 @@ fn isolated(fixture: &Fixture, action: &str, out: &Path) -> Output {
         .unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn signal_terminated_control_does_not_establish_a_regression() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = Fixture::new(temporary.path());
+    fs::write(
+        fixture.root.join("test_case.py"),
+        r#"import os
+import signal
+from calculator import total
+
+if total(19, 23) != 42:
+    os.kill(os.getpid(), signal.SIGKILL)
+print('CAAC_OBSERVATION {"status":"ok","total":42}')
+"#,
+    )
+    .unwrap();
+    bind(
+        &fixture,
+        control(SOURCE, "return left + right", "return left - right"),
+    );
+    let out = temporary.path().join("run");
+    let run = fixture.evidence("run", &out);
+    expect_exit(&run, 2);
+    let message = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        message.contains("did not complete the bound test"),
+        "{run:?}"
+    );
+    assert!(
+        message.contains("terminated without an exit code"),
+        "{run:?}"
+    );
+    assert!(!out.join("receipt.json").exists());
+}
+
 #[test]
 fn python_detects_the_mutation_and_replays_it_without_touching_the_checkout() {
     let temp = tempfile::tempdir().unwrap();
