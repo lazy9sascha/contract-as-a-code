@@ -4,7 +4,7 @@
   "links": {
     "feature_map": "feature-map.html",
     "github": "https://github.com/lazy9sascha/contract-as-a-code",
-    "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0",
+    "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0",
     "discussions": "https://github.com/lazy9sascha/contract-as-a-code/discussions",
     "license": "https://github.com/lazy9sascha/contract-as-a-code/blob/main/LICENSE"
   },
@@ -13,6 +13,7 @@
     "caac gate check": "Check syntax and binding, semantic review by someone other than the author, current evidence, and owner acceptance separately.",
     "caac admit exec": "Check owner-approved paths and scope. Record admission under the journal lock before launching the trusted command. Record child failure or signal as uncertain and block retry until reconciliation.",
     "caac map": "Render one contract to offline HTML, Markdown, or JSON.",
+    "caac impact": "Find evidence bindings affected by a Git change. [Contract impact guide](impact.md)",
     "caac mcp": ["caac_lint", "caac_evidence_check", "caac_gate_check", "caac_admit_check", "caac_impact"]
   },
   "workflow": [

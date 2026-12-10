@@ -30,6 +30,8 @@ behavior, clause IDs, and acceptance cases. Read it before changing any code.
 
 ## Quickstart
 
+For Apple Silicon macOS or x86-64 Linux with glibc, [download and verify a prebuilt release binary](docs/quickstart.md#download-a-prebuilt-binary).
+
 From this checkout, run the contract linter with Cargo.
 
 ```sh
@@ -43,8 +45,9 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 | Draft a contract | [Start with `caac init`](docs/init.md) or [replay the public itoa draft](examples/candidate/itoa/README.md). |
 | View clauses and verification status | [Render a report with `caac map`](docs/feature-map.md). |
 | Work with a coding agent | [Choose a CAAC skill or connect local MCP](docs/skill-workflows.md). |
-| Inspect evidence, acceptance, or admission from an MCP client | [Use the read-only verification tools](docs/skill-workflows.md#local-mcp-review). |
+| Inspect evidence, acceptance, admission, or impact from an MCP client | Use `caac_lint`, `caac_evidence_check`, `caac_gate_check`, `caac_admit_check`, and `caac_impact`. [Local MCP guide](docs/skill-workflows.md#local-mcp-review) |
 | Check a case against running code | [Run and check execution evidence](docs/execution-evidence.md). |
+| Find which cases to review after a Git change | [Compare a Git change with evidence bindings using `caac impact`](docs/impact.md). |
 | Check acceptance for a revision | [Use `caac gate check`](docs/acceptance-gate.md). |
 | Admit and recover a bounded action | [Use `caac admit`](docs/admission.md). |
 | Run a trusted command after admission | [Use `caac admit exec`](docs/admission.md#run-a-trusted-command). |
@@ -69,7 +72,8 @@ flowchart LR
 - **[0.12.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0).** Check revision-bound acceptance and record admission against owner-approved paths and scope. [Changes](CHANGELOG.md#0120)
 - **[0.13.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0).** Inspect verification results over local MCP and run a trusted command with `caac admit exec`. [Changes](CHANGELOG.md#0130)
 - **[0.14.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0).** Create a starter contract with `caac init` and view its verification status with `caac map`. [Changes](CHANGELOG.md#0140)
-- **[0.15.0 · Release preparation](docs/ROADMAP.md#0150-multilanguage-evidence-and-isolated-verification).** Run tests across languages, replay with an isolated environment, and check that tests detect a declared change. [Changes](CHANGELOG.md#0150)
+- **[0.15.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0).** Run tests across languages, replay with an isolated environment, and check that tests detect a declared change. [Changes](CHANGELOG.md#0150)
+- **[0.16.0 · Release preparation](docs/ROADMAP.md#0160-contract-impact-and-release-binaries).** Check Git changes against evidence bindings, use compact root help, and build native release binaries in CI. [Changes](CHANGELOG.md#0160)
 
 ## Run
 
