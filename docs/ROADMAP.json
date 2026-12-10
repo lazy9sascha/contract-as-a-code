@@ -65,13 +65,25 @@
     },
     "0.15.0": {
       "name": "Multilanguage evidence and isolated verification",
-      "status": "verified scope complete",
+      "status": "released",
+      "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0",
       "feature_map": {
         "command adapter": "Complete. The Python test verifies receipt freshness, observation comparison, gate checks, and the feature map.",
         "isolated execution and replay": "Use --zero-trust to require a clean checkout, isolate the test environment, and replay a recorded pass.",
         "negative control": "Complete. Run the declared change in a separate snapshot and block false-green-test when the test still passes.",
         "evidence reporting and starter": "Complete. Reports distinguish receipt checks from replays. The map counts verified cases, and the Python starter runs from a clean checkout."
       }
+    },
+    "0.16.0": {
+      "name": "Contract impact and release binaries",
+      "status": "verified scope complete",
+      "feature_map": {
+        "Contract impact": "`caac impact` reports direct and snapshot impact for selected evidence bindings. Tests verify working-tree and commit-pair comparisons and check that `caac_impact` returns the same report. [Contract impact guide](impact.md)",
+        "Root help": "Tests check that `caac --help` lists eight core commands. `caac --help-all` includes authoring, collection, and legacy commands.",
+        "Evidence integrity": "Tests reject mismatched receipts and interrupted negative controls. They compare large JSON integers exactly and run shared batch fixtures offline with the project's dependency pin. [Changes](../CHANGELOG.md#0160)",
+        "Release binaries": "The release workflow builds and smoke-tests archives for Apple Silicon macOS and x86-64 Linux with glibc. [Install a release binary](quickstart.md#download-a-prebuilt-binary)"
+      },
+      "publication_check": "After publishing the release, verify that the tag workflow attaches both tarballs and `SHA256SUMS.txt`. [Release workflow](../.github/workflows/release-binaries.yml)"
     },
     "1.0.0": {
       "name": "Core CLI and clean checkout replay",
@@ -82,7 +94,7 @@
       }
     }
   },
-  "backlog": { "caac impact": "Show which clauses, cases, and receipts a change affects." },
+  "backlog": {},
   "follow_up_for_1.0.0": [
     "Integrate caac admit exec into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal."
   ],
@@ -90,7 +102,8 @@
     ["map_and_initialize", "replay_in_multiple_languages"],
     ["replay_in_multiple_languages", "isolate_execution_and_replay"],
     ["isolate_execution_and_replay", "run_negative_control"],
-    ["run_negative_control", "replay_real_projects_from_clean_checkouts"]
+    ["run_negative_control", "find_cases_affected_by_git_change"],
+    ["find_cases_affected_by_git_change", "replay_real_projects_from_clean_checkouts"]
   ],
   "guide": "ROADMAP.md"
 }

@@ -17,7 +17,8 @@ publication: "review-required"
 | [0.12.0 Revision-bound acceptance and admission](#0120-revision-bound-acceptance-gate) | Check exact revision acceptance and record admission against owner-approved paths and scope. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0) |
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
 | [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
-| [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | Verified scope complete |
+| [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0) |
+| [0.16.0 Contract impact and release binaries](#0160-contract-impact-and-release-binaries) | See which evidence bindings a Git change affects. Use compact root help and install prebuilt release binaries on supported platforms. | Verified scope complete |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
@@ -145,6 +146,17 @@ flowchart LR
 | Negative control | Complete. Run the declared change in a separate snapshot and block `false-green-test` when the test still passes. [Negative controls](execution-evidence.md#check-that-a-test-detects-a-regression) |
 | Evidence reporting and starter | Complete. Reports distinguish receipt checks from replays. The map counts verified cases, and the Python starter runs from a clean checkout. |
 
+## 0.16.0 Contract impact and release binaries
+
+| Feature | Scope |
+| --- | --- |
+| Contract impact | `caac impact` reports direct and snapshot impact for selected evidence bindings. Tests verify working-tree and commit-pair comparisons and check that `caac_impact` returns the same report. [Contract impact guide](impact.md) |
+| Root help | Tests check that `caac --help` lists eight core commands. `caac --help-all` includes authoring, collection, and legacy commands. |
+| Evidence integrity | Tests reject mismatched receipts and interrupted negative controls. They compare large JSON integers exactly and run shared batch fixtures offline with the project's dependency pin. [Changes](../CHANGELOG.md#0160) |
+| Release binaries | The release workflow builds and smoke-tests archives for Apple Silicon macOS and x86-64 Linux with glibc. [Install a release binary](quickstart.md#download-a-prebuilt-binary) |
+
+After publishing the release, verify that the tag workflow attaches both tarballs and `SHA256SUMS.txt`. [Release workflow](../.github/workflows/release-binaries.yml)
+
 ## 1.0.0 Core CLI and clean checkout replay
 
 | Feature | Scope |
@@ -159,14 +171,13 @@ flowchart LR
     Map["0.14 · Map and initialize a contract"] --> Evidence["0.15 · Replay in multiple languages"]
     Evidence --> Isolation["0.15 · Isolate execution and replay"]
     Isolation --> Control["0.15 · Run a negative control"]
-    Control --> Replay["1.0 · Replay real projects from clean checkouts"]
+    Control --> Impact["0.16 · Find cases affected by a Git change"]
+    Impact --> Replay["1.0 · Replay real projects from clean checkouts"]
 ```
 
 ## Backlog
 
 Ticket IDs refer to files in `.dev/tickets/` in a development checkout. Assign individual items to a release during planning. Before writing general-purpose tooling, try a maintained library on a passing case and a failing case.
-
-`caac impact` remains in the backlog. It would show which clauses, cases, and receipts a change affects.
 
 ### Draft-generation follow-up
 
