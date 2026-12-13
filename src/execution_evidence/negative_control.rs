@@ -73,17 +73,24 @@ impl Status {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct Record {
+pub(crate) struct Record {
     pub(super) status: Status,
-    file: String,
+    pub(crate) file: String,
     mutated_sha256: String,
     #[serde(flatten)]
     test: TestRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    observation: Option<Observation>,
+    pub(crate) observation: Option<Observation>,
 }
 
 impl Record {
+    pub(crate) fn status_label(&self) -> &'static str {
+        match self.status {
+            Status::DetectedRegression => "detected-regression",
+            Status::FalseGreenTest => "false-green-test",
+        }
+    }
+
     pub(super) fn result(&self) -> ResultKind {
         match self.status {
             Status::DetectedRegression => ResultKind::Passed,

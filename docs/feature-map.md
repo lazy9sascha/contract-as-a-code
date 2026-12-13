@@ -35,6 +35,8 @@ Substitute paths to your recorded binding, run, and acceptance manifest. Repeat 
 
 Read the verified case count first. A clause with `current-pass` and `1/2 cases verified` has evidence for one case. Find that case under **Evidence** or **Gate**. Compare its input, expected result, and actual result. In HTML, open **Files and hashes** to locate the selected run.
 
+If the receipt includes a **Negative control**, compare the original result with the result from the changed copy. The map shows the changed file and any recorded observation. `detected-regression` means the test caught that change. `false-green-test` means both runs passed, so CAAC blocked the case.
+
 | JSON `check` | What the receipt shows |
 | --- | --- |
 | `json-observation` | CAAC compared `observation.expected` with `observation.actual`. A difference fails the check even when the process exits with code 0. |

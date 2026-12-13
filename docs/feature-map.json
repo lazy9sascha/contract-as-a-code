@@ -6,6 +6,11 @@
     "paths": ["evidence[]", "gates[].execution"],
     "cargo": ["test", "cargo_target", "test_file"],
     "command": ["program", "test_file"],
+    "negative_control": {
+      "fields": ["status", "file", "observation.actual"],
+      "detected-regression": "The test caught the change in the copy.",
+      "false-green-test": "Both runs passed, so CAAC blocked the case."
+    },
     "sharing": "The map omits command arguments. Review paths, inputs, and observed values before sharing.",
     "check": {
       "json-observation": "CAAC compared observation.expected with observation.actual. A difference fails the check even when the process exits with code 0.",

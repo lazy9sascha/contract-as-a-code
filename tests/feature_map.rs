@@ -211,6 +211,63 @@ fn command_maps_show_the_checked_observation_and_hide_arguments() {
 }
 
 #[test]
+fn command_maps_distinguish_mutated_results_from_the_passing_baseline() {
+    for (replacement, status, total, exit, clause_status) in [
+        (
+            "left + right + 1",
+            "detected-regression",
+            43,
+            0,
+            "current-pass",
+        ),
+        ("42", "false-green-test", 42, 1, "blocked"),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut fixture = command_basis::Fixture::new(temporary.path());
+        fixture.binding["negative_control"] = json!({
+            "file": command_basis::SOURCE,
+            "find": "left + right",
+            "replace": replacement
+        });
+        fs::write(
+            fixture.root.join(command_basis::BINDING),
+            serde_json::to_vec(&fixture.binding).unwrap(),
+        )
+        .unwrap();
+        let run = temporary.path().join("run");
+        let output = fixture.evidence("run", &run);
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let [canonical, markdown, html] = command_maps(&fixture, &run);
+        let map: Value = serde_json::from_str(&canonical).unwrap();
+        let clause = clause(&map, "PY-001");
+        assert_eq!(clause["status"], clause_status);
+        for record in [&clause["evidence"][0], &clause["gates"][0]["execution"]] {
+            assert_eq!(record["observation"]["actual"]["total"], 42);
+            let control = &record["negative_control"];
+            assert_eq!(control["status"], status);
+            assert_eq!(control["file"], command_basis::SOURCE);
+            assert_eq!(control["observation"]["actual"]["total"], total);
+        }
+        for (text, observed) in [
+            (&markdown, format!(r#""total": {total}"#)),
+            (&html, format!("&quot;total&quot;: {total}")),
+        ] {
+            for (label, value) in [
+                ("Negative control", status),
+                ("Mutated file", command_basis::SOURCE),
+                ("Mutated result", observed.as_str()),
+            ] {
+                assert!(
+                    text.lines()
+                        .any(|line| line.contains(label) && line.contains(value)),
+                    "Missing {label} {value} in {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn failed_observations_are_visible_and_escaped() {
     let temporary = tempfile::tempdir().unwrap();
     let fixture = command_basis::Fixture::new(temporary.path());

@@ -268,7 +268,7 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation_policy: Option<IsolationPolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    negative_control: Option<negative_control::Record>,
+    pub(crate) negative_control: Option<negative_control::Record>,
 }
 
 impl Report {

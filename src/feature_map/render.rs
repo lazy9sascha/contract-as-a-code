@@ -136,6 +136,13 @@ fn execution_fields(execution: Option<&Execution>) -> Vec<(&'static str, &str)> 
             fields.push(("Actual", actual));
         }
     }
+    if let Some(control) = &report.negative_control {
+        fields.push(("Negative control", control.status_label()));
+        fields.push(("Mutated file", &control.file));
+        if let Some(observation) = &control.observation {
+            fields.push(("Mutated result", observation.actual.get()));
+        }
+    }
     if let Some(reason) = report.reason.as_deref() {
         fields.push(("Reason", reason));
     }
