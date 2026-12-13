@@ -70,7 +70,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         println!("Selected {test} for pytest. No tests ran.");
         println!(concat!(
             "Verification requires pytest exit status 0 and at least one passing test in this file.\n",
-            "In the project root, review the command and resolve the OPEN decision with the owner.\n",
+            "Review the command and confirm pytest imports the intended project code.\n",
+            "In the project root, resolve the OPEN decision with the owner.\n",
             "Replace the OPEN line with the decision. Keep the clause and case in sync with caac-evidence.example.json.\n",
             "Commit both files. With a clean checkout and pytest available to python3, run caac verify.\n",
             "It runs the command twice and writes a fresh run and HTML map outside the checkout."

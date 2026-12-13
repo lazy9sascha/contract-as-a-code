@@ -18,12 +18,14 @@ Omit `--test-file` if Git tracks one eligible test file. With several files, cho
 
 CAAC lists up to 4,096 tracked Python paths. It selects regular `test_*.py` or `*_test.py` files without symbolic links or hidden components. Paths can contain letters, numbers, periods, underscores, spaces, slashes and hyphens. A path cannot start with a hyphen.
 
-CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to the first `test_*` function or method and its first direct assertion, if present. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
+CAAC rejects populated Git submodules before writing either file. Verification cannot capture their contents. Use a separate checkout with uninitialized submodules if the test can run without them.
+
+CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to a possible test and its first direct assertion, if present. CAAC looks for module-level `test_*` functions and `test_*` methods in `Test*` classes without a declared `__init__` or `__new__`. Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
 
 1. Inspect the test, its assertions and the command in `caac-evidence.example.json`.
 2. Confirm the intended behavior with the owner. Replace the `OPEN:` line with the decision.
 3. Update the binding if you change the clause or case. Keep their text identical in both files.
-4. Make pytest and the project dependencies available to `python3`. For tracked Python sources under `src/`, the binding adds `-o pythonpath=src`. This overrides the [pytest import path](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) for this command and requires pytest 7 or later. Adjust the binding if the project needs other paths.
+4. Make pytest and the project dependencies available to `python3`. CAAC keeps the project's import settings. Check that the test imports the intended checkout code. If the project needs `src/` on its import path, configure [pytest's pythonpath](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) in the project with pytest 7 or later. Adding `src/` can hide a module of the same name at the checkout root.
 5. Lint the draft. Commit the two files and verify from a clean checkout.
 
 ```sh

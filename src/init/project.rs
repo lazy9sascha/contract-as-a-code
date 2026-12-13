@@ -1,6 +1,11 @@
 use super::{CONTRACT_FILE, Draft, EVIDENCE_FILE, render, validate};
-use crate::{checkout::git, execution_evidence::path_inside, output, source_intake};
+use crate::{
+    checkout::git,
+    execution_evidence::{check_submodules, path_inside},
+    output, source_intake,
+};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -52,14 +57,31 @@ fn review_decision(root: &Path, test: &str) -> Result<String, String> {
     let files = source_intake::capture_sources(&[root.join(test)])?;
     let baseline = source_intake::make_baseline("init", root, files);
     let analysis = &baseline.files[0].analysis;
+    let excluded_scopes = analysis
+        .observations
+        .iter()
+        .filter(|item| item.kind == "declaration")
+        .filter_map(
+            |item| match (item.enclosing_scope.as_slice(), item.name.as_deref()?) {
+                ([], function) => Some(function),
+                ([class], "__init__" | "__new__") => Some(class.as_str()),
+                _ => None,
+            },
+        )
+        .collect::<BTreeSet<_>>();
     let mut items = analysis.observations.iter();
     let Some((declaration, name)) = items.find_map(|item| {
         let name = item.name.as_ref()?;
-        (item.kind == "declaration" && item.enclosing_scope.len() <= 1 && name.starts_with("test_"))
+        let eligible = match item.enclosing_scope.as_slice() {
+            [] => true,
+            [class] => class.starts_with("Test") && !excluded_scopes.contains(class.as_str()),
+            _ => false,
+        };
+        (item.kind == "declaration" && eligible && name.starts_with("test_"))
             .then_some((item, name))
     }) else {
         return Err(format!(
-            "Select a file with a test_* function or method. No declaration found in {test} ({}).",
+            "Select a file with a module-level test_* function or a test_* method on a Test* class. No eligible declaration found in {test} ({}).",
             analysis.status
         ));
     };
@@ -73,7 +95,7 @@ fn review_decision(root: &Path, test: &str) -> Result<String, String> {
         None => ("declaration", declaration.start_line),
     };
     Ok(format!(
-        "Review the {kind} in `{name}` at `{test}:{line}`. Which behavior does this test protect, and does the case check it?"
+        "Review the {kind} in `{name}` at `{test}:{line}`. Does pytest collect this test, and which behavior does it protect?"
     ))
 }
 
@@ -123,9 +145,14 @@ pub fn from_project(
     let binding_path = root.join(EVIDENCE_FILE);
     output::require_absent(&contract_path)?;
     output::require_absent(&binding_path)?;
-    let index = git(&root, &["ls-files", "--stage", "-z", "--", "*.py"])?;
+    let index = git(&root, &["ls-files", "--stage", "-z"])?;
+    check_submodules(&root, &index)?;
     let mut paths = Vec::new();
-    for (i, entry) in index.split_terminator('\0').enumerate() {
+    for (i, entry) in index
+        .split_terminator('\0')
+        .filter(|entry| entry.ends_with(".py"))
+        .enumerate()
+    {
         if i >= MAX_PATHS {
             return Err(format!(
                 "Project exceeds the limit of {MAX_PATHS} tracked Python paths"
@@ -140,20 +167,6 @@ pub fn from_project(
         }
     }
     let test = select_test(&paths, requested)?;
-    let mut command = vec![
-        "python3",
-        "-B",
-        "-c",
-        include_str!("pytest_runner.py"),
-        "-q",
-    ];
-    if paths
-        .iter()
-        .any(|path| path.starts_with("src/") && is_source(path))
-    {
-        command.extend(["-o", "pythonpath=src"]);
-    }
-    command.push(test);
     let draft = Draft {
         scope: &review_scope(&paths),
         terms: "A pass is a successful test call. Skips, expected failures and unexpected passes do not count.",
@@ -165,7 +178,14 @@ pub fn from_project(
         expected: "Pytest exits with status 0 and at least one test passes",
         decision: &review_decision(&root, test)?,
         test_file: test,
-        command: &command,
+        command: &[
+            "python3",
+            "-B",
+            "-c",
+            include_str!("pytest_runner.py"),
+            "-q",
+            test,
+        ],
         observe_json: false,
     };
     let (contract, evidence) = render(title, prefix, draft)?;

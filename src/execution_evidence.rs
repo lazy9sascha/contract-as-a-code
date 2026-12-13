@@ -513,6 +513,17 @@ fn index_gitlinks(
 ) -> Result<BTreeMap<String, String>, String> {
     let data = git(root, &["ls-files", "--stage", "-z"], isolation)?;
     let data = std::str::from_utf8(&data).map_err(|_| "Evidence paths must use UTF-8")?;
+    parse_gitlinks(data)
+}
+
+pub(crate) fn check_submodules(root: &Path, index: &str) -> Result<(), String> {
+    for (name, commit) in parse_gitlinks(index)? {
+        capture_gitlink(&root.join(&name), None, &name, &commit)?;
+    }
+    Ok(())
+}
+
+fn parse_gitlinks(data: &str) -> Result<BTreeMap<String, String>, String> {
     let mut links = BTreeMap::new();
     for entry in data.split_terminator('\0') {
         let (metadata, name) = entry.split_once('\t').ok_or("Invalid Git index entry")?;

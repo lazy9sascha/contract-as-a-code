@@ -410,6 +410,57 @@ fn project_init(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn draft_ignores_nested_functions_and_non_test_classes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    let test = root.join("tests/test_sum.py");
+    let helpers = "class Helper:\n    def test_hidden(self): assert False\n\n\
+                   class TestWithInit:\n    def __init__(self): pass\n    def test_skipped(self): pass\n\n\
+                   def TestFactory():\n    def test_nested(): pass\n";
+    fs::write(&test, helpers).unwrap();
+    rejected(project_init(root, &[]));
+    assert!(!root.join("CONTRACT.md").exists());
+    fs::write(
+        test,
+        format!("{helpers}\ndef test_real():\n    assert True\n"),
+    )
+    .unwrap();
+    checked(project_init(root, &[]));
+    let contract = fs::read_to_string(root.join("CONTRACT.md")).unwrap();
+    assert!(
+        contract.contains("`test_real` at `tests/test_sum.py:12`"),
+        "{contract}"
+    );
+}
+
+#[test]
+fn populated_submodules_block_the_draft_before_writing_either_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,vendor",
+        ],
+    );
+    let vendor = root.join("vendor");
+    fs::create_dir(&vendor).unwrap();
+    fs::write(vendor.join("file"), "present").unwrap();
+    let result = project_init(root, &[]);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("populated Git submodule: vendor"));
+    rejected(result);
+    assert!(!root.join("CONTRACT.md").exists());
+    assert!(!root.join("caac-evidence.example.json").exists());
+    fs::remove_file(vendor.join("file")).unwrap();
+    checked(project_init(root, &[]));
+}
+
+#[test]
 fn tracked_python_test_binds_to_a_draft_without_execution() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -545,7 +596,7 @@ def main(args, plugins):
 }
 
 #[test]
-fn src_layout_adds_the_tracked_source_directory_to_pytest() {
+fn src_layout_lists_the_tracked_source_without_changing_the_pytest_path() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     python_project(root);
@@ -563,8 +614,6 @@ fn src_layout_adds_the_tracked_source_directory_to_pytest() {
             "-c",
             include_str!("../src/init/pytest_runner.py"),
             "-q",
-            "-o",
-            "pythonpath=src",
             "tests/test_sum.py"
         ])
     );
@@ -679,4 +728,37 @@ fn existing_project_outputs_are_never_replaced() {
     }
     assert!(!root.join("CONTRACT.md").exists());
     assert!(!root.join("caac-evidence.example.json").exists());
+}
+
+#[test]
+fn a_duplicate_src_module_preserves_the_root_and_configured_import_order() {
+    for configured in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        python_project(root);
+        fs::create_dir(root.join("src")).unwrap();
+        fs::copy(root.join("calculator.py"), root.join("src/calculator.py")).unwrap();
+        fs::write(root.join("calculator.py"), "def add(a, b): return 0\n").unwrap();
+        if configured {
+            fs::create_dir(root.join("lib")).unwrap();
+            fs::rename(root.join("calculator.py"), root.join("lib/calculator.py")).unwrap();
+            fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = lib\n").unwrap();
+        }
+        git(root, &["add", "."]);
+        checked(project_init(root, &[]));
+        let binding: Value =
+            serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            binding["command"],
+            json!([
+                "python3",
+                "-B",
+                "-c",
+                include_str!("../src/init/pytest_runner.py"),
+                "-q",
+                "tests/test_sum.py"
+            ])
+        );
+    }
 }
