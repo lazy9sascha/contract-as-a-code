@@ -20,6 +20,7 @@
     "install": "cargo install --locked --path .",
     "existing_project": "caac init --from-project . --title \"Calculator\" --test-file tests/test_sum.py",
     "pytest": "Require exit 0 and at least one ordinary pass in the selected file.",
+    "review": "Resolve the open question with the owner. Update the binding if the clause or case changes. Commit both files.",
     "after_review_and_commit": "caac verify"
   },
   "lint": {

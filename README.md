@@ -37,8 +37,10 @@ caac init --from-project . --title "Calculator" --test-file tests/test_sum.py
 Review the generated clause and the command in `caac-evidence.example.json`.
 The draft requires pytest to exit successfully with at least one passing
 test in the selected file. Skipped tests do not count. Resolve the
-`OPEN:` question with the owner, update the matching binding, and commit
-both files. Run **`caac verify`** in the clean checkout with pytest and project
+`OPEN:` question with the owner. Update the binding if you change the
+clause or case. Commit both files.
+
+Run **`caac verify`** in the clean checkout with pytest and project
 dependencies available to `python3`. It runs and replays the trusted command,
 then prints the path to an HTML report. [Guide and limits](docs/init.md)
 
