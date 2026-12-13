@@ -17,7 +17,7 @@
   },
   "workflow": [
     ["download", "verify"], ["verify", "scratch"], ["build", "scratch"],
-    ["build", "demo"], ["demo", "init"], ["init", "replay"], ["replay", "map"],
+    ["build", "demo"], ["verify", "demo"], ["demo", "init"], ["init", "replay"], ["replay", "map"],
     ["scratch", "inspect"], ["inspect", "check"], ["check", "fix"],
     ["fix", "check"], ["check", "review"]
   ]

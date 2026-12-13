@@ -6,8 +6,13 @@
 
 ### Feature map
 
+- **Demo.** Run `caac demo` to see why a test that sends only `ping` misses a broken echo function. A second input, `pong`, exposes the bug. [Quickstart](docs/quickstart.md)
+- **Existing Python projects.** Use `caac init --from-project` to draft a contract and binding for a tracked pytest file. The generated runner requires pytest to exit successfully and at least one test in that file to pass. [Init guide](docs/init.md)
+- **Case verification.** Run `caac verify` to execute and replay one trusted case from a clean checkout. It saves an HTML map on success. By default, CAAC runs without a mutation. If the binding declares a `negative_control`, CAAC applies that change in a separate copy. [Verify one case](docs/quickstart.md#verify-one-case)
+- **Pytest negative controls.** Generated pytest bindings set `require_test_failure` to `true`. A negative control detects a regression only if a test call in the selected file fails. Collection errors, setup errors and skips alone do not qualify.
+- **Feature map.** See the case input, expected result and any observed value. For a negative control, the map shows the changed file, the verdict and any recorded result from the mutated copy. [Read the map](docs/feature-map.md#trace-a-pass)
 - **Contract impact.** Use the native Rust `caac impact` command to find evidence bindings affected by a Git change. Choose JSON or Markdown with a Mermaid summary. The fifth local MCP tool, `caac_impact`, returns the same report. [Contract impact guide](docs/impact.md)
-- **Root help.** The two-tier layout reduced `caac --help` from 43 lines to 12. The new `impact` entry brings the release output to 13 lines. Use `caac --help-all` for the full command list.
+- **Root help.** Use `caac --help` for core commands and `caac --help-all` for the full command list.
 - **Prebuilt release binaries.** The release workflow builds and smoke-tests tarballs for Apple Silicon macOS and x86-64 Linux with glibc. On a version tag push, it attaches both tarballs and `SHA256SUMS.txt` to the existing GitHub release for that tag. [Release workflow](.github/workflows/release-binaries.yml) · [Install a release binary](docs/quickstart.md#download-a-prebuilt-binary)
 - **Evidence binding.** Check the receipt against the selected binding even when the binding has no negative control.
 - **Interrupted negative controls.** Report a test process terminated by a signal as an execution error.
@@ -19,6 +24,11 @@
 
 ```mermaid
 flowchart LR
+    Demo["See a test miss a bug"] --> Draft["Select a tracked pytest file"]
+    Draft --> Commit["Review and commit the contract and binding"]
+    Commit --> Verify["Run and replay the case"]
+    Verify -->|Pass| Map["Inspect the case and any negative control"]
+    Verify -->|Blocked| Logs["Review the diagnostics and logs"]
     Base["Select a Git base and evidence bindings"] --> Impact["Report the impact on each binding"]
     Impact --> Review["Review the affected cases"]
     Review --> Replay["Replay selected cases to refresh evidence"]

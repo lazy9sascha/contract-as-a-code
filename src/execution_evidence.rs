@@ -47,6 +47,8 @@ pub(crate) struct Binding {
         skip_serializing_if = "Option::is_none"
     )]
     command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    require_test_failure: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observation: Option<ObservationFormat>,
     #[serde(
@@ -110,6 +112,9 @@ impl Binding {
                 return Err("Provide an executable and arguments without NUL bytes".into());
             }
             return Ok(Runner::Command { program, args });
+        }
+        if self.require_test_failure {
+            return Err("Use require_test_failure only with target command".into());
         }
         if self.command.is_some() {
             return Err("Use target command for a command argument list".into());
@@ -716,9 +721,16 @@ fn expected_observation(binding: &Binding) -> Result<Option<Box<RawValue>>, Stri
     }
 }
 
+#[derive(Clone, Copy)]
+enum Trial {
+    Baseline,
+    NegativeControl,
+}
+
 fn assess_run(
     binding: &Binding,
     runner: &Runner<'_>,
+    trial: Trial,
     exit_status: Option<i32>,
     stdout: &[u8],
 ) -> Result<(ResultKind, Option<Observation>), String> {
@@ -728,6 +740,15 @@ fn assess_run(
         Runner::Command { .. } if exit_status == 0 => ResultKind::Passed,
         Runner::Command { .. } => ResultKind::Failed,
     };
+    if matches!(trial, Trial::NegativeControl) && binding.require_test_failure {
+        let reported = stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| *line == b"CAAC_TEST_FAILED")
+            .count();
+        if !matches!((exit_status, reported), (0, 0) | (1, 1)) {
+            return Err("Negative control needs a completed test call. Check collection, setup, and skipped tests.".into());
+        }
+    }
     let Some(expected) = expected_observation(binding)? else {
         return Ok((result, None));
     };
@@ -807,6 +828,7 @@ fn run_test(
     private: &Path,
     out: &Path,
     receipt: &mut Receipt,
+    trial: Trial,
 ) -> Result<ResultKind, String> {
     let binding = &receipt.binding;
     let contract =
@@ -862,7 +884,8 @@ fn run_test(
         stderr_sha256: digest(&test.stderr),
         exit_status: test.status.code(),
     });
-    let (result, observation) = assess_run(binding, &runner, test.status.code(), &test.stdout)?;
+    let (result, observation) =
+        assess_run(binding, &runner, trial, test.status.code(), &test.stdout)?;
     receipt.observation = observation;
     Ok(result)
 }
@@ -934,6 +957,7 @@ fn verify_test_logs(
     out: &Path,
     record: &TestRecord,
     recorded_observation: Option<&Observation>,
+    trial: Trial,
 ) -> Result<ResultKind, String> {
     let runner = binding.runner()?;
     if matches!(runner, Runner::Cargo { .. }) && record.executable_sha256.is_none() {
@@ -941,7 +965,7 @@ fn verify_test_logs(
     }
     let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
     let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
-    let (result, observation) = assess_run(binding, &runner, record.exit_status, &stdout)?;
+    let (result, observation) = assess_run(binding, &runner, trial, record.exit_status, &stdout)?;
     let observation_matches = match (observation.as_ref(), recorded_observation) {
         (Some(computed), Some(recorded)) => computed.matches(recorded)?,
         (None, None) => true,
@@ -967,8 +991,13 @@ fn verify_receipt(out: &Path, receipt: &Receipt) -> Result<(), String> {
     }
     if matches!(receipt.result, ResultKind::Passed | ResultKind::Failed) {
         let record = receipt.test.as_ref().ok_or("Receipt has no test record")?;
-        let baseline =
-            verify_test_logs(&receipt.binding, out, record, receipt.observation.as_ref())?;
+        let baseline = verify_test_logs(
+            &receipt.binding,
+            out,
+            record,
+            receipt.observation.as_ref(),
+            Trial::Baseline,
+        )?;
         let result = match (&receipt.negative_control, baseline) {
             (Some(control), ResultKind::Passed) => {
                 control.verify(receipt, out)?;
@@ -1319,8 +1348,14 @@ fn prepare_receipt(
     })
 }
 
-fn execute_receipt(workspace: &Workspace, out: &Path, receipt: &mut Receipt) {
-    receipt.result = match run_test(&workspace.source(), &workspace.private_root, out, receipt) {
+fn execute_receipt(workspace: &Workspace, out: &Path, receipt: &mut Receipt, trial: Trial) {
+    receipt.result = match run_test(
+        &workspace.source(),
+        &workspace.private_root,
+        out,
+        receipt,
+        trial,
+    ) {
         Ok(result) => result,
         Err(error) => {
             receipt.reason = Some(error);
@@ -1357,7 +1392,7 @@ fn run_evidence(
         return Ok(dirty_checkout());
     }
     fs::create_dir(&out).map_err(|error| error.to_string())?;
-    execute_receipt(workspace, &out, &mut receipt);
+    execute_receipt(workspace, &out, &mut receipt, Trial::Baseline);
     if receipt.result == ResultKind::Passed
         && let Some(control) = control
     {
@@ -1421,7 +1456,7 @@ fn reverify_evidence(
     }
     let replay_logs = workspace.private_root.join("replay");
     fs::create_dir(&replay_logs).map_err(|error| error.to_string())?;
-    execute_receipt(workspace, &replay_logs, &mut replay);
+    execute_receipt(workspace, &replay_logs, &mut replay, Trial::Baseline);
     let replayed_control = if replay.result == ResultKind::Passed {
         control.map(|control| control.run(&replay_logs)).transpose()
     } else {

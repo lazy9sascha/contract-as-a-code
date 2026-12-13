@@ -85,6 +85,9 @@ fn demonstrate() -> DemoResult {
     );
     temp.close()?;
     println!(
+        "If you used cargo run, install CAAC from its checkout with `cargo install --locked --path .`."
+    );
+    println!(
         r#"In your Python project's Git root, try `caac init --from-project . --title "My project"`."#
     );
     Ok(())

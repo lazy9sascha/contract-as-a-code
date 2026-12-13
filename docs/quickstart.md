@@ -57,7 +57,7 @@ In that directory, verify the downloaded archive before you extract and run it.
 )
 ```
 
-Run `./caac --help` to see the commands in that release. To run the binary
+Run `./caac demo` with Python 3 and Git available. To run the binary
 from another directory, use its absolute path or add its directory to `PATH`.
 
 ## Verify one case
@@ -149,6 +149,7 @@ findings. Fix them. Repeat.
 flowchart LR
     Download[Download archive and checksums] --> Verify[Verify and extract]
     Build[Install from source] --> Demo[Run caac demo]
+    Verify --> Demo
     Demo --> Init[Select a test and review the draft]
     Init --> Replay[Commit and run caac verify]
     Replay --> Map[Read the case report]

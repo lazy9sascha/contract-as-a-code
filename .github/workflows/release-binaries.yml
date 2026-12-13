@@ -39,6 +39,7 @@ jobs:
           tar -czf "dist/$archive" -C "target/$TARGET/release" caac
           tar -xzf "dist/$archive" -C "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke/caac" --help
+          "$RUNNER_TEMP/smoke/caac" demo
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: caac-${{ matrix.target }}

@@ -32,6 +32,11 @@ fn validate(title: &str, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
+enum TestCheck {
+    JsonObservation,
+    PytestCall,
+}
+
 struct Draft<'a> {
     scope: &'a str,
     terms: &'a str,
@@ -42,7 +47,7 @@ struct Draft<'a> {
     decision: &'a str,
     test_file: &'a str,
     command: &'a [&'a str],
-    observe_json: bool,
+    check: TestCheck,
 }
 
 fn render(title: &str, prefix: &str, draft: Draft<'_>) -> Result<(String, String), String> {
@@ -58,7 +63,7 @@ fn render(title: &str, prefix: &str, draft: Draft<'_>) -> Result<(String, String
         decision,
         test_file,
         command,
-        observe_json,
+        check,
     } = draft;
     let contract = format!(
         "# {title}\n\nRevision: draft-1. Status: draft. Owner acceptance: pending.\n\n\
@@ -80,8 +85,9 @@ fn render(title: &str, prefix: &str, draft: Draft<'_>) -> Result<(String, String
         "target": "command",
         "command": command
     });
-    if observe_json {
-        binding["observation"] = json!("json");
+    match check {
+        TestCheck::JsonObservation => binding["observation"] = json!("json"),
+        TestCheck::PytestCall => binding["require_test_failure"] = json!(true),
     }
     let evidence =
         serde_json::to_string_pretty(&binding).map_err(|error| error.to_string())? + "\n";
@@ -105,7 +111,7 @@ pub fn create(
         decision: "Which project behavior replaces the starter example?",
         test_file: STARTER_TEST,
         command: &["python3", "-B", STARTER_TEST, REQUEST],
-        observe_json: true,
+        check: TestCheck::JsonObservation,
     };
     let (contract, evidence) = render(title, prefix, draft)?;
     let mut files = vec![

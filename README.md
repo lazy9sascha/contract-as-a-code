@@ -6,11 +6,12 @@
 CAAC connects a software requirement to a test. It checks whether a previous
 result still applies after a change and whether the test catches a specific bug.
 
-An echo function always returns `ping`. A test that sends only `ping` still passes. CAAC shows what happens when you try `pong`.
+An echo function should return its input. Change it to always return `ping`. The `ping` test still passes. Try `pong` to expose the bug.
 
 ## Quickstart
 
-From the CAAC checkout, run the demo with Rust, Git, and Python 3 on your path.
+With Git and Python 3, [verify and extract a release binary](docs/quickstart.md#download-a-prebuilt-binary) and run `./caac demo`.
+To build from source, run this command in the CAAC checkout with Rust installed.
 
 ```sh
 cargo run --locked -- demo
@@ -23,12 +24,11 @@ passes for `ping`. CAAC repeats the change in a private copy and flags
 its temporary repository.
 
 To use `caac` in another project, run `cargo install --locked --path .`
-from this checkout. Include Cargo's bin directory in your path. The commands
-on this branch require a build that lists `demo` and `verify` in `caac --help`.
+from this checkout. Include [Cargo's bin directory](docs/quickstart.md#install-the-cli-for-use-outside-this-checkout) in your path.
 
 ### Try an existing Python project
 
-From a Git checkout with a tracked pytest file, select the file you want to check.
+From your Git checkout root, replace the example path with a tracked pytest file.
 
 ```sh
 caac init --from-project . --title "Calculator" --test-file tests/test_sum.py
@@ -42,7 +42,10 @@ clause or case. Commit both files.
 
 Run **`caac verify`** in the clean checkout with pytest and project
 dependencies available to `python3`. It runs and replays the trusted command,
-then prints the path to an HTML report. [Guide and limits](docs/init.md)
+then prints the path to an HTML report. To repeat the demo's mutation check,
+add a [negative control](docs/execution-evidence.md#check-that-a-test-detects-a-regression)
+to the binding before committing. By default, verification makes no mutations.
+[Guide and limits](docs/init.md)
 
 [Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
 
@@ -102,7 +105,7 @@ flowchart LR
 - **[0.13.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0).** Inspect verification results over local MCP and run a trusted command with `caac admit exec`. [Changes](CHANGELOG.md#0130)
 - **[0.14.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0).** Create a starter contract with `caac init` and view its verification status with `caac map`. [Changes](CHANGELOG.md#0140)
 - **[0.15.0 · Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0).** Run tests across languages, replay with an isolated environment, and check that tests detect a declared change. [Changes](CHANGELOG.md#0150)
-- **[0.16.0 · Release preparation](docs/ROADMAP.md#0160-contract-impact-and-release-binaries).** Check Git changes against evidence bindings, use compact root help, and build native release binaries in CI. [Changes](CHANGELOG.md#0160)
+- **[0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0).** Try the echo demo, select a tracked pytest file, verify a case and inspect Git changes with `caac impact`. [Changes](CHANGELOG.md#0160)
 
 ## Run
 

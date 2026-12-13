@@ -4,9 +4,35 @@
 
 Does your test catch a broken implementation? CAAC links a requirement to a test and checks what happens when you change the code.
 
-A function should echo any input. Change it to always return ping. The ping test still passes. Try pong to expose the bug.
+An echo function should return its input. The demo changes a copy to always return `ping`. Which input exposes the bug?
 
-[See a verified case](feature-map.html#BATCH-006) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.16.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
+| Input | Original | Broken copy | Result |
+| --- | --- | --- | --- |
+| `ping` | `ping` | `ping` | Both versions pass. CAAC flags the missed bug as `false-green-test`. |
+| `pong` | `pong` | `ping` | The test catches the bug. CAAC reports `detected-regression`. |
+
+[Try the demo](#try-the-echo-demo) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [Download v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
+
+## Try the echo demo
+
+Both options require Git and Python 3. The demo creates and removes its own test repository.
+
+### Use a prebuilt binary
+
+On Apple Silicon macOS or x86-64 Linux with glibc, [download v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0).
+[Verify the archive before extraction](quickstart.md#download-a-prebuilt-binary).
+In the directory with the extracted binary, run `./caac demo`.
+
+### Build from source with Rust
+
+```sh
+git clone https://github.com/lazy9sascha/contract-as-a-code.git
+cd contract-as-a-code
+cargo run --locked -- demo
+```
+
+`cargo run` runs the demo without installing `caac`.
+To use `caac` in your own project, [install the CLI from source](quickstart.md#install-the-cli-for-use-outside-this-checkout), then [verify one case](quickstart.md#verify-one-case).
 
 ## Feature map
 
@@ -32,19 +58,11 @@ flowchart LR
     Admit --> Map["Map &amp; MCP"]
 ```
 
-Use Git, Rust and Python 3. Run the following commands in a directory where you can clone CAAC.
-
-```sh
-git clone https://github.com/lazy9sascha/contract-as-a-code.git
-cd contract-as-a-code
-cargo run --locked -- demo
-```
-
-Look for `false-green-test` with ping, then `detected-regression` with pong. [Verify your own case](quickstart.md)
-
 ## Recorded batch run
 
-The [published feature map](feature-map.html) uses `examples/batch-division.md` with an added binding at commit `86be0b4498194e5daea8aedee294dd3b18b372d7`. CAAC ran `batch_006_continues_after_zero_divisor`. Only BATCH-006 has a binding. The run passed and the example acceptance manifest passed all four gates. The map shows 1 current pass and 18 unverified clauses in the captured checkout.
+The [saved BATCH-006 report](feature-map.html#BATCH-006) checks a saved receipt without rerunning the test. It shows the expected result only.
+
+This separate batch division example uses `examples/batch-division.md` with an added binding at commit `86be0b4498194e5daea8aedee294dd3b18b372d7`. CAAC ran `batch_006_continues_after_zero_divisor`. Only BATCH-006 has a binding. The run passed and the example acceptance manifest passed all four gates. The map shows 1 current pass and 18 unverified clauses in the captured checkout.
 
 ```sh
 caac map --root checkout --contract examples/batch-division.md \

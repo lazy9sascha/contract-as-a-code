@@ -3,6 +3,9 @@
   "description": "Does your test catch a broken implementation? CAAC links a requirement to a test and checks what happens when you change the code.",
   "links": {
     "feature_map": "feature-map.html#BATCH-006",
+    "verify_archive": "quickstart.md#download-a-prebuilt-binary",
+    "install_from_source": "quickstart.md#install-the-cli-for-use-outside-this-checkout",
+    "verify_case": "quickstart.md#verify-one-case",
     "github": "https://github.com/lazy9sascha/contract-as-a-code",
     "release": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0",
     "discussions": "https://github.com/lazy9sascha/contract-as-a-code/discussions",
@@ -25,13 +28,27 @@
     ["gate", "admit"],
     ["admit", "map-and-mcp"]
   ],
-  "echo": "A function should echo any input. Change it to always return ping. The ping test still passes. Try pong to expose the bug.",
+  "echo": "An echo function should return its input. The demo changes a copy to always return ping. Which input exposes the bug?",
+  "echo_results": [
+    {"input": "ping", "original": "ping", "broken_copy": "ping", "result": "false-green-test"},
+    {"input": "pong", "original": "pong", "broken_copy": "ping", "result": "detected-regression"}
+  ],
+  "prerequisites": ["Git", "Python 3"],
+  "prebuilt": {
+    "version": "v0.16.0",
+    "platforms": ["Apple Silicon macOS", "x86-64 Linux with glibc"],
+    "instructions": "Verify the archive before extraction. Run the command in the directory with the extracted binary.",
+    "command": "./caac demo"
+  },
+  "source": "Build with Rust. cargo run runs the demo without installing caac. Install the CLI before using caac in another project.",
   "quickstart": [
     "git clone https://github.com/lazy9sascha/contract-as-a-code.git",
     "cd contract-as-a-code",
     "cargo run --locked -- demo"
   ],
-  "demo": {
+  "batch_report": {
+    "verification_mode": "receipt-only",
+    "actual_observation_recorded": false,
     "contract": "examples/batch-division.md",
     "added_binding": "batch-binding.json",
     "source_commit": "86be0b4498194e5daea8aedee294dd3b18b372d7",

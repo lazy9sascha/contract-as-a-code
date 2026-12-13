@@ -25,7 +25,7 @@ CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to
 1. Inspect the test, its assertions and the command in `caac-evidence.example.json`.
 2. Confirm the intended behavior with the owner. Replace the `OPEN:` line with the decision.
 3. Update the binding if you change the clause or case. Keep their text identical in both files.
-4. Make pytest and the project dependencies available to `python3`. CAAC keeps the project's import settings. Check that the test imports the intended checkout code. If the project needs `src/` on its import path, configure [pytest's pythonpath](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) in the project with pytest 7 or later. Adding `src/` can hide a module of the same name at the checkout root.
+4. Activate a virtual environment with pytest and the project dependencies on `PATH`. Verification clears `PYTHONPATH` and uses a temporary home directory. Check that `python3` imports the intended checkout code. If needed, configure [pytest's pythonpath](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) in a tracked file with pytest 7 or later. Adding `src/` can hide a module of the same name at the checkout root.
 5. Lint the draft. Commit the two files and verify from a clean checkout.
 
 ```sh
@@ -38,6 +38,8 @@ caac verify
 The binding embeds a small Python runner in the `python3 -B -c` argument. It passes the selected path to pytest as a separate argument. A [pytest hook](https://docs.pytest.org/en/stable/reference/reference.html#std-hook-pytest_runtest_logreport) checks the test reports for that file.
 
 Verification requires pytest exit status 0 and at least one passing test in the selected file. Skips, expected failures (`XFAIL`) and unexpected passes (`XPASS`) do not count. When pytest exits successfully without a qualifying pass, the runner exits 1 and explains why in `run/test.stderr`. Review the results to confirm that the tests cover the intended behavior.
+
+The default binding runs the original code twice. To check a deliberate change, add a [negative control](execution-evidence.md#check-that-a-test-detects-a-regression) before committing. Keep `require_test_failure` set to `true`. The changed run must report a failed test call in the selected file. Collection errors, setup errors and skipped tests cannot establish detection.
 
 ## Start in a new directory
 

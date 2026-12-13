@@ -15,6 +15,8 @@
   },
   "quickstart": {
     "command": "cargo run --locked -- demo",
+    "prebuilt": "./caac demo",
+    "default_mutation": false,
     "requires": ["Rust", "Git", "Python 3"],
     "expected": ["stale", "false-green-test", "detected-regression"],
     "install": "cargo install --locked --path .",
@@ -58,13 +60,14 @@
     "0.13.0": "released",
     "0.14.0": "released",
     "0.15.0": "released",
-    "0.16.0": "release preparation"
+    "0.16.0": "verified scope complete"
   },
   "release_links": {
     "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0",
     "0.12.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0",
     "0.13.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0",
     "0.14.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0",
-    "0.15.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0"
+    "0.15.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0",
+    "0.16.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0"
   }
 }

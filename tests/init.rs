@@ -202,30 +202,8 @@ fn init_to_verified_map_works_in_a_clean_new_checkout() {
             .unwrap(),
     );
     resolve_open_decision(&directory);
-    for args in [
-        &["init", "-q", "--template="][..],
-        &["add", "."][..],
-        &[
-            "-c",
-            "user.name=Starter Test",
-            "-c",
-            "user.email=starter@example.invalid",
-            "-c",
-            "core.hooksPath=.git/no-hooks",
-            "commit",
-            "--no-gpg-sign",
-            "-qm",
-            "Keep the starter example",
-        ][..],
-    ] {
-        checked(
-            fixture_command("git")
-                .current_dir(&directory)
-                .args(args)
-                .output()
-                .unwrap(),
-        );
-    }
+    git(&directory, &["init", "-q", "--template="]);
+    commit_project(&directory);
     checked(lint(&directory));
     let receipt = root.join("receipt");
     let report = checked(
@@ -386,6 +364,25 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+fn commit_project(root: &Path) {
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Starter Test",
+            "-c",
+            "user.email=starter@example.invalid",
+            "-c",
+            "core.hooksPath=.git/no-hooks",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "Bind the project test",
+        ],
+    );
+}
+
 fn python_project(root: &Path) {
     git(root, &["init", "-q", "--template="]);
     fs::create_dir(root.join("tests")).unwrap();
@@ -536,40 +533,55 @@ fn tracked_python_test_binds_to_a_draft_without_execution() {
     assert!(diagnostics().is_empty());
 }
 
-#[test]
-fn generated_runner_requires_a_passing_call_from_the_selected_file_and_pytest_success() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+fn project_with_pytest_stub(root: &Path) -> Value {
     python_project(root);
     checked(project_init(root, &[]));
-    let binding: Value =
-        serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
-            .unwrap();
-    let command: Vec<String> = serde_json::from_value(binding["command"].clone()).unwrap();
     fs::write(
         root.join("pytest.py"),
-        r#"import os
-from pathlib import Path
+        r#"from pathlib import Path
 from types import SimpleNamespace
 
 def main(args, plugins):
     assert args == ["-q", "tests/test_sum.py"]
     hook, = plugins
     hook.pytest_configure(SimpleNamespace(rootpath=Path.cwd()))
-    report = SimpleNamespace(nodeid="tests/test_sum.py::test_sum", when="setup", passed=True)
+    outcome = Path("outcome.txt").read_text()
+    print(outcome)
+    if outcome == "collection_error":
+        return 2
+    report = SimpleNamespace(
+        nodeid="tests/test_sum.py::test_sum", when="setup", passed=True, failed=False, longrepr=None
+    )
+    if outcome == "setup_failure":
+        report.failed, report.passed = True, False
     hook.pytest_runtest_logreport(report)
-    outcome = os.environ["OUTCOME"]
+    if report.failed:
+        return 1
     report.when = "call"
-    report.passed = outcome not in ("skipped", "xfail")
+    report.failed = outcome in ("failed", "unrelated_failure", "strict_xpass")
+    report.passed = not report.failed and outcome not in ("skipped", "xfail")
+    if outcome == "strict_xpass":
+        report.longrepr = "[XPASS(strict)] known issue"
+    elif report.failed:
+        report.longrepr = "AssertionError: assert 5 == 42"
     if outcome in ("xfail", "xpass"):
         report.wasxfail = ""
-    if outcome == "unrelated":
+    if outcome in ("unrelated", "unrelated_failure"):
         report.nodeid = "tests/test_other.py::test_sum"
     hook.pytest_runtest_logreport(report)
-    return 1 if outcome == "suite_failed" else 0
+    return 1 if report.failed or outcome == "suite_failed" else 0
 "#,
     )
     .unwrap();
+    serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn generated_runner_requires_a_passing_call_from_the_selected_file_and_pytest_success() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let binding = project_with_pytest_stub(root);
+    let command: Vec<String> = serde_json::from_value(binding["command"].clone()).unwrap();
     for (outcome, code) in [
         ("skipped", 1),
         ("xfail", 1),
@@ -578,10 +590,10 @@ def main(args, plugins):
         ("passed", 0),
         ("suite_failed", 1),
     ] {
+        fs::write(root.join("outcome.txt"), outcome).unwrap();
         let output = Command::new(&command[0])
             .current_dir(root)
             .args(&command[1..])
-            .env("OUTCOME", outcome)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(code), "{outcome}: {output:?}");
@@ -592,6 +604,68 @@ def main(args, plugins):
                 "{output:?}"
             );
         }
+    }
+}
+
+#[test]
+fn pytest_negative_control_requires_a_failed_call_in_the_selected_file() {
+    for (outcome, exit) in [
+        ("collection_error", 2),
+        ("setup_failure", 2),
+        ("skipped", 2),
+        ("strict_xpass", 2),
+        ("unrelated_failure", 2),
+        ("failed", 0),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir(&root).unwrap();
+        let mut binding = project_with_pytest_stub(&root);
+        resolve_open_decision(&root);
+        fs::write(root.join("outcome.txt"), "passed").unwrap();
+        binding["negative_control"] = json!({
+            "file": "outcome.txt", "find": "passed", "replace": outcome
+        });
+        fs::write(
+            root.join("caac-evidence.example.json"),
+            serde_json::to_vec(&binding).unwrap(),
+        )
+        .unwrap();
+        commit_project(&root);
+        let output = caac(&root)
+            .arg("verify")
+            .env("TMPDIR", temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(exit), "{outcome}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let results = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("Results: "))
+            .map(Path::new)
+            .unwrap();
+        let log = fs::read_to_string(results.join("run/negative-control/test.stdout")).unwrap();
+        assert_eq!(log.lines().next(), Some(outcome));
+        let map = results.join("map.html");
+        let receipt = results.join("run/receipt.json");
+        if exit == 2 {
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(error.contains("Negative control"), "{outcome}: {error}");
+            assert!(
+                !stdout.contains("PASS") && !stdout.contains("Map: "),
+                "{stdout}"
+            );
+            assert!(!map.exists());
+            assert!(!receipt.exists());
+            continue;
+        }
+        assert!(
+            fs::read_to_string(map)
+                .unwrap()
+                .contains("1/1 cases verified")
+        );
+        let receipt: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+        assert_eq!(receipt["negative_control"]["status"], "detected-regression");
     }
 }
 

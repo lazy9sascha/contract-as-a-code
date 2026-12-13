@@ -18,7 +18,7 @@ publication: "review-required"
 | [0.13.0 Local verification and trusted execution](#0130-local-verification-and-trusted-execution) | Inspect evidence, acceptance, and admission through local MCP. Run a trusted command after admission and record its outcome. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0) |
 | [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
 | [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0) |
-| [0.16.0 Contract impact and release binaries](#0160-contract-impact-and-release-binaries) | See which evidence bindings a Git change affects. Use compact root help and install prebuilt release binaries on supported platforms. | Verified scope complete |
+| [0.16.0 Contract impact and release binaries](#0160-contract-impact-and-release-binaries) | Verify a case from an existing Python project, inspect the results and find cases affected by a Git change. | Verified scope complete · [v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0) |
 | [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
@@ -150,8 +150,13 @@ flowchart LR
 
 | Feature | Scope |
 | --- | --- |
+| Demo | `caac demo` shows how a passing test can miss a broken echo function and how a second input catches it. [Quickstart](quickstart.md) |
+| Existing Python projects | `caac init --from-project` drafts a contract and binding for a tracked pytest file. Review the command, resolve the open decision and commit both files. [Init guide](init.md) |
+| Case verification | `caac verify` runs and replays one trusted case from a clean checkout. It saves an HTML map on success. CAAC mutates a separate copy only when the binding declares a negative control. [Verify one case](quickstart.md#verify-one-case) |
+| Pytest negative controls | The generated pytest binding requires a failing test call in the selected file to detect a regression. Collection errors, setup errors and skips alone do not qualify. |
+| Feature map | Compare expected and observed values. For a negative control, inspect the verdict, changed file and any recorded result from the mutated copy. [Read the map](feature-map.md#trace-a-pass) |
 | Contract impact | `caac impact` reports direct and snapshot impact for selected evidence bindings. Tests verify working-tree and commit-pair comparisons and check that `caac_impact` returns the same report. [Contract impact guide](impact.md) |
-| Root help | Tests check that `caac --help` lists eight core commands. `caac --help-all` includes authoring, collection, and legacy commands. |
+| Root help | `caac --help` lists core commands. `caac --help-all` includes authoring, collection, and legacy commands. |
 | Evidence integrity | Tests reject mismatched receipts and interrupted negative controls. They compare large JSON integers exactly and run shared batch fixtures offline with the project's dependency pin. [Changes](../CHANGELOG.md#0160) |
 | Release binaries | The release workflow builds and smoke-tests archives for Apple Silicon macOS and x86-64 Linux with glibc. [Install a release binary](quickstart.md#download-a-prebuilt-binary) |
 
@@ -171,7 +176,9 @@ flowchart LR
     Map["0.14 · Map and initialize a contract"] --> Evidence["0.15 · Replay in multiple languages"]
     Evidence --> Isolation["0.15 · Isolate execution and replay"]
     Isolation --> Control["0.15 · Run a negative control"]
-    Control --> Impact["0.16 · Find cases affected by a Git change"]
+    Control --> Verify["0.16 · Verify a case from a Python project"]
+    Verify --> Results["0.16 · Inspect the case and any negative control"]
+    Results --> Impact["0.16 · Find cases affected by a Git change"]
     Impact --> Replay["1.0 · Replay real projects from clean checkouts"]
 ```
 

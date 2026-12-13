@@ -186,7 +186,7 @@ pub fn from_project(
             "-q",
             test,
         ],
-        observe_json: false,
+        check: super::TestCheck::PytestCall,
     };
     let (contract, evidence) = render(title, prefix, draft)?;
     output::write_new(&contract_path, contract.as_bytes())?;

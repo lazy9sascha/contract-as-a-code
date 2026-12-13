@@ -14,7 +14,17 @@ pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
     let temporary = crate::output::private_tempdir("caac-verify-").map_err(|e| e.to_string())?;
     let run = temporary.path().join("run");
     for (action, step) in [(Action::Run, "Run"), (Action::Check, "Replay")] {
-        let report = execute_with_isolation(action, root, binding, &run, true)?;
+        let report = match execute_with_isolation(action, root, binding, &run, true) {
+            Ok(report) => report,
+            Err(message) if run.is_dir() => {
+                return Ok(Outcome {
+                    code: 2,
+                    message: format!("{step} blocked. {message}"),
+                    results: Some(temporary.keep()),
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let code = report.exit_code();
         if code != 0 {
             let reason = if report.is_stale() {
