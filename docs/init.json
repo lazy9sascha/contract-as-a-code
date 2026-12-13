@@ -1,32 +1,65 @@
 {
-  "title": "Create a starter contract",
+  "title": "Create a contract draft",
   "command": "caac init OUTPUT_DIR --title TITLE [--clause-prefix PREFIX] [--ci]",
   "example": "caac init payment-contract --title \"Payment retry\" --clause-prefix PAY --ci",
   "default_clause_prefix": "APP",
   "prefix_groups": "One or more uppercase ASCII letters per group, separated by single hyphens",
+  "existing_project": {
+    "command": "caac init --from-project DIR --title TITLE [--clause-prefix PREFIX] [--test-file RELATIVE]",
+    "example": "caac init --from-project . --title \"Calculator\" --test-file tests/test_sum.py",
+    "root": "Git checkout root",
+    "test_file": "Select one tracked regular test_*.py or *_test.py file. Omit --test-file when exactly one file qualifies.",
+    "paths": "Use letters, numbers, periods, underscores, spaces, slashes or hyphens. Exclude symbolic links, hidden components and leading hyphens.",
+    "limits": {"tracked_python_paths": 4096, "test_bytes": 1048576, "source_examples": 5},
+    "review": "Inspect the first test_* declaration and its first direct assertion if present. The source examples imply no coverage.",
+    "runner": ["python3", "-B", "-c", "<embedded pytest runner>", "-q", "tests/test_sum.py"],
+    "runner_source": "../src/init/pytest_runner.py",
+    "src_layout": "Tracked Python sources in src/ add -o pythonpath=src. Review this override and use pytest 7 or later.",
+    "expected": "Pytest exits with status 0 and at least one test passes in the selected file",
+    "excluded_results": ["skipped", "XFAIL", "XPASS"],
+    "no_passing_test": "If pytest exits 0 without a qualifying pass, the runner exits 1 and explains why in run/test.stderr.",
+    "next_commands": [
+      "caac lint CONTRACT.md",
+      "git add CONTRACT.md caac-evidence.example.json",
+      "git commit -m \"Bind the calculator test\"",
+      "caac verify"
+    ]
+  },
+  "init_executes_test": false,
+  "overwrite": false,
   "feature_map": {
-    "CONTRACT.md": "Draft with owner acceptance pending, a starter clause, a case, and one open decision",
-    "caac-evidence.example.json": "Matching command binding for the included Python test and its JSON observation",
-    "tests/starter_test.py": "Run the example responder with Python 3 and emit a JSON observation",
-    ".github/workflows/caac.yml": "With --ci, lint, run isolated evidence, and upload a feature map on push and pull request"
+    "CONTRACT.md": "Draft with owner acceptance pending, one clause, one case and one open decision",
+    "caac-evidence.example.json": "Check pytest status and a passing test in the selected file, or check the starter JSON observation",
+    "tests/starter_test.py": "Only in a new directory, return the request text as a JSON observation",
+    ".github/workflows/caac.yml": "Only in a new directory with --ci, lint, run isolated evidence and upload a feature map on push and pull request"
   },
   "initial_diagnostics": ["open-decision"],
   "initial_map": {"unverified": 1, "open_decisions": 1},
+  "before_verification": "Review the command. Resolve OPEN with the owner. Keep the binding text identical to the clause and case. Commit the files.",
+  "verification": {
+    "command": "caac verify",
+    "default_binding": "caac-evidence.example.json",
+    "requires_clean_checkout": true,
+    "execution": "Run and replay the command under the caller's permissions in separate checkout copies",
+    "output": "A fresh directory outside the checkout with map.html on success"
+  },
   "verified_map": {"verified_cases": 1, "total_cases": 1, "verification_mode": "receipt-only"},
   "next_commands": [
     "git init",
     "git add .",
     "git commit -m \"Add the starter contract\"",
-    "caac lint CONTRACT.md",
-    "caac evidence run caac-evidence.example.json --out RUN_DIRECTORY --zero-trust",
-    "caac map --contract CONTRACT.md --format html --evidence-binding caac-evidence.example.json --evidence-run RUN_DIRECTORY --output MAP_FILE"
+    "caac verify"
   ],
   "workflow": [
-    ["create_starter_draft", "resolve_open_decision"],
-    ["resolve_open_decision", "commit_starter_files"],
-    ["commit_starter_files", "lint_contract"],
-    ["lint_contract", "run_isolated_evidence"],
-    ["run_isolated_evidence", "render_feature_map"]
+    ["select_tracked_python_test", "review_draft_and_binding"],
+    ["create_starter_draft", "review_draft_and_binding"],
+    ["review_draft_and_binding", "resolve_open_decision"],
+    ["resolve_open_decision", "commit_files"],
+    ["commit_files", "verify_clean_checkout"],
+    ["verify_clean_checkout", "run_and_replay_pass"],
+    ["verify_clean_checkout", "verification_blocked"],
+    ["run_and_replay_pass", "open_html_map"],
+    ["verification_blocked", "inspect_diagnostics_and_logs"]
   ],
   "guide": "init.md"
 }

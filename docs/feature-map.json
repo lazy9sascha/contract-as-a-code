@@ -1,6 +1,19 @@
 {
   "title": "View a contract feature map",
   "verification_mode": "receipt-only",
+  "verification": "The map checks saved receipts without running tests. With no selected receipts or gates, every clause starts as unverified.",
+  "records": {
+    "paths": ["evidence[]", "gates[].execution"],
+    "cargo": ["test", "cargo_target", "test_file"],
+    "command": ["program", "test_file"],
+    "sharing": "The map omits command arguments. Review paths, inputs, and observed values before sharing.",
+    "check": {
+      "json-observation": "CAAC compared observation.expected with observation.actual. A difference fails the check even when the process exits with code 0.",
+      "cargo-test": "Cargo reported a result for the named test. The receipt has no observed value.",
+      "exit-status-only": "CAAC checked the command's exit status. It did not compare the output with the expected result.",
+      "unavailable": "The run or the required observation is missing, or the test could not run."
+    }
+  },
   "case_coverage": {
     "total_cases": "Declared case rows for the clause",
     "verified_cases": "Distinct cases with a selected current pass and no stale or blocked result"
@@ -8,8 +21,8 @@
   "command": "caac map --contract FILE [--evidence-binding FILE --evidence-run DIR]... [--gate-manifest FILE --gate-run DIR]... [--root DIR] --format html|md|json --output NEW_FILE",
   "output_format": "caac-feature-map-v1",
   "feature_map": {
-    "html": "Open one local HTML file. Filter clause cards by status or show open decisions. Expand a case or verification record for details.",
-    "md": "Paste the summary table, clause tables, and Mermaid flowchart into a pull request or CI summary.",
+    "html": "Filter cards by status or open one clause with a fragment such as #BATCH-006.",
+    "md": "Share the clause tables, verification details, and Mermaid flowchart in a pull request or CI summary.",
     "json": "Read the same model as deterministic caac-feature-map-v1 JSON."
   },
   "inputs": {
@@ -22,15 +35,16 @@
   "statuses": {
     "blocked": "A selected execution failed, or a selected gate reports a block that requires more than replaying changed inputs.",
     "stale": "A selected record refers to changed inputs. A gate blocked only by stale evidence or the associated contract revision still shows its blocked result in the details.",
-    "current-pass": "A selected record proves a passing run on the current revision. All selected gates for the clause pass.",
+    "current-pass": "At least one selected record shows a passing run on the current revision. All selected gates for the clause pass.",
     "unverified": "The selected checks contain no execution result for the clause."
   },
   "workflow": [
     ["read_visible_clauses_cases_and_open_decisions", "check_selected_receipts_and_gates"],
-    ["check_selected_receipts_and_gates", "count_clause_statuses"],
-    ["count_clause_statuses", "filter_html_cards"],
-    ["count_clause_statuses", "read_tables_and_flowchart"],
-    ["count_clause_statuses", "read_canonical_json"]
+    ["check_selected_receipts_and_gates", "match_each_receipt_to_its_case_and_test"],
+    ["match_each_receipt_to_its_case_and_test", "count_verified_cases_and_clause_statuses"],
+    ["count_verified_cases_and_clause_statuses", "filter_html_cards"],
+    ["count_verified_cases_and_clause_statuses", "read_tables_and_flowchart"],
+    ["count_verified_cases_and_clause_statuses", "read_canonical_json"]
   ],
   "guide": "feature-map.md"
 }

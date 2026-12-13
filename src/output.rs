@@ -6,6 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
+pub fn private_tempdir(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.prefix(prefix).tempdir()
+}
+
 /// Resolve a destination through its parent without following a final symlink.
 /// This also resolves aliases for destinations whose parent does not exist yet.
 pub fn destination_key(path: &Path) -> Result<PathBuf, String> {

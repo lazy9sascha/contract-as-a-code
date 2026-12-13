@@ -375,3 +375,308 @@ fn invalid_inputs_leave_no_output() {
             .contains("ORDER-RETRY-001 |")
     );
 }
+
+fn git(root: &Path, args: &[&str]) {
+    checked(
+        fixture_command("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap(),
+    );
+}
+
+fn python_project(root: &Path) {
+    git(root, &["init", "-q", "--template="]);
+    fs::create_dir(root.join("tests")).unwrap();
+    fs::write(
+        root.join("calculator.py"),
+        "def add(a, b):\n    return a + b\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tests/test_sum.py"),
+        "from calculator import add\nfrom pathlib import Path\nPath('ran').touch()\n\ndef test_sum():\n    assert add(19, 23) == 42\n",
+    ).unwrap();
+    git(root, &["add", "calculator.py", "tests/test_sum.py"]);
+}
+
+fn project_init(root: &Path, args: &[&str]) -> Output {
+    caac(root)
+        .args(["init", "--from-project", ".", "--title", "Calculator"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn tracked_python_test_binds_to_a_draft_without_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    fs::write(
+        root.join("tests/test_untracked.py"),
+        "def test_other(): pass",
+    )
+    .unwrap();
+    fs::write(root.join("private.py"), "untouched").unwrap();
+    let output = checked(project_init(root, &["--clause-prefix", "SUM"]));
+    for text in [
+        "tests/test_sum.py",
+        "No tests ran",
+        "OPEN",
+        "clean checkout",
+        "caac verify",
+        "outside the checkout",
+    ] {
+        assert!(output.contains(text), "{output}");
+    }
+    assert!(!root.join("ran").exists());
+    assert!(!root.join("tests/starter_test.py").exists());
+    assert!(!root.join(".github").exists());
+    let contract = fs::read_to_string(root.join("CONTRACT.md")).unwrap();
+    for text in [
+        "# Calculator",
+        "Owner acceptance: pending.",
+        "`calculator.py`",
+        "SUM-001",
+        "`test_sum`",
+        "tests/test_sum.py:6",
+    ] {
+        assert!(contract.contains(text), "{contract}");
+    }
+    for text in ["test_untracked", "private.py", "add(19, 23)", "responder"] {
+        assert!(!contract.contains(text), "{contract}");
+    }
+    let binding: Value =
+        serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
+            .unwrap();
+    assert_eq!(binding["contract"], "CONTRACT.md");
+    assert_eq!(binding["test_file"], "tests/test_sum.py");
+    assert_eq!(binding["clause"], "SUM-001");
+    assert_eq!(binding["target"], "command");
+    assert_eq!(
+        binding["command"],
+        json!([
+            "python3",
+            "-B",
+            "-c",
+            include_str!("../src/init/pytest_runner.py"),
+            "-q",
+            "tests/test_sum.py"
+        ])
+    );
+    assert!(binding.get("observation").is_none());
+    let diagnostics = || {
+        caac::checker::lint_required_case(
+            &root.join("CONTRACT.md"),
+            binding["clause"].as_str().unwrap(),
+            binding["clause_text"].as_str().unwrap(),
+            binding["case"].as_str().unwrap(),
+            binding["input"].as_str().unwrap(),
+            binding["expected"].as_str().unwrap(),
+        )
+        .unwrap()
+    };
+    let draft = diagnostics();
+    assert_eq!(draft.len(), 1);
+    assert_eq!(draft[0].code, "open-decision");
+    resolve_open_decision(root);
+    assert!(diagnostics().is_empty());
+}
+
+#[test]
+fn generated_runner_requires_a_passing_call_from_the_selected_file_and_pytest_success() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    checked(project_init(root, &[]));
+    let binding: Value =
+        serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
+            .unwrap();
+    let command: Vec<String> = serde_json::from_value(binding["command"].clone()).unwrap();
+    fs::write(
+        root.join("pytest.py"),
+        r#"import os
+from pathlib import Path
+from types import SimpleNamespace
+
+def main(args, plugins):
+    assert args == ["-q", "tests/test_sum.py"]
+    hook, = plugins
+    hook.pytest_configure(SimpleNamespace(rootpath=Path.cwd()))
+    report = SimpleNamespace(nodeid="tests/test_sum.py::test_sum", when="setup", passed=True)
+    hook.pytest_runtest_logreport(report)
+    outcome = os.environ["OUTCOME"]
+    report.when = "call"
+    report.passed = outcome not in ("skipped", "xfail")
+    if outcome in ("xfail", "xpass"):
+        report.wasxfail = ""
+    if outcome == "unrelated":
+        report.nodeid = "tests/test_other.py::test_sum"
+    hook.pytest_runtest_logreport(report)
+    return 1 if outcome == "suite_failed" else 0
+"#,
+    )
+    .unwrap();
+    for (outcome, code) in [
+        ("skipped", 1),
+        ("xfail", 1),
+        ("xpass", 1),
+        ("unrelated", 1),
+        ("passed", 0),
+        ("suite_failed", 1),
+    ] {
+        let output = Command::new(&command[0])
+            .current_dir(root)
+            .args(&command[1..])
+            .env("OUTCOME", outcome)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{outcome}: {output:?}");
+        if code == 1 && outcome != "suite_failed" {
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("No tests passed in tests/test_sum.py"),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn src_layout_adds_the_tracked_source_directory_to_pytest() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    fs::create_dir(root.join("src")).unwrap();
+    git(root, &["mv", "calculator.py", "src/calculator.py"]);
+    checked(project_init(root, &[]));
+    let binding: Value =
+        serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        binding["command"],
+        json!([
+            "python3",
+            "-B",
+            "-c",
+            include_str!("../src/init/pytest_runner.py"),
+            "-q",
+            "-o",
+            "pythonpath=src",
+            "tests/test_sum.py"
+        ])
+    );
+    assert!(
+        fs::read_to_string(root.join("CONTRACT.md"))
+            .unwrap()
+            .contains("src/calculator.py")
+    );
+}
+
+#[test]
+fn selecting_a_test_requires_one_unambiguous_tracked_file_and_a_git_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    rejected(project_init(root, &[]));
+    python_project(root);
+    rejected(project_init(&root.join("tests"), &[]));
+    fs::write(
+        root.join("tests/other_test.py"),
+        "class TestThing:\n    def test_other(self): pass\n",
+    )
+    .unwrap();
+    git(root, &["add", "tests/other_test.py"]);
+    let ambiguous = project_init(root, &[]);
+    let message = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(
+        message.contains("--test-file")
+            && message.contains("tests/other_test.py")
+            && message.contains("tests/test_sum.py")
+    );
+    rejected(ambiguous);
+    for args in [
+        &["--test-file", "../test_sum.py"][..],
+        &["--test-file", "calculator.py"],
+        &["--test-file", "tests/test_missing.py"],
+        &["--ci"],
+        &["starter"],
+    ] {
+        rejected(project_init(root, args));
+    }
+    rejected(
+        caac(root)
+            .args([
+                "init",
+                "starter",
+                "--title",
+                "Starter",
+                "--test-file",
+                "tests/test_sum.py",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert!(!root.join("starter").exists());
+    assert!(!root.join("tests/CONTRACT.md").exists());
+    assert!(!root.join("CONTRACT.md").exists());
+    assert!(!root.join("caac-evidence.example.json").exists());
+    checked(project_init(root, &["--test-file", "tests/other_test.py"]));
+    let contract = fs::read_to_string(root.join("CONTRACT.md")).unwrap();
+    assert!(contract.contains("tests/other_test.py:2") && contract.contains("APP-001"));
+    assert!(!contract.contains("tests/test_sum.py"));
+}
+
+#[test]
+fn existing_project_outputs_are_never_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root, root.join("alias")).unwrap();
+        rejected(
+            caac(root)
+                .args(["init", "--from-project", "alias/", "--title", "Alias"])
+                .output()
+                .unwrap(),
+        );
+        assert!(!root.join("CONTRACT.md").exists());
+    }
+    for (existing, other) in [
+        ("CONTRACT.md", "caac-evidence.example.json"),
+        ("caac-evidence.example.json", "CONTRACT.md"),
+    ] {
+        fs::write(root.join(existing), "original").unwrap();
+        rejected(project_init(root, &[]));
+        assert_eq!(fs::read_to_string(root.join(existing)).unwrap(), "original");
+        assert!(!root.join(other).exists());
+        fs::remove_file(root.join(existing)).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", root.join(existing)).unwrap();
+            rejected(project_init(root, &[]));
+            assert!(root.join(existing).is_symlink());
+            assert!(!root.join("missing").exists());
+            assert!(!root.join(other).exists());
+            fs::remove_file(root.join(existing)).unwrap();
+        }
+    }
+    fs::write(
+        root.join("tests/test_sum.py"),
+        "print('def test_fake(): pass')\n",
+    )
+    .unwrap();
+    rejected(project_init(root, &[]));
+    fs::remove_file(root.join("tests/test_sum.py")).unwrap();
+    rejected(project_init(root, &[]));
+    #[cfg(unix)]
+    {
+        fs::write(root.join("untracked.py"), "def test_other(): pass\n").unwrap();
+        std::os::unix::fs::symlink("../untracked.py", root.join("tests/test_sum.py")).unwrap();
+        rejected(project_init(root, &[]));
+    }
+    assert!(!root.join("CONTRACT.md").exists());
+    assert!(!root.join("caac-evidence.example.json").exists());
+}

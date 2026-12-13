@@ -3,11 +3,44 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-orange.svg)](https://www.rust-lang.org/)
 
-CAAC is a command-line tool for drafting and checking software contracts.
-Give each rule a stable ID and describe its expected behavior with a case.
-Run cases with Cargo, Python, Node.js, or another test command. Add `--zero-trust` to replay from a clean checkout with an isolated environment. Declare `negative_control` to catch tests that still pass after a controlled change.
-Check acceptance for an exact revision and admit actions within an owner policy.
-Inspect verification results over local MCP and run trusted commands after admission.
+CAAC connects a software requirement to a test. It checks whether a previous
+result still applies after a change and whether the test catches a specific bug.
+
+An echo function always returns `ping`. A test that sends only `ping` still passes. CAAC shows what happens when you try `pong`.
+
+## Quickstart
+
+From the CAAC checkout, run the demo with Rust, Git, and Python 3 on your path.
+
+```sh
+cargo run --locked -- demo
+```
+
+CAAC creates a temporary Git repository and runs the Python test. It changes
+the implementation and blocks the old result as `stale`. A fresh test still
+passes for `ping`. CAAC repeats the change in a private copy and flags
+`false-green-test`. The `pong` case detects the error. The demo then removes
+its temporary repository.
+
+To use `caac` in another project, run `cargo install --locked --path .`
+from this checkout. Include Cargo's bin directory in your path. The commands
+on this branch require a build that lists `demo` and `verify` in `caac --help`.
+
+### Try an existing Python project
+
+From a Git checkout with a tracked pytest file, select the file you want to check.
+
+```sh
+caac init --from-project . --title "Calculator" --test-file tests/test_sum.py
+```
+
+Review the generated clause and the command in `caac-evidence.example.json`.
+The draft requires pytest to exit successfully with at least one passing
+test in the selected file. Skipped tests do not count. Resolve the
+`OPEN:` question with the owner, update the matching binding, and commit
+both files. Run **`caac verify`** in the clean checkout with pytest and project
+dependencies available to `python3`. It runs and replays the trusted command,
+then prints the path to an HTML report. [Guide and limits](docs/init.md)
 
 [Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
 
@@ -23,22 +56,13 @@ failed case when the resend returns `Conflict` but the original message is gone.
 
 [Replay the case](examples/pigeonmq-conflict.md) · [Machine-readable overview](README.json)
 
-## The contract
+## Choose a workflow
 
-The method rules live in [CONTRACT.md](CONTRACT.md). It defines permitted
-behavior, clause IDs, and acceptance cases. Read it before changing any code.
-
-## Quickstart
-
-For Apple Silicon macOS or x86-64 Linux with glibc, [download and verify a prebuilt release binary](docs/quickstart.md#download-a-prebuilt-binary).
-
-From this checkout, run the contract linter with Cargo.
-
-```sh
-cargo run --locked -- lint examples/batch-division.md
-```
-
-The example reports `PASS: declared syntax and case bindings. Semantic review pending.`
+For a syntax check without test execution, run
+`cargo run --locked -- lint examples/batch-division.md` in this checkout.
+For Apple Silicon macOS or x86-64 Linux with glibc,
+[verify a prebuilt archive](docs/quickstart.md#download-a-prebuilt-binary)
+when a release includes one. See [CONTRACT.md](CONTRACT.md) for the method rules.
 
 | Task | Guide |
 | --- | --- |
@@ -55,12 +79,15 @@ The example reports `PASS: declared syntax and case bindings. Semantic review pe
 
 ```mermaid
 flowchart LR
-    Draft["Create a draft with caac init"] --> Lint["Lint the contract"]
+    Demo["See a test miss a bug"] --> Draft["Create a draft with caac init"]
+    Draft --> Verify["Run caac verify on one reviewed binding"]
+    Verify --> Map["Read the case report"]
+    Draft --> Lint["Lint the contract"]
     Lint --> Run["Run the bound case"]
     Run --> Compare["Compare expected and observed values"]
     Compare --> Review["Review the result and its revision"]
     Review --> Gate["Check acceptance"]
-    Gate --> Map["View verification status with caac map"]
+    Gate --> Map
     Gate --> Admit["Record admission"]
     Admit --> Exec["Run the trusted command and record its outcome"]
 ```

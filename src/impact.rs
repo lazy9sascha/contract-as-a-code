@@ -1,6 +1,7 @@
+use crate::checkout::git;
 use crate::execution_evidence::{path_inside, read_binding};
 use serde::Serialize;
-use std::{collections::BTreeSet, fmt::Write, fs, io::ErrorKind, path::Path, process::Command};
+use std::{collections::BTreeSet, fmt::Write, fs, io::ErrorKind, path::Path};
 
 #[derive(Serialize)]
 pub struct Report {
@@ -20,22 +21,6 @@ struct AffectedBinding {
     case: String,
     matched_paths: BTreeSet<String>,
     status: &'static str,
-}
-
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
-        .args(args)
-        .output()
-        .map_err(|err| err.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    String::from_utf8(output.stdout).map_err(|_| "Git returned a non-UTF-8 path".into())
 }
 
 fn commit(root: &Path, name: &str) -> Result<String, String> {

@@ -1,7 +1,9 @@
+mod demo;
 mod feature_map;
 mod impact;
 mod init;
 mod selection;
+mod verify;
 
 use caac::{author, checker};
 use clap::{ArgMatches, Command};
@@ -11,7 +13,9 @@ use std::path::{Path, PathBuf};
 const ROOT_USAGE: &str = "Usage: caac <command> [arguments]
 
 Core:
-  init      Create a runnable starter contract, test, and evidence binding
+  demo      See a passing test miss a bug, then catch it with a second input
+  init      Create a starter or draft a contract from an existing Python test
+  verify    Run and replay one trusted case and save its HTML map
   lint      Check declared contract syntax and case bindings
   evidence  Run and verify revision-pinned execution evidence (--zero-trust, negative controls)
   gate      Evaluate the four independent acceptance gates
@@ -81,6 +85,8 @@ where
     }
 
     match command.as_str() {
+        "demo" => demo::run(rest),
+        "verify" => verify::run(rest),
         "scratch" | "plugin" | "migration" => run_authoring(command, rest),
         "discover" => run_discover(rest),
         "compare-observations" => run_compare_observations(rest),
@@ -210,7 +216,9 @@ fn run_acceptance_gate(args: &[String]) -> i32 {
     if matches!(args, [help] if matches!(help.as_str(), "--help" | "-h"))
         || matches!(args, [check, help] if check == "check" && matches!(help.as_str(), "--help" | "-h"))
     {
-        println!("{usage}");
+        println!(
+            "{usage}\nUse an acceptance manifest with independent review and owner decisions.\nThe evidence binding from init is a different file. See docs/acceptance-gate.md."
+        );
         return 0;
     }
     let (required, root) = match args {

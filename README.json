@@ -14,6 +14,15 @@
     }
   },
   "quickstart": {
+    "command": "cargo run --locked -- demo",
+    "requires": ["Rust", "Git", "Python 3"],
+    "expected": ["stale", "false-green-test", "detected-regression"],
+    "install": "cargo install --locked --path .",
+    "existing_project": "caac init --from-project . --title \"Calculator\" --test-file tests/test_sum.py",
+    "pytest": "Require exit 0 and at least one ordinary pass in the selected file.",
+    "after_review_and_commit": "caac verify"
+  },
+  "lint": {
     "command": "cargo run --locked -- lint examples/batch-division.md",
     "expected_output": "PASS: declared syntax and case bindings. Semantic review pending."
   },
@@ -22,7 +31,9 @@
     "guide": "docs/quickstart.md#download-a-prebuilt-binary"
   },
   "feature_map": {
+    "demo": "docs/quickstart.md",
     "draft": "docs/init.md",
+    "verify_case": "docs/quickstart.md",
     "map": "docs/feature-map.md",
     "agent": "docs/skill-workflows.md",
     "mcp_verify": "docs/skill-workflows.md#local-mcp-review",
@@ -37,8 +48,8 @@
     "source_scope": "docs/source-scope.md"
   },
   "mcp_tools": ["caac_lint", "caac_evidence_check", "caac_gate_check", "caac_admit_check", "caac_impact"],
-  "workflow": ["draft", "lint", "run", "compare", "review", "gate", "admit", "exec"],
-  "workflow_branches": [["gate", "map"]],
+  "workflow": ["demo", "draft", "lint", "run", "compare", "review", "gate", "admit", "exec"],
+  "workflow_branches": [["gate", "map"], ["draft", "verify_case"], ["verify_case", "map"]],
   "releases": {
     "0.10.1": "released",
     "0.11.0": "released",

@@ -33,8 +33,8 @@ pub(crate) struct Binding {
     pub(crate) case: String,
     pub(crate) input: String,
     pub(crate) expected: String,
-    test_file: String,
-    target: String,
+    pub(crate) test_file: String,
+    pub(crate) target: String,
     #[serde(
         default,
         deserialize_with = "present",
@@ -84,6 +84,10 @@ impl Runner<'_> {
 }
 
 impl Binding {
+    pub(crate) fn requires_observation(&self) -> bool {
+        self.observation.is_some()
+    }
+
     pub(crate) fn bound_paths(&self) -> impl Iterator<Item = &str> {
         [self.contract.as_str(), self.test_file.as_str()]
             .into_iter()
@@ -148,9 +152,9 @@ enum ObservationFormat {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Observation {
-    expected: Box<RawValue>,
-    actual: Box<RawValue>,
+pub(crate) struct Observation {
+    pub(crate) expected: Box<RawValue>,
+    pub(crate) actual: Box<RawValue>,
 }
 
 impl Observation {
@@ -241,20 +245,20 @@ struct IsolationPolicy {
 #[derive(Serialize)]
 pub struct Report {
     clause: Option<String>,
-    test: Option<String>,
+    pub(crate) test: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<Vec<String>>,
+    pub(crate) command: Option<Vec<String>>,
     pub(crate) result: ResultKind,
     pub(crate) freshness: &'static str,
     verdict: &'static str,
     pub(crate) changed_paths: Vec<String>,
     pub(crate) reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    observation: Option<Observation>,
+    pub(crate) observation: Option<Observation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    code: Option<&'static str>,
+    pub(crate) code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     zero_trust: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1103,16 +1107,22 @@ pub struct CheckReport {
     pub(crate) binding_sha256: Option<String>,
 }
 
-pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
-    match check_receipt(root, binding_path, out) {
-        Ok(Some(checked)) if checked.report.binding_mismatched() => Err(BINDING_MISMATCH.into()),
-        Ok(Some(checked)) => Ok(CheckReport {
+impl From<CheckedReceipt> for CheckReport {
+    fn from(checked: CheckedReceipt) -> Self {
+        Self {
             binding: Some(checked.binding),
             report: checked.report,
             receipt_sha256: Some(checked.sha256),
             contract_sha256: checked.contract_sha256,
             binding_sha256: checked.binding_sha256,
-        }),
+        }
+    }
+}
+
+pub fn check(root: &Path, binding_path: &str, out: &Path) -> Result<CheckReport, String> {
+    match check_receipt(root, binding_path, out) {
+        Ok(Some(checked)) if checked.report.binding_mismatched() => Err(BINDING_MISMATCH.into()),
+        Ok(Some(checked)) => Ok(checked.into()),
         Ok(None) => Ok(CheckReport {
             binding: None,
             report: missing_receipt(),

@@ -4,6 +4,7 @@ pub mod author;
 pub mod batch;
 pub mod candidate;
 pub mod checker;
+mod checkout;
 pub mod codegen;
 pub mod extract;
 pub mod harness;
@@ -18,6 +19,7 @@ pub mod patterns;
 pub mod source_intake;
 pub mod suggest;
 pub mod sync;
+pub mod verify;
 
 pub mod contract_collection;
 

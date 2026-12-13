@@ -137,9 +137,11 @@
     <div class="hero">
       <div>
         <h1>Contract as a Code (CAAC)</h1>
-        <p class="lead">Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.</p>
+        <p class="lead">Does your test catch a broken implementation? CAAC links a requirement to a test and checks what happens when you change the code.</p>
+        <p class="lead">A function should echo any input. Change it to always return ping. The ping test still passes. Try pong to expose the bug.</p>
         <div class="actions">
-          <a class="button primary" href="./feature-map.html">Open Live Feature Map</a>
+          <a class="button primary" href="#quickstart">Try the demo</a>
+          <a class="button" href="./feature-map.html#BATCH-006">See a verified case</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code">View on GitHub</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0">v0.16.0 Release</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/discussions">GitHub Discussions</a>
@@ -157,8 +159,8 @@
           <div><dt>Current pass</dt><dd>1</dd></div>
           <div><dt>Unverified</dt><dd>18</dd></div>
         </dl>
-        <p class="caption"><code>caac map</code> rendered <code>examples/batch-division.md</code> with a recorded test run and an example acceptance manifest. The report captures revision <a href="https://github.com/lazy9sascha/contract-as-a-code/commit/41592ee9a39c06226067a09501bb0ed048006269"><code>41592ee</code></a>.</p>
-        <a class="preview-link" href="./feature-map.html">Inspect the recorded run and gate &rarr;</a>
+        <p class="caption"><code>caac map</code> rendered <code>examples/batch-division.md</code> with a recorded test run and an example acceptance manifest. Only BATCH-006 has a binding in this report. The example adds a binding to revision <a href="https://github.com/lazy9sascha/contract-as-a-code/commit/86be0b4498194e5daea8aedee294dd3b18b372d7"><code>86be0b4</code></a>.</p>
+        <a class="preview-link" href="./feature-map.html#BATCH-006">See the test for BATCH-006 &rarr;</a>
       </section>
     </div>
     <section class="section" id="guarantees" aria-labelledby="guarantees-title">
@@ -206,21 +208,19 @@
       </ol>
       <div class="quickstart" id="quickstart">
         <div>
-          <h3>Create a draft and view a map</h3>
-          <p>Run these commands from the repository root. <code>init</code> creates a starter contract. <code>map</code> renders the batch example with unverified clauses.</p>
-          <p><a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/execution-evidence.md">Run and check a case</a></p>
+          <h3>Catch a test that misses a bug</h3>
+          <p>Use Git, Rust and Python 3 in a directory where you can clone CAAC. The demo creates and removes its own test repository.</p>
+          <p>Look for <code>false-green-test</code> with ping, then <code>detected-regression</code> with pong.</p>
+          <p><a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/quickstart.md">Install CAAC and verify your own case</a></p>
         </div>
         <div class="terminal">
           <div class="terminal-header">
             <span>Shell</span>
             <button id="copy" type="button">Copy commands</button>
           </div>
-          <pre id="commands"><code>cargo run --locked -- lint examples/batch-division.md
-output=$(mktemp -d)
-cargo run --locked -- init "$output/payment-contract" --title "Payment retry"
-cargo run --locked -- map --contract examples/batch-division.md \
-  --format html --output "$output/batch-map.html"
-printf '%s\n' "$output/batch-map.html"</code></pre>
+          <pre id="commands"><code>git clone https://github.com/lazy9sascha/contract-as-a-code.git
+cd contract-as-a-code
+cargo run --locked -- demo</code></pre>
           <span id="copy-status" role="status"></span>
         </div>
       </div>
