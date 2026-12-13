@@ -5,7 +5,7 @@ use crate::{
     candidate::digest,
     checker::{self, Diagnostic},
     codegen::Case,
-    execution_evidence::{self, ResultKind, VerificationMode},
+    execution_evidence::{self, CheckReport, ResultKind, VerificationMode},
     markdown::{self, Kind},
     output, source_intake,
 };
@@ -76,7 +76,71 @@ struct Evidence {
     case: String,
     status: Status,
     #[serde(flatten)]
-    report: execution_evidence::CheckReport,
+    execution: Execution,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Check {
+    JsonObservation,
+    CargoTest,
+    ExitStatusOnly,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+struct Execution {
+    check: Check,
+    #[serde(flatten)]
+    recorded: Option<RecordedCase>,
+    #[serde(flatten)]
+    report: CheckReport,
+}
+
+#[derive(Serialize)]
+struct RecordedCase {
+    input: String,
+    expected: String,
+    test_file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo_target: Option<String>,
+}
+
+impl From<CheckReport> for Execution {
+    fn from(mut report: CheckReport) -> Self {
+        let binding = report.binding.take();
+        let result = &mut report.report;
+        let program = result.command.take().and_then(|argv| {
+            Path::new(argv.first()?)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+        let check = match result.result {
+            ResultKind::ExecutionError | ResultKind::NotRun => Check::Unavailable,
+            _ if result.observation.is_some() => Check::JsonObservation,
+            _ if result.test.is_some() => Check::CargoTest,
+            _ if binding
+                .as_ref()
+                .is_some_and(|entry| entry.requires_observation()) =>
+            {
+                Check::Unavailable
+            }
+            _ => Check::ExitStatusOnly,
+        };
+        Self {
+            check,
+            recorded: binding.map(|entry| RecordedCase {
+                input: entry.input,
+                expected: entry.expected,
+                test_file: entry.test_file,
+                program,
+                cargo_target: result.test.is_some().then_some(entry.target),
+            }),
+            report,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -87,6 +151,8 @@ struct Gate {
     #[serde(skip_serializing_if = "Option::is_none")]
     receipt_sha256: Option<String>,
     status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution: Option<Execution>,
     #[serde(flatten)]
     report: acceptance_gate::Report,
 }
@@ -102,6 +168,15 @@ struct Clause {
     total_cases: usize,
     evidence: Vec<Evidence>,
     gates: Vec<Gate>,
+}
+
+impl Clause {
+    fn selected_statuses(&self) -> impl Iterator<Item = Status> {
+        self.evidence
+            .iter()
+            .map(|entry| entry.status)
+            .chain(self.gates.iter().map(|entry| entry.status))
+    }
 }
 
 #[derive(Serialize)]
@@ -291,21 +366,31 @@ impl FeatureMap {
                 run: run.display().to_string(),
                 case: basis.case.clone(),
                 status,
-                report,
+                execution: report.into(),
             });
         Ok(())
     }
 
     fn add_gate(&mut self, root: &Path, manifest: &Path, run: &Path) -> Result<(), String> {
-        let report = acceptance_gate::check(root, manifest, run)?;
+        let mut report = acceptance_gate::check(root, manifest, run)?;
         let status = gate_status(&report, &self.contract_sha256);
+        let checked = report.checked_receipt.take();
+        let receipt_sha256 = checked.as_ref().map(|receipt| receipt.sha256.clone());
+        let execution = checked
+            .filter(|_| {
+                !report
+                    .diagnostics()
+                    .any(|item| item.code == "evidence-case-mismatch")
+            })
+            .map(|receipt| Execution::from(CheckReport::from(receipt)));
         self.clause(&report.contract, &report.clause)?
             .gates
             .push(Gate {
                 manifest: manifest.display().to_string(),
                 run: run.display().to_string(),
                 manifest_sha256: report.manifest_sha256.clone(),
-                receipt_sha256: report.receipt_sha256.clone(),
+                receipt_sha256,
+                execution,
                 status,
                 report,
             });
@@ -319,19 +404,17 @@ impl FeatureMap {
             .iter_mut()
             .flat_map(|section| &mut section.clauses)
         {
-            clause.status = clause
-                .evidence
-                .iter()
-                .map(|entry| entry.status)
-                .chain(clause.gates.iter().map(|entry| entry.status))
+            let status = clause
+                .selected_statuses()
                 .max()
                 .unwrap_or(Status::Unverified);
+            clause.status = status;
             clause.verified_cases = clause
                 .cases
                 .iter()
                 .filter(|case| {
                     let evidence = clause.evidence.iter().filter_map(|entry| {
-                        let binding = entry.report.binding.as_ref()?;
+                        let binding = entry.execution.recorded.as_ref()?;
                         (entry.case == case.name
                             && binding.input == case.input
                             && binding.expected == case.expected)
@@ -399,6 +482,14 @@ fn selected_file(root: &Path, path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn write(selection: Selection<'_>, format: Format, destination: &Path) -> Result<(), String> {
+    write_checked(selection, format, destination).map(|_| ())
+}
+
+pub(crate) fn write_checked(
+    selection: Selection<'_>,
+    format: Format,
+    destination: &Path,
+) -> Result<bool, String> {
     output::require_absent(destination)?;
     let root = selection
         .root
@@ -430,5 +521,12 @@ pub fn write(selection: Selection<'_>, format: Format, destination: &Path) -> Re
             serde_json::to_string_pretty(&map).map_err(|error| error.to_string())? + "\n"
         }
     };
-    output::write_new(destination, text.as_bytes())
+    output::write_new(destination, text.as_bytes())?;
+    Ok(map.summary.current_pass > 0
+        && map
+            .sections
+            .iter()
+            .flat_map(|section| &section.clauses)
+            .flat_map(Clause::selected_statuses)
+            .all(|status| status == Status::CurrentPass))
 }

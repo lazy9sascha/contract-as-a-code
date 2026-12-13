@@ -2,18 +2,50 @@
 
 [Interactive project page](index.html) · [Machine-readable page](index.json)
 
-Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.
+Does your test catch a broken implementation? CAAC links a requirement to a test and checks what happens when you change the code.
 
-[Open Live Feature Map](feature-map.html) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [v0.15.0 Release](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
+An echo function should return its input. The demo changes a copy to always return `ping`. Which input exposes the bug?
+
+| Input | Original | Broken copy | Result |
+| --- | --- | --- | --- |
+| `ping` | `ping` | `ping` | Both versions pass. CAAC flags the missed bug as `false-green-test`. |
+| `pong` | `pong` | `ping` | The test catches the bug. CAAC reports `detected-regression`. |
+
+[Try the demo](#try-the-echo-demo) · [View on GitHub](https://github.com/lazy9sascha/contract-as-a-code) · [Download v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
+
+## Try the echo demo
+
+Both options require Git and Python 3. The demo creates and removes its own test repository.
+
+### Use a prebuilt binary
+
+On Apple Silicon macOS or x86-64 Linux with glibc, [download v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0).
+[Verify the archive before extraction](quickstart.md#download-a-prebuilt-binary).
+In the directory with the extracted binary, run `./caac demo`.
+
+### Build from source with Rust
+
+```sh
+git clone https://github.com/lazy9sascha/contract-as-a-code.git
+cd contract-as-a-code
+cargo run --locked -- demo
+```
+
+`cargo run` runs the demo without installing `caac`.
+To use `caac` in your own project, [install the CLI from source](quickstart.md#install-the-cli-for-use-outside-this-checkout), then [verify one case](quickstart.md#verify-one-case).
 
 ## Feature map
 
 | Feature | What it checks |
 | --- | --- |
+| `caac demo` | Show how a second input exposes a constant return value. |
+| `caac verify` | Run and replay a trusted case, then save the map. |
 | `caac evidence` | A one-byte change to the captured contract, code, or test makes a recorded pass stale. Replay tests with zero-trust environment isolation and use a negative control to catch tests that still pass after a declared change. |
 | `caac gate check` | Check syntax and binding, semantic review by someone other than the author, current evidence, and owner acceptance separately. |
 | `caac admit exec` | Check owner-approved paths and scope. Record admission under the journal lock before launching the trusted command. Record child failure or signal as uncertain and block retry until reconciliation. |
-| `caac map` and `caac mcp` | Render HTML, Markdown, or JSON. Use the read-only MCP tools `caac_lint`, `caac_evidence_check`, `caac_gate_check`, `caac_admit_check`, and [`caac_impact`](impact.md). |
+| `caac map` | Render one contract to offline HTML, Markdown, or JSON. |
+| `caac impact` | Find evidence bindings affected by a Git change. [Contract impact guide](impact.md) |
+| `caac mcp` | Use five read-only tools. The tools are `caac_lint`, `caac_evidence_check`, `caac_gate_check`, `caac_admit_check`, and [`caac_impact`](impact.md). |
 
 ## Contract workflow
 
@@ -26,20 +58,11 @@ flowchart LR
     Admit --> Map["Map &amp; MCP"]
 ```
 
-From the repository root, lint the batch example and create a starter contract. Render the batch map with unverified clauses.
-
-```sh
-cargo run --locked -- lint examples/batch-division.md
-output=$(mktemp -d)
-cargo run --locked -- init "$output/payment-contract" --title "Payment retry"
-cargo run --locked -- map --contract examples/batch-division.md \
-  --format html --output "$output/batch-map.html"
-printf '%s\n' "$output/batch-map.html"
-```
-
 ## Recorded batch run
 
-The [published feature map](feature-map.html) uses `examples/batch-division.md` from commit `41592ee9a39c06226067a09501bb0ed048006269`. CAAC ran `batch_006_continues_after_zero_divisor`. The run passed and the example acceptance manifest passed all four gates. The map shows 1 current pass and 18 unverified clauses in the captured checkout.
+The [saved BATCH-006 report](feature-map.html#BATCH-006) checks a saved receipt without rerunning the test. It shows the expected result only.
+
+This separate batch division example uses `examples/batch-division.md` with an added binding at commit `86be0b4498194e5daea8aedee294dd3b18b372d7`. CAAC ran `batch_006_continues_after_zero_divisor`. Only BATCH-006 has a binding. The run passed and the example acceptance manifest passed all four gates. The map shows 1 current pass and 18 unverified clauses in the captured checkout.
 
 ```sh
 caac map --root checkout --contract examples/batch-division.md \

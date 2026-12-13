@@ -176,9 +176,11 @@ CAAC runs the baseline first. If it passes, CAAC runs the same test in a separat
 
 | Changed run | Receipt status | Exit |
 | --- | --- | --- |
-| The test exits nonzero or emits an observation that differs from the contract | `detected-regression` | `0` |
+| The test reports a qualifying failure or emits an observation that differs from the contract | `detected-regression` | `0` |
 | The test still passes | `false-green-test` | `1` |
 | CAAC cannot execute or assess the bound test, such as a Cargo build failure | No completed control | `2` |
+
+For a command binding, any nonzero exit normally counts as failure. This can include errors before a test starts. The pytest binding from `caac init --from-project` sets `require_test_failure` to `true`. With that flag, a nonzero exit qualifies only with exit code 1 and exactly one `CAAC_TEST_FAILED` line on stdout. The runner emits this line for a failed test call in the selected file. Collection errors and skipped tests alone cannot qualify. The check trusts the runner to report the result.
 
 The receipt's `negative_control` object records the status, file, SHA-256 of the mutated file, exit status, log digests, and observation when available. Read `negative-control/test.stdout` and `negative-control/test.stderr` beside the baseline logs. A failing baseline skips the changed run and retains the baseline failure report.
 

@@ -81,16 +81,13 @@
     .button:hover { text-decoration: underline; }
     .preview, .guarantee { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; }
     .preview { padding: clamp(1.15rem, 3vw, 1.8rem); }
-    .preview-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.55rem; }
     .preview h2 { font-size: 1.25rem; letter-spacing: -0.01em; }
-    .classification { padding: 0.18rem 0.55rem; color: var(--pass); background: var(--pass-bg); border-radius: 0.32rem; font-size: 0.78rem; font-weight: 750; }
-    .case-title { font-weight: 700; margin-top: 1.15rem; }
-    .preview p + p { margin-top: 0.38rem; }
-    .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-block: 1.15rem; padding-block: 0.75rem; border-block: 1px solid var(--line); }
-    .facts dt { color: var(--muted); font-size: 0.78rem; }
-    .facts dd { font-size: 1.65rem; font-weight: 750; font-variant-numeric: tabular-nums; }
-    .caption { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
-    .preview-link { display: inline-block; margin-top: 0.85rem; font-weight: 700; }
+    .preview table { width: 100%; border-collapse: collapse; margin-block: 1.1rem; text-align: left; }
+    .preview th, .preview td { padding: 0.5rem 0.2rem; border-bottom: 1px solid var(--line); }
+    .preview thead { color: var(--muted); font-size: 0.85rem; }
+    .preview strong { padding: 0.18rem 0.4rem; color: var(--pass); background: var(--pass-bg); border-radius: 0.32rem; }
+    .preview p + p, .guarantee p + p { margin-top: 0.55rem; }
+    .preview, .quickstart { overflow-wrap: anywhere; }
     .section { padding-block: clamp(2rem, 5vw, 3.5rem); border-top: 1px solid var(--line); }
     .guarantees { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; margin-top: 1.25rem; }
     .guarantee { padding: 1.1rem 1.25rem; }
@@ -109,11 +106,12 @@
       .stages li { position: relative; }
       .stages li:not(:last-child)::after { content: "→"; position: absolute; top: 0.7rem; right: 0.75rem; color: var(--accent); }
     }
-    .quickstart { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: 1.25rem; }
-    .quickstart p { margin-top: 0.55rem; color: var(--muted); }
-    .terminal { min-width: 0; border-radius: 0.65rem; background: var(--terminal); color: var(--terminal-ink); padding: 0.9rem 1rem; }
+    .quickstart { margin-top: 1.2rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); gap: 1.25rem; }
+    .quickstart p, .instructions { margin-top: 0.55rem; color: var(--muted); }
+    .terminal { align-self: start; min-width: 0; border-radius: 0.65rem; background: var(--terminal); color: var(--terminal-ink); padding: 0.9rem 1rem; }
     .terminal-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: 0.7rem; border-bottom: 1px solid var(--terminal-line); }
     .terminal-header button { background: transparent; color: inherit; border-color: var(--terminal-line); }
+    .terminal p { color: inherit; }
     .terminal pre { margin-top: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
     .site-footer { border-top: 1px solid var(--line); padding-block: 1.55rem; color: var(--muted); font-size: 0.87rem; }
     .site-footer p { max-width: 54ch; }
@@ -127,9 +125,9 @@
     <div class="container">
       <a class="wordmark" href="./" aria-label="CAAC home">CAAC</a>
       <nav aria-label="On this page">
+        <a href="#quickstart">Quickstart</a>
         <a href="#guarantees">Guarantees</a>
         <a href="#workflow">Workflow</a>
-        <a href="#quickstart">Quickstart</a>
       </nav>
     </div>
   </header>
@@ -137,30 +135,51 @@
     <div class="hero">
       <div>
         <h1>Contract as a Code (CAAC)</h1>
-        <p class="lead">Write software contracts as explicit clauses and cases. Prove your coding agent kept them with revision-bound execution evidence, four-gate acceptance, and bounded admission.</p>
+        <p class="lead">Does your test catch a broken implementation? CAAC links a requirement to a test and checks what happens when you change the code.</p>
+        <p class="lead">An echo function should return its input. The demo changes a copy to always return <code>ping</code>. Which input exposes the bug?</p>
         <div class="actions">
-          <a class="button primary" href="./feature-map.html">Open Live Feature Map</a>
+          <a class="button primary" href="#quickstart">Try the demo</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code">View on GitHub</a>
-          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0">v0.15.0 Release</a>
+          <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0">Download v0.16.0</a>
           <a class="button" href="https://github.com/lazy9sascha/contract-as-a-code/discussions">GitHub Discussions</a>
         </div>
       </div>
       <section class="preview" aria-labelledby="preview-title">
-        <div class="preview-header">
-          <h2 id="preview-title"><code>BATCH-006</code></h2>
-          <span class="classification">Current Pass</span>
-        </div>
-        <p class="case-title">Continue after error</p>
-        <p>The batch reports a zero divisor, then returns 4 for the next pair, 9 ÷ 2.</p>
-        <dl class="facts">
-          <div><dt>Clauses</dt><dd>19</dd></div>
-          <div><dt>Current pass</dt><dd>1</dd></div>
-          <div><dt>Unverified</dt><dd>18</dd></div>
-        </dl>
-        <p class="caption"><code>caac map</code> rendered <code>examples/batch-division.md</code> with a recorded test run and an example acceptance manifest. The report captures revision <a href="https://github.com/lazy9sascha/contract-as-a-code/commit/41592ee9a39c06226067a09501bb0ed048006269"><code>41592ee</code></a>.</p>
-        <a class="preview-link" href="./feature-map.html">Inspect the recorded run and gate &rarr;</a>
+        <h2 id="preview-title">Echo test results</h2>
+        <table aria-labelledby="preview-title">
+          <thead><tr><th scope="col">Input</th><th scope="col">Original</th><th scope="col">Broken copy</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>ping</code></th><td><code>ping</code></td><td><code>ping</code></td></tr>
+            <tr><th scope="row"><code>pong</code></th><td><code>pong</code></td><td><code>ping</code></td></tr>
+          </tbody>
+        </table>
+        <p><code>ping</code> passes on both versions. CAAC flags the missed bug as <code>false-green-test</code>.</p>
+        <p><strong><code>pong</code> catches the bug.</strong> The responses differ, so CAAC reports <code>detected-regression</code>.</p>
       </section>
     </div>
+    <section class="section" id="quickstart" aria-labelledby="quickstart-title">
+      <h2 id="quickstart-title">Try the echo demo</h2>
+      <p class="instructions">Both options require Git and Python 3. The demo creates and removes its own test repository.</p>
+      <div class="quickstart">
+        <div>
+          <h3>Use a prebuilt binary</h3>
+          <p>On Apple Silicon macOS or x86-64 Linux with glibc, <a href="https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0">download v0.16.0</a> and <a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/quickstart.md#download-a-prebuilt-binary">verify the archive before extraction</a>.</p>
+          <p>In the directory with the extracted binary, run <code>./caac demo</code>.</p>
+        </div>
+        <div class="terminal">
+          <div class="terminal-header">
+            <h3>Build from source with Rust</h3>
+            <button id="copy" type="button">Copy commands</button>
+          </div>
+          <pre id="commands"><code>git clone https://github.com/lazy9sascha/contract-as-a-code.git
+cd contract-as-a-code
+cargo run --locked -- demo</code></pre>
+          <span id="copy-status" role="status"></span>
+          <p><code>cargo run</code> runs the demo without installing <code>caac</code>.</p>
+        </div>
+      </div>
+      <p class="instructions">To use <code>caac</code> in your own project, <a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/quickstart.md#install-the-cli-for-use-outside-this-checkout">install the CLI from source</a>, then <a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/quickstart.md#verify-one-case">verify one case</a>.</p>
+    </section>
     <section class="section" id="guarantees" aria-labelledby="guarantees-title">
       <h2 id="guarantees-title">Core guarantees</h2>
       <div class="guarantees">
@@ -180,9 +199,11 @@
           <p>The runner checks owner-approved paths and scope. It records admission under a journal lock before launching a trusted command. A child failure or signal records <code>uncertain</code> and blocks a retry until reconciliation.</p>
         </article>
         <article class="guarantee">
-          <h3>Visual feature map and local MCP</h3>
+          <h3>Feature maps, impact, and local MCP</h3>
           <code>caac map</code>
-          <p>Render one contract to offline HTML, Markdown, or JSON. <code>caac mcp</code> exposes five read-only tools to coding agents.</p>
+          <p>Render one contract to offline HTML, Markdown, or JSON. Use <code>caac impact</code> to find evidence bindings affected by a Git change.</p>
+          <p><a href="./feature-map.html#BATCH-006">View the saved BATCH-006 report</a>. This separate batch division example checks a saved receipt without rerunning the test. One clause passed and 18 remain unverified. The report shows the expected result only.</p>
+          <p><code>caac mcp</code> exposes five read-only tools to coding agents.</p>
           <ul>
             <li><code>caac_lint</code></li>
             <li><code>caac_evidence_check</code></li>
@@ -203,26 +224,6 @@
         <li><span>Admit</span></li>
         <li><span>Map &amp; MCP</span></li>
       </ol>
-      <div class="quickstart" id="quickstart">
-        <div>
-          <h3>Create a draft and view a map</h3>
-          <p>Run these commands from the repository root. <code>init</code> creates a starter contract. <code>map</code> renders the batch example with unverified clauses.</p>
-          <p><a href="https://github.com/lazy9sascha/contract-as-a-code/blob/main/docs/execution-evidence.md">Run and check a case</a></p>
-        </div>
-        <div class="terminal">
-          <div class="terminal-header">
-            <span>Shell</span>
-            <button id="copy" type="button">Copy commands</button>
-          </div>
-          <pre id="commands"><code>cargo run --locked -- lint examples/batch-division.md
-output=$(mktemp -d)
-cargo run --locked -- init "$output/payment-contract" --title "Payment retry"
-cargo run --locked -- map --contract examples/batch-division.md \
-  --format html --output "$output/batch-map.html"
-printf '%s\n' "$output/batch-map.html"</code></pre>
-          <span id="copy-status" role="status"></span>
-        </div>
-      </div>
     </section>
   </main>
   <footer class="site-footer">

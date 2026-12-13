@@ -2,14 +2,14 @@
 
 [Machine-readable guide](feature-map.json)
 
-Use `caac map` to see which clauses have current execution evidence. The report shows cases, open decisions, and the exact hashes of the selected contract and verification records.
+Use `caac map` to see which cases passed, which test ran, and what the test returned. The map checks saved receipts without running tests. With no selected receipts or gates, every clause starts as `unverified`.
 
 ## Feature map
 
 | Format | Use |
 | --- | --- |
-| `html` | Open one local HTML file. Filter clause cards by status or show open decisions. Expand a case or verification record for details. |
-| `md` | Paste the summary table, clause tables, and Mermaid flowchart into a pull request or CI summary. |
+| `html` | Filter clause cards by status or show open decisions. Append a clause ID such as `#BATCH-006` to the file URL to open that card. |
+| `md` | Share the clause tables, verification details, and Mermaid flowchart in a pull request or CI summary. |
 | `json` | Read the same model as deterministic `caac-feature-map-v1` JSON. |
 
 ## Render a map
@@ -29,7 +29,22 @@ caac map --root . --contract examples/batch-division.md \
   --format md --output /tmp/batch-map.md
 ```
 
-Substitute paths to your recorded binding, run, and acceptance manifest. Repeat an option pair to check another record. The command pairs the first file with the first run, then continues in order. Omit either type of pair if you do not use it. A passing gate also confirms its bound execution receipt.
+Substitute paths to your recorded binding, run, and acceptance manifest. Repeat an option pair to check another record. The command pairs the first file with the first run, then continues in order. Omit either type of pair if you do not use it. Each gate checks its bound execution receipt.
+
+## Trace a pass
+
+Read the verified case count first. A clause with `current-pass` and `1/2 cases verified` has evidence for one case. Find that case under **Evidence** or **Gate**. Compare its input, expected result, and actual result. In HTML, open **Files and hashes** to locate the selected run.
+
+If the receipt includes a **Negative control**, compare the original result with the result from the changed copy. The map shows the changed file and any recorded observation. `detected-regression` means the test caught that change. `false-green-test` means both runs passed, so CAAC blocked the case.
+
+| JSON `check` | What the receipt shows |
+| --- | --- |
+| `json-observation` | CAAC compared `observation.expected` with `observation.actual`. A difference fails the check even when the process exits with code 0. |
+| `cargo-test` | Cargo reported a result for the named test. The receipt has no observed value. |
+| `exit-status-only` | CAAC checked the command's exit status. It did not compare the output with the expected result. |
+| `unavailable` | The run or the required observation is missing, or the test could not run. |
+
+In JSON, read `evidence[]` for a selected binding and `gates[].execution` for a matching gate receipt. For Cargo, look for `test`, `cargo_target`, and `test_file`. For commands, the map shows the executable name in `program` and the declared `test_file`. It omits command arguments. Review paths, inputs, and observed values before you share a map.
 
 ## Read clause status
 
@@ -37,19 +52,20 @@ Substitute paths to your recorded binding, run, and acceptance manifest. Repeat 
 | --- | --- |
 | `blocked` | A selected execution failed, or a selected gate reports a block that requires more than replaying changed inputs. |
 | `stale` | A selected record refers to changed inputs. A gate blocked only by stale evidence or the associated contract revision still shows its blocked result in the details. |
-| `current-pass` | A selected record proves a passing run on the current revision. All selected gates for the clause pass. |
+| `current-pass` | At least one selected record shows a passing run on the current revision. All selected gates for the clause pass. |
 | `unverified` | The selected checks contain no execution result for the clause. |
 
-The summary counts a clause once. Blocked takes precedence over stale, then current pass. Each clause shows the number of verified cases over the number of declared cases. A case counts once when its selected checks show a current pass with no stale or blocked result. Cases with no selected checks remain outside the verification scope. Open decisions are listed separately.
+The summary counts a clause once. Blocked takes precedence over stale, then current pass. Each clause shows the number of verified cases over the number of declared cases. A case counts once when its selected checks show a current pass with no stale or blocked result. Cases with no selected checks remain outside the verification scope. The map lists open decisions separately.
 
-The map reports `verification_mode: receipt-only`. Renderers inspect recorded evidence without replaying the cases.
+All formats report `receipt-only` as the verification mode. A separate replay does not change what the map checks.
 
 The HTML uses local styles and a local filter script. It loads no external resources. All three formats describe the inputs checked when you ran the command. Recreate the report after an edit.
 
 ```mermaid
 flowchart LR
     Contract["Read visible clauses, cases, and open decisions"] --> Checks["Check selected receipts and gates"]
-    Checks --> Model["Count clause statuses"]
+    Checks --> Cases["Match each receipt to its case and test"]
+    Cases --> Model["Count verified cases and clause statuses"]
     Model --> HTML["Filter HTML cards"]
     Model --> Markdown["Read tables and flowchart"]
     Model --> JSON["Read the canonical JSON"]

@@ -73,17 +73,24 @@ impl Status {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct Record {
+pub(crate) struct Record {
     pub(super) status: Status,
-    file: String,
+    pub(crate) file: String,
     mutated_sha256: String,
     #[serde(flatten)]
     test: TestRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    observation: Option<Observation>,
+    pub(crate) observation: Option<Observation>,
 }
 
 impl Record {
+    pub(crate) fn status_label(&self) -> &'static str {
+        match self.status {
+            Status::DetectedRegression => "detected-regression",
+            Status::FalseGreenTest => "false-green-test",
+        }
+    }
+
     pub(super) fn result(&self) -> ResultKind {
         match self.status {
             Status::DetectedRegression => ResultKind::Passed,
@@ -114,6 +121,7 @@ impl Record {
             &out.join(LOG_DIRECTORY),
             &self.test,
             self.observation.as_ref(),
+            super::Trial::NegativeControl,
         )?;
         if Status::from_result(result) != Some(self.status) {
             return Err("Negative control logs do not match the recorded status".into());
@@ -186,7 +194,12 @@ impl Prepared {
     pub(super) fn run(mut self, out: &Path) -> Result<Record, String> {
         let logs = out.join(LOG_DIRECTORY);
         fs::create_dir(&logs).map_err(|error| error.to_string())?;
-        execute_receipt(&self.workspace, &logs, &mut self.trial);
+        execute_receipt(
+            &self.workspace,
+            &logs,
+            &mut self.trial,
+            super::Trial::NegativeControl,
+        );
         let status = Status::from_result(self.trial.result).ok_or_else(|| {
             format!(
                 "Negative control did not complete the bound test. See negative-control logs. {}",

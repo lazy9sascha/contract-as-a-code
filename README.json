@@ -14,15 +14,34 @@
     }
   },
   "quickstart": {
+    "command": "cargo run --locked -- demo",
+    "prebuilt": "./caac demo",
+    "default_mutation": false,
+    "requires": ["Rust", "Git", "Python 3"],
+    "expected": ["stale", "false-green-test", "detected-regression"],
+    "install": "cargo install --locked --path .",
+    "existing_project": "caac init --from-project . --title \"Calculator\" --test-file tests/test_sum.py",
+    "pytest": "Require exit 0 and at least one ordinary pass in the selected file.",
+    "review": "Resolve the open question with the owner. Update the binding if the clause or case changes. Commit both files.",
+    "after_review_and_commit": "caac verify"
+  },
+  "lint": {
     "command": "cargo run --locked -- lint examples/batch-division.md",
     "expected_output": "PASS: declared syntax and case bindings. Semantic review pending."
   },
+  "prebuilt_binaries": {
+    "platforms": ["Apple Silicon macOS", "x86-64 Linux with glibc"],
+    "guide": "docs/quickstart.md#download-a-prebuilt-binary"
+  },
   "feature_map": {
+    "demo": "docs/quickstart.md",
     "draft": "docs/init.md",
+    "verify_case": "docs/quickstart.md",
     "map": "docs/feature-map.md",
     "agent": "docs/skill-workflows.md",
     "mcp_verify": "docs/skill-workflows.md#local-mcp-review",
     "verify": "docs/execution-evidence.md",
+    "impact": "docs/impact.md",
     "command_evidence": "docs/execution-evidence.md#run-an-existing-test-command",
     "zero_trust": "docs/execution-evidence.md#verify-from-a-clean-checkout",
     "negative_control": "docs/execution-evidence.md#check-that-a-test-detects-a-regression",
@@ -31,20 +50,24 @@
     "exec": "docs/admission.md#run-a-trusted-command",
     "source_scope": "docs/source-scope.md"
   },
-  "workflow": ["draft", "lint", "run", "compare", "review", "gate", "admit", "exec"],
-  "workflow_branches": [["gate", "map"]],
+  "mcp_tools": ["caac_lint", "caac_evidence_check", "caac_gate_check", "caac_admit_check", "caac_impact"],
+  "workflow": ["demo", "draft", "lint", "run", "compare", "review", "gate", "admit", "exec"],
+  "workflow_branches": [["gate", "map"], ["draft", "verify_case"], ["verify_case", "map"]],
   "releases": {
     "0.10.1": "released",
     "0.11.0": "released",
     "0.12.0": "released",
     "0.13.0": "released",
     "0.14.0": "released",
-    "0.15.0": "release preparation"
+    "0.15.0": "released",
+    "0.16.0": "verified scope complete"
   },
   "release_links": {
     "0.11.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.11.0",
     "0.12.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.12.0",
     "0.13.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.13.0",
-    "0.14.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0"
+    "0.14.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0",
+    "0.15.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0",
+    "0.16.0": "https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0"
   }
 }

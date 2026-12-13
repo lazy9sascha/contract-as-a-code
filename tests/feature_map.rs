@@ -1,6 +1,9 @@
 #[path = "support/batch_basis.rs"]
 mod batch_basis;
 
+#[path = "support/command_basis.rs"]
+mod command_basis;
+
 use batch_basis::{BINDING, CONTRACT, RECEIPT, digest, evidence, fixture_command, start};
 use serde_json::{Value, json};
 use std::{
@@ -89,6 +92,19 @@ fn verified_batch_renders_all_formats_from_the_same_revision() {
     assert_eq!(batch["status"], "current-pass");
     assert_eq!(batch["cases"][0]["name"], "Continue after error");
     assert_eq!(batch["evidence"][0]["receipt_sha256"], receipt_hash);
+    let cargo = &batch["evidence"][0];
+    assert_eq!(cargo["check"], "cargo-test");
+    assert_eq!(cargo["test_file"], "tests/batch.rs");
+    assert_eq!(cargo["test"], "batch_006_continues_after_zero_divisor");
+    assert_eq!(cargo["cargo_target"], "batch");
+    assert_eq!(cargo["expected"], batch["cases"][0]["expected"]);
+    assert!(cargo.get("observation").is_none());
+    for text in [&markdown, &html] {
+        assert!(text.contains("batch_006_continues_after_zero_divisor"));
+        assert!(text.contains("No observation recorded."));
+        assert!(!text.contains("Exit status only"));
+        assert!(text.contains("without rerunning tests"));
+    }
     assert_eq!(batch["gates"][0]["manifest_sha256"], gate_hash);
     assert_eq!(batch["gates"][0]["receipt_sha256"], receipt_hash);
     assert_eq!(batch["gates"][0]["overall"], "passed");
@@ -97,6 +113,9 @@ fn verified_batch_renders_all_formats_from_the_same_revision() {
         "{markdown}"
     );
     assert!(markdown.contains("```mermaid\nflowchart LR"), "{markdown}");
+    assert_eq!(html.matches("id=\"BATCH-006\"").count(), 1);
+    assert_eq!(html.matches("class=\"verification\" open").count(), 1);
+    assert!(markdown.contains("- **Input** `[(1, 0), (9, 2)]`"));
     assert!(html.contains("data-status=\"current-pass\"><header><h3>BATCH-006</h3>"));
     assert!(
         html.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'")
@@ -125,6 +144,213 @@ fn verified_batch_renders_all_formats_from_the_same_revision() {
     assert_eq!(batch["evidence"], json!([]));
     assert_eq!(batch["gates"][0]["manifest"], gate.to_str().unwrap());
     assert_eq!(batch["gates"][1]["manifest"], second_gate.to_str().unwrap());
+    assert_eq!(batch["gates"][0]["execution"]["test"], cargo["test"]);
+}
+
+fn command_maps(fixture: &command_basis::Fixture, run: &Path) -> [String; 3] {
+    let dest = run.parent().unwrap();
+    let gate = dest.join("gate.json");
+    fixture.write_authority(run, &gate, &dest.join("request.json"));
+    ["json", "md", "html"].map(|format| {
+        let path = dest.join(format!("command.{format}"));
+        let mut cmd = command(
+            &fixture.root,
+            Path::new(command_basis::CONTRACT),
+            format,
+            &path,
+        );
+        cmd.args([
+            "--evidence-binding",
+            command_basis::BINDING,
+            "--evidence-run",
+        ])
+        .arg(run);
+        with_gate(&mut cmd, &gate, run);
+        rendered(&mut cmd, &path)
+    })
+}
+
+#[test]
+fn command_maps_show_the_checked_observation_and_hide_arguments() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::new(temporary.path());
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let [canonical, markdown, html] = command_maps(&fixture, &run);
+    let map: Value = serde_json::from_str(&canonical).unwrap();
+    let clause = clause(&map, "PY-001");
+    assert_eq!(clause["verified_cases"], 1);
+    for record in [&clause["evidence"][0], &clause["gates"][0]["execution"]] {
+        assert_eq!(record["check"], "json-observation");
+        assert_eq!(record["program"], "python3");
+        assert_eq!(record["test_file"], "test_case.py");
+        assert_eq!(record["input"], "19 and 23");
+        assert_eq!(
+            record["observation"]["expected"],
+            json!({"status":"ok", "total":42})
+        );
+        assert_eq!(
+            record["observation"]["actual"],
+            record["observation"]["expected"]
+        );
+        assert!(record.get("command").is_none());
+    }
+    for text in [&canonical, &markdown, &html] {
+        assert!(!text.contains("CAAC_VALUE"));
+        assert!(text.contains("receipt-only"));
+    }
+    for text in [&markdown, &html] {
+        assert!(text.contains("python3") && text.contains("test_case.py"));
+        assert!(text.contains("19 and 23"));
+        assert!(text.contains("Expected") && text.contains("Actual"));
+        assert!(!text.contains("No observation recorded."));
+    }
+    assert!(markdown.contains(r#""total": 42"#));
+    assert!(html.contains("&quot;total&quot;: 42"));
+}
+
+#[test]
+fn command_maps_distinguish_mutated_results_from_the_passing_baseline() {
+    for (replacement, status, total, exit, clause_status) in [
+        (
+            "left + right + 1",
+            "detected-regression",
+            43,
+            0,
+            "current-pass",
+        ),
+        ("42", "false-green-test", 42, 1, "blocked"),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut fixture = command_basis::Fixture::new(temporary.path());
+        fixture.binding["negative_control"] = json!({
+            "file": command_basis::SOURCE,
+            "find": "left + right",
+            "replace": replacement
+        });
+        fs::write(
+            fixture.root.join(command_basis::BINDING),
+            serde_json::to_vec(&fixture.binding).unwrap(),
+        )
+        .unwrap();
+        let run = temporary.path().join("run");
+        let output = fixture.evidence("run", &run);
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        let [canonical, markdown, html] = command_maps(&fixture, &run);
+        let map: Value = serde_json::from_str(&canonical).unwrap();
+        let clause = clause(&map, "PY-001");
+        assert_eq!(clause["status"], clause_status);
+        for record in [&clause["evidence"][0], &clause["gates"][0]["execution"]] {
+            assert_eq!(record["observation"]["actual"]["total"], 42);
+            let control = &record["negative_control"];
+            assert_eq!(control["status"], status);
+            assert_eq!(control["file"], command_basis::SOURCE);
+            assert_eq!(control["observation"]["actual"]["total"], total);
+        }
+        for (text, observed) in [
+            (&markdown, format!(r#""total": {total}"#)),
+            (&html, format!("&quot;total&quot;: {total}")),
+        ] {
+            for (label, value) in [
+                ("Negative control", status),
+                ("Mutated file", command_basis::SOURCE),
+                ("Mutated result", observed.as_str()),
+            ] {
+                assert!(
+                    text.lines()
+                        .any(|line| line.contains(label) && line.contains(value)),
+                    "Missing {label} {value} in {text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_observations_are_visible_and_escaped() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::new(temporary.path());
+    fs::write(
+        fixture.root.join(command_basis::SOURCE),
+        "def total(left, right):\n    return '<script>alert(1)</script>'\n",
+    )
+    .unwrap();
+    let run = temporary.path().join("run");
+    assert_eq!(fixture.evidence("run", &run).status.code(), Some(1));
+    let [canonical, markdown, html] = command_maps(&fixture, &run);
+    let map: Value = serde_json::from_str(&canonical).unwrap();
+    let clause = clause(&map, "PY-001");
+    assert_eq!(clause["status"], "blocked");
+    let observed = &clause["evidence"][0]["observation"];
+    assert_eq!(observed["expected"]["total"], 42);
+    assert_eq!(observed["actual"]["total"], "<script>alert(1)</script>");
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    assert!(markdown.contains("&#60;script&#62;alert(1)&#60;/script&#62;"));
+    assert!(!html.contains("<script>") && !markdown.contains("<script>"));
+}
+
+#[test]
+fn exit_status_only_does_not_claim_an_observation_from_stdout() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut fixture = command_basis::Fixture::new(temporary.path());
+    fixture
+        .binding
+        .as_object_mut()
+        .unwrap()
+        .remove("observation");
+    fs::write(
+        fixture.root.join(command_basis::BINDING),
+        serde_json::to_vec(&fixture.binding).unwrap(),
+    )
+    .unwrap();
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        fs::read_to_string(run.join("test.stdout"))
+            .unwrap()
+            .contains("CAAC_OBSERVATION")
+    );
+    let [canonical, markdown, html] = command_maps(&fixture, &run);
+    let map: Value = serde_json::from_str(&canonical).unwrap();
+    let clause = clause(&map, "PY-001");
+    assert_eq!(clause["status"], "current-pass");
+    for record in [&clause["evidence"][0], &clause["gates"][0]["execution"]] {
+        assert_eq!(record["check"], "exit-status-only");
+        assert!(record.get("observation").is_none());
+    }
+    for text in [&markdown, &html] {
+        assert!(text.contains("Exit status only. No observation recorded."));
+    }
+}
+
+#[test]
+fn a_gate_for_a_different_case_does_not_borrow_the_observation() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    let fixture = command_basis::Fixture::new(dir);
+    let run = dir.join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let gate = dir.join("gate.json");
+    fixture.write_authority(&run, &gate, &dir.join("request.json"));
+    let mut approval: Value = serde_json::from_slice(&fs::read(&gate).unwrap()).unwrap();
+    approval["case"] = json!("Subtract");
+    fs::write(&gate, serde_json::to_vec(&approval).unwrap()).unwrap();
+    let path = dir.join("map.json");
+    let mut cmd = command(
+        &fixture.root,
+        Path::new(command_basis::CONTRACT),
+        "json",
+        &path,
+    );
+    let json = rendered(with_gate(&mut cmd, &gate, &run), &path);
+    let map: Value = serde_json::from_str(&json).unwrap();
+    let clause = clause(&map, "PY-001");
+    assert_eq!(clause["status"], "blocked");
+    assert!(clause["gates"][0].get("execution").is_none());
+    assert!(json.contains("evidence-case-mismatch"));
 }
 
 #[test]

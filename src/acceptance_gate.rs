@@ -117,7 +117,7 @@ pub struct Report {
     #[serde(skip)]
     pub(crate) manifest_sha256: String,
     #[serde(skip)]
-    pub(crate) receipt_sha256: Option<String>,
+    pub(crate) checked_receipt: Option<execution_evidence::CheckedReceipt>,
     overall: &'static str,
     pub(crate) verification_mode: execution_evidence::VerificationMode,
     pub(crate) contract: String,
@@ -286,7 +286,7 @@ impl Manifest {
         &self,
         root: &Path,
         out: &Path,
-    ) -> Result<(Gate, Option<String>), String> {
+    ) -> Result<(Gate, Option<execution_evidence::CheckedReceipt>), String> {
         let name = &self.acceptance.evidence_binding;
         let (binding, binding_sha256) =
             execution_evidence::read_binding(&checkout_file(root, name)?)?;
@@ -363,7 +363,7 @@ impl Manifest {
                 "Obtain a passing execution receipt for the case.",
             ));
         }
-        Ok((Gate::new(diagnostics), Some(checked.sha256)))
+        Ok((Gate::new(diagnostics), Some(checked)))
     }
 
     fn owner_acceptance(&self, path: &str) -> Gate {
@@ -416,7 +416,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
     }
     let syntax_and_binding = manifest.syntax_and_binding(&root)?;
     let semantic_review = manifest.semantic_review(&selected);
-    let (execution_evidence, receipt_sha256) = manifest.execution_evidence(&root, out)?;
+    let (execution_evidence, checked_receipt) = manifest.execution_evidence(&root, out)?;
     let owner_acceptance = manifest.owner_acceptance(&selected);
     let accepted = [
         &syntax_and_binding,
@@ -434,7 +434,7 @@ pub fn check(root: &Path, manifest_path: &Path, out: &Path) -> Result<Report, St
             accepted_scope: manifest.acceptance.accepted_scope,
         }),
         manifest_sha256,
-        receipt_sha256,
+        checked_receipt,
         overall: if accepted { "passed" } else { "blocked" },
         verification_mode: execution_evidence::VerificationMode::ReceiptOnly,
         contract: manifest.contract,
