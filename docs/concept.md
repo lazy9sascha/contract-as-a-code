@@ -199,7 +199,7 @@ New design outputs require corresponding task reviews. This table does not accep
 
 | Existing document | Authority and current revision status | Reconciliation proposal and reason |
 | --- | --- | --- |
-| [Workspace instructions](../../AGENTS.md) | Working instructions inherited by this repository. | Retain. They govern agent conduct, not product capability claims. |
+| Workspace instructions, `AGENTS.md` in the parent workspace | Working instructions inherited by this repository. | Retain. They govern agent conduct, not product capability claims. |
 | Repository instructions | Working instructions. RUN-001 retains the earlier input. The current file adds Sol high design and review. | Retain product direction, Rust scope, and current assignments. Host model preferences do not prescribe the product's LLM provider. |
 | [README](../README.md) | Current product overview and prototype instructions, not an acceptance record. | Retain upper-controller premise. Link accepted concept later. No current standalone-checker conflict exists. |
 | [CONTRACT](../CONTRACT.md) | Draft method rules. Retained SHA-256 `36e2ffbd4c39759ab038173ed6125f08772138d44eb3fa5d91772939111a68c8`. | Retain method obligations provisionally. Its self-authority applies to that draft, not the entire product. |
