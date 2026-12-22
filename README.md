@@ -197,6 +197,10 @@ semantic completeness or conceptual 0.1.0 acceptance.
 See [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md). Use conventional commits.
 
 Install git hooks: `git config core.hooksPath .githooks`.
+The pre-commit hook checks the staged tree. Unstaged and untracked files do not
+affect the result. The hook keeps its snapshot and build output in
+`caac-pre-commit` in the Git directory of each worktree. You can remove that
+directory when no commit is running.
 
 ## License
 
