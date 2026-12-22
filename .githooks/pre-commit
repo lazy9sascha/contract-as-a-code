@@ -6,6 +6,13 @@ echo "Running pre-commit checks on the staged tree..."
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 tree=$(git write-tree)
+entries=$(git ls-tree -r "$tree")
+links=$(printf '%s\n' "$entries" | awk -F '\t' '/^120000 / { print $2 }')
+if [ -n "$links" ]; then
+    echo "The staged check does not support symlinks. Remove them from the commit:"
+    printf '%s\n' "$links"
+    exit 1
+fi
 objects=$(cd "$(git rev-parse --git-path objects)" && pwd)
 work=$(git rev-parse --absolute-git-dir)/caac-pre-commit
 snapshot=$work/tree

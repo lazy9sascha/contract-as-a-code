@@ -71,7 +71,7 @@
       "command": "results=$(mktemp -d)\npython3 -I scripts/check-contract-impact.py --base BASE_COMMIT --out \"$results/impact\""
     },
     "pre_commit": {
-      "description": "The repository's pre-commit hook checks the BATCH-006 review against staged Git blobs. Run the same check from the repository root. The hook checks the review before formatting checks and tests.",
+      "description": "The repository's pre-commit hook checks the BATCH-006 review against staged Git blobs. Run the same check from the repository root. The hook checks the review before tests.",
       "command": "python3 -I scripts/check-contract-impact.py --staged"
     }
   },

@@ -12,6 +12,7 @@ mkdir "$scratch/bin" "$scratch/repo"
 cat > "$scratch/bin/cargo" <<'CARGO'
 #!/bin/sh
 set -eu
+echo "$1" >> "$CALLS"
 case $1 in
     build)
         mkdir -p "$CARGO_TARGET_DIR/debug"
@@ -30,7 +31,7 @@ case $1 in
 esac
 CARGO
 chmod +x "$scratch/bin/cargo"
-export PATH="$scratch/bin:$PATH"
+export PATH="$scratch/bin:$PATH" CALLS="$scratch/calls"
 
 cd "$scratch/repo"
 git init --quiet
@@ -42,6 +43,7 @@ cp "$root/.gitattributes" .
 cp "$root/.githooks/pre-commit" .githooks/
 cp "$root/scripts/check-contract-impact.py" scripts/
 cp "$root/tests/checkout_bytes.sh" tests/
+echo 'echo checkout_bytes >> "$CALLS"' >> tests/checkout_bytes.sh
 printf '{"contract": "app.txt", "artifacts": []}\n' > examples/batch-006-review.json
 cat > check.sh <<'CHECK'
 [ "$(cat app.txt)" = "$(cat lib.txt)" ] && [ "$(cat other.txt)" = ok ]
@@ -99,7 +101,14 @@ if sh check.sh; then
     echo "The working tree must fail here." >&2
     exit 1
 fi
+: > "$CALLS"
 expect_committed
+for call in checkout_bytes fmt test clippy; do
+    if ! grep -qx "$call" "$CALLS"; then
+        echo "The hook did not call: $call" >&2
+        exit 1
+    fi
+done
 [ "$(git show HEAD:other.txt)" = ok ]
 [ "$(git status --porcelain)" = " M other.txt
 ?? notes.txt" ]
@@ -128,6 +137,22 @@ fi
 grep -q "Cannot lock the snapshot" "$scratch/commit.log"
 rmdir .git/caac-pre-commit/lock
 expect_committed -a
+
+ln -s ../outside "my link"
+git add "my link"
+before=$(state)
+: > "$CALLS"
+if git commit -m "test: must fail" > "$scratch/commit.log" 2>&1; then
+    echo "Commit accepted a symlink." >&2
+    exit 1
+fi
+grep -q "does not support symlinks" "$scratch/commit.log"
+grep -qx "my link" "$scratch/commit.log"
+[ "$(state)" = "$before" ]
+[ -L "my link" ]
+[ ! -e .git/caac-pre-commit/lock ]
+[ ! -s "$CALLS" ]
+git rm --quiet --force "my link"
 
 git worktree add --quiet -b linked "$scratch/linked"
 cd "$scratch/linked"
