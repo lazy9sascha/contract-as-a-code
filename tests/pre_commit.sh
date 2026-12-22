@@ -95,7 +95,10 @@ expect_rejected
 git add lib.txt
 echo broken > other.txt
 echo untracked > notes.txt
-! sh check.sh
+if sh check.sh; then
+    echo "The working tree must fail here." >&2
+    exit 1
+fi
 expect_committed
 [ "$(git show HEAD:other.txt)" = ok ]
 [ "$(git status --porcelain)" = " M other.txt
