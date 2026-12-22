@@ -79,8 +79,14 @@ fn unique_slug(title: &str, seen: &mut HashMap<String, usize>) -> String {
     slug
 }
 
-fn explicit_ids(html: &str, anchors: &mut BTreeSet<String>) {
-    for tag in html.split('<') {
+fn explicit_ids(mut html: &str, anchors: &mut BTreeSet<String>) {
+    let mut visible = String::new();
+    while let Some((before, comment)) = html.split_once("<!--") {
+        visible.push_str(before);
+        html = comment.split_once("-->").map_or("", |(_, after)| after);
+    }
+    visible.push_str(html);
+    for tag in visible.split('<') {
         let tag = tag.split('>').next().unwrap_or_default();
         let mut words = tag.split_ascii_whitespace();
         let element = words.next().unwrap_or_default();
@@ -277,6 +283,25 @@ fn missing_files_anchors_and_outside_targets_are_reported() {
             "a.md:5: a.md#title-1 has no matching anchor",
             "a.md:6: ../a.md leaves the repository",
             "a.md:7: gone.md has no tracked target",
+        ]
+    );
+}
+
+#[test]
+fn ids_in_html_comments_are_not_anchors() {
+    let root = repository(&[(
+        "a.md",
+        "<!-- <a id=\"block\"></a> --> <a id=\"beside-block\"></a>\n\n\
+         <!--\n<a id=\"lines\"></a>\n-->\n\n\
+         text <!-- <a id=\"inline\"></a> --> <a id=\"beside-inline\"></a>\n\n\
+         [1](#block)\n[2](#lines)\n[3](#inline)\n[4](#beside-block)\n[5](#beside-inline)\n",
+    )]);
+    assert_eq!(
+        broken_links(root.path()),
+        [
+            "a.md:10: #lines has no matching anchor",
+            "a.md:11: #inline has no matching anchor",
+            "a.md:9: #block has no matching anchor",
         ]
     );
 }
