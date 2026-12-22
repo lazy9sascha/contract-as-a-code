@@ -8,6 +8,15 @@ Markdown edits propose changes to the canonical schema. The compiler derives one
 
 [Roadmap](../ROADMAP.md#0170-contract-language-and-compiler) · [Canonical schema](contract-model.md#d03-canonical-schema-and-derived-documents) · [Machine-readable example and checks](controlled-english.json)
 
+## Decision gates
+
+A pending gate is a proposal, not accepted behavior. Only the owner can decide a gate. Each decision records the role `owner` and the date. The `decision_gates` test checks these records.
+
+| Gate | Question | Proposal | Affects | Revision | Status | Decided by | Date |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner acceptance |  |  |  | draft-1 | `pending` |  |  |
+| INC-002 | What does `successor` do with input 255? | Reject it with `LimitReached`. | example_markdown, ir.rules, expected.pseudocode, expected.tests, expected.obligations |  | `pending` |  |  |
+
 ## Example contract
 
 INC-001 covers inputs 0 through 254. INC-002 proposes an explicit rejection at 255 for this draft. The earlier example left 255 outside its domain. This proposal requires a separate decision on the new error behavior.

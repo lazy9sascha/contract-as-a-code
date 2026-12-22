@@ -1,6 +1,26 @@
 {
   "title": "Controlled English for byte operations",
   "status": "Draft for 0.17.0. Owner acceptance is pending. The current CLI parses the example but does not compile these rules.",
+  "gate_rule": "A pending gate is a proposal, not accepted behavior. Only the owner can decide a gate. Each decision records the role `owner` and the date. The `decision_gates` test checks these records.",
+  "owner_acceptance": {
+    "status": "pending",
+    "revision": "draft-1"
+  },
+  "decisions": [
+    {
+      "id": "INC-002",
+      "question": "What does `successor` do with input 255?",
+      "proposal": "Reject it with `LimitReached`.",
+      "status": "pending",
+      "affects": [
+        "example_markdown",
+        "ir.rules",
+        "expected.pseudocode",
+        "expected.tests",
+        "expected.obligations"
+      ]
+    }
+  ],
   "scope": "The proposed profile caac-byte-v0 uses STE100 writing principles and a restricted English grammar. It makes no claim of full ASD dictionary compliance.",
   "authority": "Markdown edits propose changes to the canonical schema. The compiler derives one typed intermediate representation (IR) from the reviewed schema. It never infers missing behavior.",
   "decision": "Keep the actor first. The existing parser treats all words before `must` as the actor. A leading condition changes that field. A bare symbolic rule lacks the required actor and obligation.",
