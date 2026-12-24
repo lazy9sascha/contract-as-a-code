@@ -7,7 +7,6 @@ use fixture::fixture_command;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::Barrier,
@@ -21,7 +20,7 @@ const KILL_SCRIPT: &str = r#"kill -9 "$1""#;
 const SCHEMA: &str =
     r#"{"name":"Example","operations":[{"name":"value","params":"","returns":"i64"}]}"#;
 const CONCURRENT_PROCESSES: usize = 8;
-const APPLY_ROUNDS: usize = 20;
+const APPLY_ROUNDS: usize = 120;
 const SYNC_ROUNDS: usize = 120;
 
 fn caac(directory: &Path) -> Command {
@@ -417,14 +416,6 @@ impl Drop for StoppedProcess {
     }
 }
 
-struct ReadOnlyDirectory(PathBuf);
-
-impl Drop for ReadOnlyDirectory {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
-    }
-}
-
 fn wait_for(mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !condition() {
@@ -776,37 +767,9 @@ fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fai
     assert!(reference.status.success(), "{reference:?}");
     let code = fs::read(measured.join("code.rs")).unwrap();
 
-    let blocked = root.join("blocked");
-    fs::write(&blocked, "not a directory").unwrap();
-    let file_parent = [
-        "sync",
-        "schema.json",
-        "--code",
-        "code.rs",
-        "--docs",
-        "blocked/docs.md",
-    ];
-    let stopped = run(root, file_parent);
-    if root.join("code.rs").exists() {
-        assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-        assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-        let second = run(root, file_parent);
-        assert_eq!(second.status.code(), Some(2), "{second:?}");
-        assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-        return;
-    }
-
-    let documents = root.join("documents");
-    fs::create_dir(&documents).unwrap();
-    let _restored = ReadOnlyDirectory(documents.clone());
-    fs::set_permissions(&documents, fs::Permissions::from_mode(0o555)).unwrap();
-    let probe = documents.join("probe");
-    if fs::write(&probe, "probe").is_ok() {
-        let _ = fs::remove_file(&probe);
-        return;
-    }
-
-    let directory_parent = [
+    let missing = root.join("missing");
+    std::os::unix::fs::symlink(&missing, root.join("documents")).unwrap();
+    let arguments = [
         "sync",
         "schema.json",
         "--code",
@@ -814,15 +777,16 @@ fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fai
         "--docs",
         "documents/docs.md",
     ];
-    let stopped = run(root, directory_parent);
+
+    let stopped = run(root, arguments);
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
     assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-    assert!(!documents.join("docs.md").exists());
+    assert!(!missing.exists(), "the link target must not exist");
 
-    let second = run(root, directory_parent);
+    let second = run(root, arguments);
     assert_eq!(second.status.code(), Some(2), "{second:?}");
     assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-    assert!(!documents.join("docs.md").exists());
+    assert!(!missing.exists(), "the link target must not exist");
 }
 
 #[test]
