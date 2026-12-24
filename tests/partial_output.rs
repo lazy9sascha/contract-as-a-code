@@ -7,17 +7,22 @@ use fixture::fixture_command;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::Barrier,
     time::{Duration, Instant},
 };
 
 const LIMIT_SCRIPT: &str = r#"trap '' XFSZ; ulimit -f "$1"; shift; exec "$@""#;
 const UNIT_PROBE_SCRIPT: &str =
     r#"trap '' XFSZ; ulimit -f 1; : > "$1"; printf %0512d 0 >> "$1"; printf %0512d 0 >> "$1""#;
+const KILL_SCRIPT: &str = r#"kill -9 "$1""#;
 const SCHEMA: &str =
     r#"{"name":"Example","operations":[{"name":"value","params":"","returns":"i64"}]}"#;
+const CONCURRENT_PROCESSES: usize = 8;
+const APPLY_ROUNDS: usize = 20;
+const SYNC_ROUNDS: usize = 120;
 
 fn caac(directory: &Path) -> Command {
     let mut command = fixture_command(env!("CARGO_BIN_EXE_caac"));
@@ -92,6 +97,13 @@ fn names(directory: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn staged_temporaries(directory: &Path) -> Vec<String> {
+    names(directory)
+        .into_iter()
+        .filter(|name| name.starts_with(".caac-"))
+        .collect()
 }
 
 fn length(path: &Path) -> u64 {
@@ -335,7 +347,7 @@ fn evidence_source(root: &Path, marker: &Path) -> PathBuf {
     .unwrap();
     fs::write(
         source.join("test_case.sh"),
-        "printf started > \"$1\"\nexec sleep 60\n",
+        "printf '%s\\n' \"$$\" > \"$1\"\nexec sleep 30\n",
     )
     .unwrap();
     let binding = json!({
@@ -369,18 +381,39 @@ fn evidence_arguments(action: &str, out: &Path) -> Vec<String> {
     ]
 }
 
-struct StoppedProcess(Child);
+fn marker_process_id(marker: &Path) -> Option<u32> {
+    let text = fs::read_to_string(marker).ok()?;
+    let digits = text.strip_suffix('\n').unwrap_or(text.as_str());
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok().filter(|pid| *pid > 1)
+}
+
+fn stop_process(pid: u32) {
+    let _ = Command::new("sh")
+        .arg("-c")
+        .arg(KILL_SCRIPT)
+        .arg("sh")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+struct StoppedProcess {
+    child: Child,
+    marker: PathBuf,
+}
 
 impl Drop for StoppedProcess {
     fn drop(&mut self) {
-        let _ = Command::new("kill")
-            .arg("-9")
-            .arg(format!("-{}", self.0.id()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Some(pid) = marker_process_id(&self.marker) {
+            stop_process(pid);
+        }
     }
 }
 
@@ -403,18 +436,53 @@ fn wait_for(mut condition: impl FnMut() -> bool) {
     }
 }
 
-fn spawn_concurrent(root: &Path, arguments: &[&str]) -> Vec<Child> {
-    (0..2)
-        .map(|_| {
-            caac(root)
-                .args(arguments)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap()
+struct ConcurrentRun {
+    commands: Vec<Command>,
+}
+
+impl ConcurrentRun {
+    fn new(root: &Path, arguments: &[&str]) -> Self {
+        let commands = (0..CONCURRENT_PROCESSES)
+            .map(|_| {
+                let mut command = caac(root);
+                command
+                    .args(arguments)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                command
+            })
+            .collect();
+        Self { commands }
+    }
+
+    fn round(&mut self, directory: &Path) -> Vec<Child> {
+        let barrier = Barrier::new(CONCURRENT_PROCESSES);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = self
+                .commands
+                .iter_mut()
+                .map(|command| {
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        command.current_dir(directory);
+                        barrier.wait();
+                        command.spawn().unwrap()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
         })
-        .collect()
+    }
+}
+
+fn exclusive_codes() -> Vec<Option<i32>> {
+    let mut codes = vec![Some(2); CONCURRENT_PROCESSES];
+    codes[0] = Some(0);
+    codes
 }
 
 fn exit_codes(mut children: Vec<Child>) -> Vec<Option<i32>> {
@@ -430,7 +498,7 @@ fn exit_codes(mut children: Vec<Child>) -> Vec<Option<i32>> {
 fn plugin_intake_keeps_the_contract_when_the_baseline_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let source: String = (0..400)
+    let source: String = (0..20)
         .map(|index| format!("pub fn echo_{index}(value: i32) -> i32 {{ value + {index} }}\n"))
         .collect();
     fs::write(root.join("lib.rs"), source).unwrap();
@@ -449,6 +517,10 @@ fn plugin_intake_keeps_the_contract_when_the_baseline_write_fails() {
     assert!(reference.status.success(), "{reference:?}");
     let contract = fs::read(root.join("reference/CONTRACT.md")).unwrap();
     let baseline = fs::read(root.join("reference/baseline.json")).unwrap();
+    assert!(
+        baseline.len() > contract.len() + 1024,
+        "the baseline must exceed the contract by more than 1024 bytes"
+    );
 
     let units = limit_units(
         file_size_unit(root),
@@ -704,12 +776,37 @@ fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fai
     assert!(reference.status.success(), "{reference:?}");
     let code = fs::read(measured.join("code.rs")).unwrap();
 
+    let blocked = root.join("blocked");
+    fs::write(&blocked, "not a directory").unwrap();
+    let file_parent = [
+        "sync",
+        "schema.json",
+        "--code",
+        "code.rs",
+        "--docs",
+        "blocked/docs.md",
+    ];
+    let stopped = run(root, file_parent);
+    if root.join("code.rs").exists() {
+        assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+        assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
+        let second = run(root, file_parent);
+        assert_eq!(second.status.code(), Some(2), "{second:?}");
+        assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
+        return;
+    }
+
     let documents = root.join("documents");
     fs::create_dir(&documents).unwrap();
     let _restored = ReadOnlyDirectory(documents.clone());
     fs::set_permissions(&documents, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = documents.join("probe");
+    if fs::write(&probe, "probe").is_ok() {
+        let _ = fs::remove_file(&probe);
+        return;
+    }
 
-    let arguments = [
+    let directory_parent = [
         "sync",
         "schema.json",
         "--code",
@@ -717,12 +814,12 @@ fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fai
         "--docs",
         "documents/docs.md",
     ];
-    let stopped = run(root, arguments);
+    let stopped = run(root, directory_parent);
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
     assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
     assert!(!documents.join("docs.md").exists());
 
-    let second = run(root, arguments);
+    let second = run(root, directory_parent);
     assert_eq!(second.status.code(), Some(2), "{second:?}");
     assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
     assert!(!documents.join("docs.md").exists());
@@ -734,27 +831,29 @@ fn evidence_run_leaves_an_empty_directory_when_it_stops_before_the_receipt() {
     let root = temp.path();
     let marker = root.join("marker");
     let out = root.join("out");
+    let temporary = root.join("temporary");
+    fs::create_dir(&temporary).unwrap();
     let source = evidence_source(root, &marker);
 
-    let mut stopped_process = StoppedProcess(
-        caac(&source)
+    let mut stopped_process = StoppedProcess {
+        child: caac(&source)
             .args(evidence_arguments("run", &out))
+            .env("TMPDIR", &temporary)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
             .spawn()
             .unwrap(),
-    );
-    wait_for(|| marker.exists());
-    let killed = Command::new("kill")
-        .arg("-9")
-        .arg(format!("-{}", stopped_process.0.id()))
-        .status()
-        .unwrap();
-    assert!(killed.success(), "{killed:?}");
-    let stopped = stopped_process.0.wait().unwrap();
+        marker: marker.clone(),
+    };
+    wait_for(|| marker_process_id(&marker).is_some());
+    let Some(script) = marker_process_id(&marker) else {
+        panic!("the marker must hold one process id greater than 1");
+    };
+    stopped_process.child.kill().unwrap();
+    let stopped = stopped_process.child.wait().unwrap();
     assert_eq!(stopped.code(), None, "{stopped:?}");
+    stop_process(script);
 
     assert!(out.is_dir());
     assert!(names(&out).is_empty(), "{:?}", names(&out));
@@ -816,18 +915,28 @@ fn concurrent_candidate_apply_publishes_one_complete_directory() {
     assert!(reference.status.success(), "{reference:?}");
     let expected = names(&root.join("reference"));
 
-    let codes = exit_codes(spawn_concurrent(root, &apply_arguments("out")));
-
-    assert_eq!(codes, [Some(0), Some(2)]);
-    assert_eq!(names(&root.join("out")), expected);
-    for name in &expected {
-        assert_eq!(
-            fs::read(root.join("out").join(name)).unwrap(),
-            fs::read(root.join("reference").join(name)).unwrap()
-        );
+    let rounds = root.join("rounds");
+    fs::create_dir(&rounds).unwrap();
+    let mut runner = ConcurrentRun::new(root, &apply_arguments("out"));
+    for round in 0..APPLY_ROUNDS {
+        let directory = rounds.join(format!("round-{round}"));
+        fs::create_dir(&directory).unwrap();
+        for name in ["base", "answers"] {
+            fs::copy(root.join(name), directory.join(name)).unwrap();
+        }
+        let codes = exit_codes(runner.round(&directory));
+        assert_eq!(codes, exclusive_codes(), "round {round}");
+        assert_eq!(names(&directory.join("out")), expected, "round {round}");
+        for name in &expected {
+            assert_eq!(
+                fs::read(directory.join("out").join(name)).unwrap(),
+                fs::read(root.join("reference").join(name)).unwrap(),
+                "round {round} file {name}"
+            );
+        }
+        let verified = run(&directory, verify_arguments("out"));
+        assert!(verified.status.success(), "round {round}: {verified:?}");
     }
-    let verified = run(root, verify_arguments("out"));
-    assert!(verified.status.success(), "{verified:?}");
 }
 
 #[test]
@@ -854,21 +963,39 @@ fn concurrent_sync_publishes_only_complete_files() {
     let code = fs::read(measured.join("code.rs")).unwrap();
     let docs = fs::read(measured.join("docs.md")).unwrap();
 
-    let arguments = [
-        "sync",
-        "schema.json",
-        "--code",
-        "code.rs",
-        "--docs",
-        "docs.md",
-    ];
-    let codes = exit_codes(spawn_concurrent(root, &arguments));
-
-    assert_eq!(codes, [Some(0), Some(2)]);
-    assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-    assert_eq!(fs::read(root.join("docs.md")).unwrap(), docs);
-    assert_eq!(
-        names(root),
-        ["code.rs", "docs.md", "measured", "schema.json"]
+    let rounds = root.join("rounds");
+    fs::create_dir(&rounds).unwrap();
+    let mut runner = ConcurrentRun::new(
+        root,
+        &[
+            "sync",
+            "schema.json",
+            "--code",
+            "code.rs",
+            "--docs",
+            "docs.md",
+        ],
     );
+    for round in 0..SYNC_ROUNDS {
+        let directory = rounds.join(format!("round-{round}"));
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("schema.json"), SCHEMA).unwrap();
+        let codes = exit_codes(runner.round(&directory));
+        assert_eq!(codes, exclusive_codes(), "round {round}");
+        assert_eq!(
+            fs::read(directory.join("code.rs")).unwrap(),
+            code,
+            "round {round}"
+        );
+        assert_eq!(
+            fs::read(directory.join("docs.md")).unwrap(),
+            docs,
+            "round {round}"
+        );
+        assert!(
+            staged_temporaries(&directory).is_empty(),
+            "round {round}: {:?}",
+            names(&directory)
+        );
+    }
 }
