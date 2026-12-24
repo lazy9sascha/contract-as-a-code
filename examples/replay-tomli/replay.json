@@ -3,7 +3,7 @@
   "commit": "a2a578949199336ebc3884eeba4aede87da41ef2",
   "license_file": "LICENSE",
   "tool_versions": {
-    "caac": "0.16.0, built with cargo build --locked --offline",
+    "caac": "0.16.0, built with cargo fetch --locked and cargo build --locked --offline",
     "cargo": "1.99.1",
     "rustc": "1.99.1",
     "git": "2.54.0",

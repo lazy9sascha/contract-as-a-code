@@ -4,9 +4,10 @@ Pinned project: `https://github.com/hukkin/tomli` at commit `a2a578949199336ebc3
 
 ## Build the CLI and set the paths
 
-Run this block from the CAAC repository root.
+Run this block from the CAAC repository root. `cargo build --locked --offline` fails on a machine with an empty Cargo cache, so fetch the locked dependencies first.
 
 ```sh
+cargo fetch --locked
 cargo build --locked --offline
 export REPO="$PWD"
 export CAAC="$REPO/target/debug/caac"
