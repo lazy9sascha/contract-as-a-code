@@ -107,6 +107,12 @@
       "command": "NAME=c; repeat the Route A blocks of README.md",
       "status": "ok",
       "note": "The new clone reproduces the first clone: result passed, verdict pass, negative control detected-regression with exit status 1 and the same mutated file digest. The baseline log reports tests 1, pass 1, fail 0. The raw log digests differ, because Node prints durations."
+    },
+    {
+      "step": 17,
+      "command": "caac lint examples/replay-xml-name-validator/CONTRACT.md",
+      "status": "failed",
+      "note": "Run from the CAAC repository root. The stored contract keeps its open decision, so lint exits 1 with FAIL and one open-decision finding. Step 11 shows that the same contract passes with exit 0 after the decision is recorded."
     }
   ],
   "checks": [
