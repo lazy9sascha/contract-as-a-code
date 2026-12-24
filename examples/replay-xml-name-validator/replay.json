@@ -1,0 +1,108 @@
+{
+  "project": "https://github.com/jsdom/xml-name-validator",
+  "pinned_commit": "836f307eec81279d2b1655587892e38a1effe039",
+  "license_file": "LICENSE.txt",
+  "tool_versions": {
+    "caac": "0.16.0",
+    "cargo": "1.99.1",
+    "rustc": "1.99.1",
+    "node": "v24.21.0",
+    "git": "2.54.0",
+    "python3": "3.15.3",
+    "platform": "darwin"
+  },
+  "steps": [
+    {
+      "step": 1,
+      "command": "git clone https://github.com/jsdom/xml-name-validator.git \"$work/clone\" && git checkout 836f307eec81279d2b1655587892e38a1effe039 && git rev-parse HEAD",
+      "status": "ok",
+      "note": "git rev-parse HEAD printed 836f307eec81279d2b1655587892e38a1effe039. The clone holds LICENSE.txt, lib/xml-name-validator.js, test/test.js and test/cases.json."
+    },
+    {
+      "step": 2,
+      "command": "",
+      "status": "ok",
+      "note": "Read in the CAAC checkout with no project command: docs/quickstart.md, docs/init.md, docs/execution-evidence.md and examples/pigeonmq-conflict.md. docs/init.md limits init to tracked Python tests. docs/execution-evidence.md documents the command target and the negative control."
+    },
+    {
+      "step": 3,
+      "command": "node --version && node --test test/test.js",
+      "status": "ok",
+      "note": "Node.js v24.21.0. No npm install and no node_modules directory. Exit 0 with 32 tests, 32 pass and 0 fail."
+    },
+    {
+      "step": 4,
+      "command": "caac init --from-project . --title \"XML name validator\" --clause-prefix XNV",
+      "status": "failed",
+      "note": "Exit 2 with ERROR: No tracked Python test found. Add a regular test_*.py or *_test.py file to Git. Adding --test-file test/test.js also exits 2 with ERROR: Use --test-file with a tracked, regular test_*.py or *_test.py path relative to the Git root. The new-directory mode of caac init writes a Python starter test. This blocks a user who wants a draft for a Node project. Missing feature: language-neutral test discovery in caac init --from-project."
+    },
+    {
+      "step": 5,
+      "command": "cp examples/replay-xml-name-validator/CONTRACT.md CONTRACT.md",
+      "status": "manual",
+      "note": "The contract is written by hand because step 4 produces no draft. CONTRACT.md holds clause XNV-001, one case and one open decision, with owner acceptance pending."
+    },
+    {
+      "step": 6,
+      "command": "cp examples/replay-xml-name-validator/caac-evidence.json caac-evidence.json && grep -n '0:a' test/cases.json",
+      "status": "ok",
+      "note": "test/cases.json line 4 lists 0:a in name.invalid. The binding uses target command with [\"node\", \"--test\", \"test/test.js\"]. test/test.js generates two tests from that entry: an invalid name test and an invalid qname test."
+    },
+    {
+      "step": 7,
+      "command": "python3 -c 't=open(\"lib/xml-name-validator.js\",encoding=\"utf-8\").read();f=\"exports.name = potentialName => {\";print(sum(1 for i in range(len(t)) if t.startswith(f,i)))'",
+      "status": "ok",
+      "note": "The find text occurs 1 time, counting overlapping matches. The negative control replaces it with exports.name = potentialName => { return true;"
+    },
+    {
+      "step": 8,
+      "command": "caac evidence run caac-evidence-pattern.json --out \"$results/pattern\" --root . --zero-trust",
+      "status": "manual",
+      "note": "The probe command is [\"node\", \"--test\", \"--test-name-pattern\", \"0:a\", \"test/test.js\"]. With the open decision resolved it exits 0 with result passed, verdict pass and negative control detected-regression. The receipt records only exit_status and the SHA-256 of the logs. The report and the map print Exit status only. No observation recorded. and hide the command arguments, so CAAC cannot show which tests ran. The operator reads test.stdout, which shows 2 tests. The pattern 0:a selects both generated tests; the full name \"0:a\" is recognized as an invalid name selects 1. With the open decision still in the contract the probe reports not-run and blocked. Missing feature: a per-test result or test count in the command adapter receipt."
+    },
+    {
+      "step": 9,
+      "command": "git add CONTRACT.md caac-evidence.json && git commit -m \"Bind the leading digit name case\"",
+      "status": "ok",
+      "note": "The commit is necessary. With an untracked file or a modified tracked file, caac evidence run --zero-trust reports code dirty-checkout, result not-run, verdict blocked and exits 1. The clone also needs a Git identity."
+    },
+    {
+      "step": 10,
+      "command": "caac lint CONTRACT.md && caac evidence run caac-evidence.json --out \"$results/run\" --root . --zero-trust && caac evidence check caac-evidence.json --out \"$results/run\" --root . --zero-trust && caac verify caac-evidence.json --root . && caac map --contract CONTRACT.md --evidence-binding caac-evidence.json --evidence-run \"$results/run\" --root . --format html --output \"$results/map.html\"",
+      "status": "manual",
+      "note": "With the open decision in CONTRACT.md, lint exits 1 with one open-decision finding and the run reports not-run, blocked and exits 1. After removing the OPEN: prefix and committing, lint exits 0, the run exits 0 with result passed and negative control detected-regression, the check exits 0 with reverified true and verification_mode reverified, verify prints PASS XNV-001 — Leading digit name (reverified) and exits 0, and map exits 0 with 1/1 verified cases and 0 open decisions. Missing feature: no way to keep an open decision in the bound contract and still run evidence."
+    },
+    {
+      "step": 11,
+      "command": "git clone https://github.com/jsdom/xml-name-validator.git \"$work/clone-2\" && repeat steps 5 to 10",
+      "status": "ok",
+      "note": "The second clone gives the same result passed, the same negative control status detected-regression with exit 1 and mutated SHA-256 24150d74dd5b19c2c7a5249f4eadce5337a3285424e0cf59511373e18c62a452, and the same test log content with 32 tests and 32 pass. Only duration_ms differs, so the receipt log digests differ between runs."
+    }
+  ],
+  "checks": [
+    {
+      "step": "check-1",
+      "command": "run every command of README.md in a new clone",
+      "status": "ok",
+      "note": "A new clone reproduces the same results: init exit 2, blocked run with the open decision, then passed, reverified, verify PASS and map 1/1 after the decision is resolved, and the pattern probe passed with 2 tests in the log."
+    },
+    {
+      "step": "check-2",
+      "command": "caac lint examples/replay-xml-name-validator/CONTRACT.md",
+      "status": "manual",
+      "note": "Exit 1 with one open-decision finding at line 40 and no other finding. The committed contract carries the open decision that the replay requires. After removing the OPEN: prefix the same file exits 0 with PASS: declared syntax and case bindings. Semantic review pending."
+    },
+    {
+      "step": "check-3",
+      "command": "python3 -m json.tool examples/replay-xml-name-validator/caac-evidence.json && python3 -m json.tool examples/replay-xml-name-validator/replay.json",
+      "status": "ok",
+      "note": "Both files parse."
+    },
+    {
+      "step": "check-4",
+      "command": "cargo test --locked --offline",
+      "status": "ok",
+      "note": "The suite passes in the CAAC checkout with the new directory added."
+    }
+  ]
+}
