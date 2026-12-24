@@ -24,12 +24,12 @@ XNV-001 | The name function must reject a name that starts with a digit.
 
 | Check | Evidence |
 | --- | --- |
-| Rejection | Run the project test file `test/test.js` with `node --test`. |
+| Rejection | Run the one matching test in `test/test.js` with the command in [the evidence binding](caac-evidence.json). |
 | Detection | Change `exports.name` in `lib/xml-name-validator.js` to return `true` and run the same command. |
 
 ```mermaid
 flowchart LR
-    Input["Read 0:a from test/cases.json"] --> Test["Run node --test test/test.js"]
+    Input["Read 0:a from test/cases.json"] --> Test["Run the one test that the binding selects"]
     Test --> Expect["Expect false from the name function"]
     Expect --> Control["Change exports.name to return true"]
     Control --> Detect["The same command fails"]
