@@ -383,7 +383,7 @@ fn evidence_arguments(action: &str, out: &Path) -> Vec<String> {
 
 fn marker_process_id(marker: &Path) -> Option<u32> {
     let text = fs::read_to_string(marker).ok()?;
-    let digits = text.strip_suffix('\n').unwrap_or(text.as_str());
+    let digits = text.strip_suffix('\n')?;
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -854,6 +854,7 @@ fn evidence_run_leaves_an_empty_directory_when_it_stops_before_the_receipt() {
     let stopped = stopped_process.child.wait().unwrap();
     assert_eq!(stopped.code(), None, "{stopped:?}");
     stop_process(script);
+    fs::remove_file(&marker).unwrap();
 
     assert!(out.is_dir());
     assert!(names(&out).is_empty(), "{:?}", names(&out));
