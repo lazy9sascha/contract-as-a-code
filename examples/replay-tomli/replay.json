@@ -1,0 +1,75 @@
+{
+  "project": "https://github.com/hukkin/tomli",
+  "commit": "a2a578949199336ebc3884eeba4aede87da41ef2",
+  "license_file": "LICENSE",
+  "tool_versions": {
+    "caac": "0.16.0, built with cargo build --locked --offline",
+    "cargo": "1.99.1",
+    "rustc": "1.99.1",
+    "git": "2.54.0",
+    "python3": "3.15.3",
+    "pytest": "9.2.0"
+  },
+  "steps": [
+    {
+      "step": 1,
+      "command": "git clone https://github.com/hukkin/tomli \"$WORK/tomli-$NAME\"; git checkout a2a578949199336ebc3884eeba4aede87da41ef2; git rev-parse HEAD",
+      "status": "ok",
+      "note": "git rev-parse HEAD prints a2a578949199336ebc3884eeba4aede87da41ef2 in every clone."
+    },
+    {
+      "step": 2,
+      "command": "read docs/quickstart.md, docs/init.md, docs/execution-evidence.md and examples/pigeonmq-conflict.md",
+      "status": "ok",
+      "note": "The documents describe caac init, the command binding, the negative control, the isolated run and the map."
+    },
+    {
+      "step": 3,
+      "command": "python3 -m venv \"$WORK/venv\"; \"$WORK/venv/bin/pip\" install pytest==9.2.0; export PATH=\"$WORK/venv/bin:$PATH\"; \"$CAAC\" init --from-project . --title \"Tomli parser\" --test-file tests/test_misc.py; \"$CAAC\" lint CONTRACT.md; \"$CAAC\" verify",
+      "status": "failed",
+      "note": "caac init created CONTRACT.md and caac-evidence.example.json and ran no test. caac lint reported open-decision and exited 1. After the manual owner decision, caac lint passed. caac verify exited 1 with result failed and pytest exit status 2: a collection error, ModuleNotFoundError: No module named 'tomli'. After the manual tracked pytest.ini with pythonpath = src, caac verify exited 1 with result failed and pytest exit status 1: 8 tests passed and test_lazy_import failed."
+    },
+    {
+      "step": 4,
+      "command": "cp \"$REPO/examples/replay-tomli/CONTRACT.md\" \"$REPO/examples/replay-tomli/caac-evidence.json\" .",
+      "status": "ok",
+      "note": "The second clone receives the manual contract and binding. The contract declares TOML-001 | For a valid document, the parser must return the decoded values. and the case test_load."
+    },
+    {
+      "step": 5,
+      "command": "env PYTHONPATH=src python3 -B -m unittest tests.test_misc.TestMiscellaneous.test_load",
+      "status": "ok",
+      "note": "The binding uses target command with this argument list and test_file tests/test_misc.py. The bound run exits 0 and the test log reports OK."
+    },
+    {
+      "step": 6,
+      "command": "\"$CAAC\" evidence run caac-evidence-noenv.json --out \"$WORK/$NAME-noenv/run\" --zero-trust",
+      "status": "failed",
+      "note": "Without env and PYTHONPATH=src the run exits 1 with result failed and verdict blocked. The test log reports ModuleNotFoundError: No module named 'tomli'."
+    },
+    {
+      "step": 7,
+      "command": "\"$CAAC\" evidence run caac-evidence.json --out \"$WORK/$NAME-run/run\" --zero-trust",
+      "status": "ok",
+      "note": "The binding declares negative_control on src/tomli/_parser.py with find match_to_number(number_match, parse_float) and replace 0. The changed run exits 1 with AssertionError: {'one': 0, 'two': 'two', 'arr': []} != {'one': 1, 'two': 'two', 'arr': []}. The receipt records detected-regression."
+    },
+    {
+      "step": 8,
+      "command": "git add CONTRACT.md caac-evidence.json; git commit -m \"Add the tomli replay contract and binding\"",
+      "status": "ok",
+      "note": "The commit is necessary. Before it, caac evidence run --zero-trust exited 1 with code dirty-checkout."
+    },
+    {
+      "step": 9,
+      "command": "\"$CAAC\" evidence run caac-evidence.json --out \"$WORK/$NAME-run/run\" --zero-trust; \"$CAAC\" evidence check caac-evidence.json --out \"$WORK/$NAME-run/run\" --zero-trust; \"$CAAC\" verify caac-evidence.json; \"$CAAC\" map --contract CONTRACT.md --evidence-binding caac-evidence.json --evidence-run \"$WORK/$NAME-run/run\" --format html --output \"$WORK/$NAME-map/map.html\"",
+      "status": "manual",
+      "note": "With the open decision, caac evidence run --zero-trust exited 1 with verdict blocked and lint.json open-decision. After the manual owner decision and its commit, caac evidence run --zero-trust exited 0 with result passed, verdict pass and negative control detected-regression. caac evidence check --zero-trust exited 0 with reverified true. caac verify exited 0 with PASS TOML-001 — test_load (reverified). caac map exited 0 and wrote a map with 1/1 cases verified."
+    },
+    {
+      "step": 10,
+      "command": "NAME=c; repeat the Route B commands of README.md",
+      "status": "ok",
+      "note": "The new clone reproduces the first clone: result passed, verdict pass, negative control detected-regression with exit status 1 and the same mutated file digest. The baseline and negative control logs are identical after the elapsed time and the private copy path are removed. The raw log digests differ."
+    }
+  ]
+}

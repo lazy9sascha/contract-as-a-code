@@ -1,0 +1,24 @@
+{
+  "contract": "CONTRACT.md",
+  "clause": "TOML-001",
+  "clause_text": "For a valid document, the parser must return the decoded values.",
+  "case": "test_load",
+  "input": "The document `one=1`, `two='two'`, `arr=[]` read by `tests.test_misc.TestMiscellaneous.test_load`.",
+  "expected": "The command exits with status 0 and the test passes.",
+  "test_file": "tests/test_misc.py",
+  "target": "command",
+  "command": [
+    "env",
+    "PYTHONPATH=src",
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "tests.test_misc.TestMiscellaneous.test_load"
+  ],
+  "negative_control": {
+    "file": "src/tomli/_parser.py",
+    "find": "match_to_number(number_match, parse_float)",
+    "replace": "0"
+  }
+}
