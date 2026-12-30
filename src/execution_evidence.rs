@@ -1461,19 +1461,15 @@ fn reverify_evidence(
     historical.use_isolation();
     historical.verification_mode = Some(VerificationMode::ReceiptOnly);
     historical.reverified = Some(false);
-    let binding = if historical.exit_code() == 0 {
-        Some(matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?)
-    } else {
-        None
-    };
-    if !receipt.binding.detects_empty_selection() {
+    if historical.exit_code() != 0 {
+        return Ok(historical);
+    }
+
+    let binding = matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?;
+    if !binding.detects_empty_selection() {
         historical.unproven_selection();
         return Ok(historical);
     }
-    let Some(binding) = binding else {
-        return Ok(historical);
-    };
-
     if let Some(control) = &receipt.negative_control {
         control.verify_mutation(&receipt, &workspace.source())?;
     }

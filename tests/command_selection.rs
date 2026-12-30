@@ -29,7 +29,7 @@ struct Checkout {
 }
 
 impl Checkout {
-    fn new(protection: Value) -> Self {
+    fn new(overrides: Value) -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let scratch = temporary.path().to_owned();
         let root = scratch.join("checkout");
@@ -59,7 +59,7 @@ impl Checkout {
         binding
             .as_object_mut()
             .unwrap()
-            .extend(protection.as_object().unwrap().clone());
+            .extend(overrides.as_object().unwrap().clone());
         fs::write(root.join(BINDING), binding.to_string()).unwrap();
         let checkout = Self {
             _temporary: temporary,
@@ -68,8 +68,13 @@ impl Checkout {
             marker,
         };
         checkout.git(&["init", "-q", "--template="]);
-        checkout.git(&["add", "."]);
-        checkout.git(&[
+        checkout.commit();
+        checkout
+    }
+
+    fn commit(&self) {
+        self.git(&["add", "."]);
+        self.git(&[
             "-c",
             "user.name=Evidence tests",
             "-c",
@@ -82,7 +87,6 @@ impl Checkout {
             "-qm",
             "Track evidence inputs",
         ]);
-        checkout
     }
 
     fn git(&self, args: &[&str]) {
@@ -191,6 +195,54 @@ fn a_run_without_zero_trust_keeps_its_result_and_zero_trust_check_blocks_it() {
     checkout.git(&["add", "answer.py"]);
     let dirty = report(checkout.evidence("check", &out, &["--zero-trust"]), 1);
     assert_eq!(dirty["code"], "dirty-checkout");
+    assert_eq!(checkout.runs(), 1);
+}
+
+#[test]
+fn zero_trust_check_keeps_the_report_of_a_missing_command() {
+    let checkout = Checkout::new(json!({"command": ["caac-fixture-missing-executable"]}));
+    let out = checkout.scratch.join("run");
+    let run = report(checkout.evidence("run", &out, &[]), 2);
+    let checked = report(checkout.evidence("check", &out, &["--zero-trust"]), 2);
+    assert_eq!(checked["result"], "execution-error");
+    assert_eq!(checked["reason"], run["reason"]);
+    assert!(
+        checked["reason"].as_str().unwrap().contains("Cannot run"),
+        "{checked}"
+    );
+    assert!(checked.get("code").is_none(), "{checked}");
+}
+
+#[test]
+fn zero_trust_check_keeps_the_report_of_a_failed_lint() {
+    let checkout = Checkout::new(json!({"case": "Unknown"}));
+    let out = checkout.scratch.join("run");
+    let run = report(checkout.evidence("run", &out, &[]), 1);
+    let checked = report(checkout.evidence("check", &out, &["--zero-trust"]), 1);
+    assert_eq!(checked["result"], "not-run");
+    assert_eq!(checked["reason"], run["reason"]);
+    assert!(
+        checked["reason"].as_str().unwrap().contains("lint.json"),
+        "{checked}"
+    );
+    assert!(checked.get("code").is_none(), "{checked}");
+    assert_eq!(checkout.runs(), 0);
+}
+
+#[test]
+fn zero_trust_check_reports_a_stale_receipt_after_protection_is_added() {
+    let checkout = Checkout::new(json!({}));
+    let out = checkout.scratch.join("run");
+    report(checkout.evidence("run", &out, &[]), 0);
+    let path = checkout.root.join(BINDING);
+    let mut binding: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    binding["observation"] = json!("json");
+    fs::write(&path, binding.to_string()).unwrap();
+    checkout.commit();
+    let checked = report(checkout.evidence("check", &out, &["--zero-trust"]), 1);
+    assert_eq!(checked["freshness"], "stale");
+    assert_eq!(checked["changed_paths"], json!([BINDING]));
+    assert!(checked.get("code").is_none(), "{checked}");
     assert_eq!(checkout.runs(), 1);
 }
 
