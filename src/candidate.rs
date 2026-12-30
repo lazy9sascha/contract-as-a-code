@@ -1273,8 +1273,8 @@ pub(crate) fn evaluate_answers(
 }
 
 /// Inputs are immutable; a fresh output directory is never overwritten.
-/// Publishes the complete directory by no-replace rename where supported.
-/// Other platforms write in place and attempt cleanup on failure.
+/// Publishes the complete directory by no-replace rename where the platform and file system support it.
+/// Otherwise writes in place and attempts cleanup on failure.
 pub fn apply(base_path: &Path, answers_path: &Path, destination: &Path) -> Result<(), String> {
     apply_bound(base_path, answers_path, destination, None)
 }
