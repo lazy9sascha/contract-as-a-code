@@ -7,7 +7,7 @@
 | Cargo | Set `target` to the Cargo integration test target and supply its exact `test` name. | Check that the test harness ran the named test. Preserve existing `caac-cargo-evidence-v1` receipts. |
 | Command | Set `target` to `"command"` and supply an argument array. | Check the exit status and optional JSON observation. Record the run as `caac-command-evidence-v1`. |
 | Verification | Use the same binding and output directory for either adapter. | Check receipt freshness and use the result in acceptance gates, admission, feature maps, and MCP. |
-| Isolated verification | Add `--zero-trust` to `run` or `check`. | Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass. |
+| Isolated verification | Add `--zero-trust` to `run` or `check`. | Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass. A command binding also needs [a field that catches an empty test selection](#prove-that-a-command-ran-a-test). |
 | Negative control | Add `negative_control` to either binding. | Require a passing baseline and a test that catches the declared mutation. |
 
 ## Run an existing Cargo test
@@ -96,7 +96,7 @@ caac evidence check command-evidence.json --out "$results/run"
 
 CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. By default, the process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
 
-A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone.
+A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone. With `--zero-trust`, a binding that checks only the exit status is [blocked](#prove-that-a-command-ran-a-test).
 
 The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. By default, `check` verifies the logs and compares file revisions.
 
@@ -140,12 +140,44 @@ flowchart LR
     Clean["Require clean Git status"] --> Capture["Copy current files"]
     Clean -->|Dirty| Block["Block"]
     Capture --> Check{"Run or check?"}
-    Check -->|Run| Run["Run once with a cleared environment"]
+    Check -->|Run| Selection{"Command binding without protection?"}
+    Selection -->|Yes| Block
+    Selection -->|No| Run["Run once with a cleared environment"]
     Run --> Receipt["Write receipt and logs"]
     Check -->|Check| Record["Verify saved logs, revisions, and binding"]
-    Record --> Replay["Replay once with a cleared environment"]
+    Record --> Saved{"Command binding without protection?"}
+    Saved -->|Yes| Block
+    Saved -->|No| Replay["Replay once with a cleared environment"]
     Replay -->|Current pass and matching observation| Pass["Report reverified"]
     Record & Replay -->|Failure| Block
+```
+
+## Prove that a command ran a test
+
+A command can exit 0 when its test filter matches no test. CAAC reads no test names from a command. With `--zero-trust`, a `target: "command"` binding therefore needs at least one of these fields. `caac verify` applies the same rule.
+
+| Field | Effect of an empty test selection |
+| --- | --- |
+| `negative_control` | The changed run also passes, which gives `false-green-test`. |
+| `observation` | The command emits no observation, which is an execution error. |
+| `require_test_failure: true` | The runner exits nonzero, because it needs one passed test. |
+
+Without one of these fields, `run` reports `result: not-run`, `verdict: blocked`, and `code: unproven-selection`, and exits 1. It does not start the command or create the output directory. `check` reports the same code for a saved receipt with such a binding. It keeps the historical `result`, sets `reverified: false`, and does not run the command. A dirty checkout and an invalid binding keep their own reports. Cargo bindings and runs without `--zero-trust` are not affected.
+
+Each field has a limit.
+
+| Field | Limit |
+| --- | --- |
+| `negative_control` | Any nonzero exit of the changed run counts as a failure. Choose a mutation that changes behavior and still lets the test file load. |
+| `observation` | Emit the line from inside the selected test. A line emitted while the file loads appears even when no test runs. |
+| `require_test_failure` | It depends on a correct report from the runner. Without a negative control, CAAC reads only the exit status. The pytest runner from `caac init --from-project` exits nonzero when no test in the selected file passes. CAAC cannot check that another runner does the same. |
+
+```mermaid
+flowchart LR
+    Binding{"Command binding with --zero-trust?"} -->|No| Continue["Continue"]
+    Binding -->|Yes| Protected{"negative_control, observation, or require_test_failure?"}
+    Protected -->|Yes| Continue
+    Protected -->|No| Block["Block with unproven-selection"]
 ```
 
 ## Compare a JSON observation with the contract

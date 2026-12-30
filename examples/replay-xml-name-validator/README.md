@@ -125,6 +125,8 @@ The run after the removal exits 1 with `result: failed`, `verdict: blocked`, `co
 
 ## Route C: the same removal without a negative control
 
+A command binding without `negative_control`, `observation` or `require_test_failure` cannot show that its filter selected a test. `--zero-trust` blocks such a binding.
+
 ```sh
 python3 - <<'PY'
 import json
@@ -139,9 +141,22 @@ mkdir -p "$WORK/$NAME-nocontrol"
 "$CAAC" evidence run caac-evidence-no-control.json --out "$WORK/$NAME-nocontrol/run" --zero-trust
 ```
 
-The run exits 0 with `result: passed` and `verdict: pass`, although the filter selected no test. The baseline log reports `suites 0` and `✔ test/test.js`: Node counts the file itself as one passing test.
+The run exits 1 with `result: not-run`, `verdict: blocked` and `code: unproven-selection`. It does not create `$WORK/$NAME-nocontrol/run`.
 
-Always add a negative control to a command binding. Without it, CAAC accepts an empty test selection as a pass.
+```sh
+"$CAAC" evidence run caac-evidence-no-control.json --out "$WORK/$NAME-nocontrol/run"
+```
+
+The run without `--zero-trust` exits 0 with `result: passed` and `verdict: pass`, although the filter selected no test. The baseline log reports `suites 0` and `✔ test/test.js`: Node counts the file itself as one passing test.
+
+```sh
+"$CAAC" evidence check caac-evidence-no-control.json --out "$WORK/$NAME-nocontrol/run" --zero-trust
+"$CAAC" verify caac-evidence-no-control.json
+```
+
+Both commands exit 1 with `unproven-selection`. The check of the saved receipt keeps `result: passed` and reports `verdict: blocked` and `reverified: false`.
+
+Add a negative control to a command binding. A run without `--zero-trust` accepts an empty test selection as a pass. See [the rule and its limits](../../docs/execution-evidence.md#prove-that-a-command-ran-a-test).
 
 ## Route D: the unfiltered command after the removal
 
@@ -182,7 +197,10 @@ Set `NAME=c` and run the Route A blocks again. The result, the test log and the 
 | Route A map | `caac map ... --format html` | Exit 0, `1/1 cases verified` |
 | Route B before the removal | `caac evidence run ... --zero-trust` | Exit 0, `result: passed`, negative control `detected-regression` |
 | Route B after the removal | `caac evidence run ... --zero-trust` | Exit 1, `verdict: blocked`, `false-green-test` |
-| Route C without a negative control | `caac evidence run caac-evidence-no-control.json ... --zero-trust` | Exit 0, `result: passed`, `verdict: pass` |
+| Route C without a negative control | `caac evidence run caac-evidence-no-control.json ... --zero-trust` | Exit 1, `result: not-run`, `verdict: blocked`, `unproven-selection`, no run directory |
+| Route C without `--zero-trust` | `caac evidence run caac-evidence-no-control.json ...` | Exit 0, `result: passed`, `verdict: pass` |
+| Route C check of that receipt | `caac evidence check caac-evidence-no-control.json ... --zero-trust` | Exit 1, `result: passed`, `verdict: blocked`, `unproven-selection`, `reverified: false` |
+| Route C verify | `caac verify caac-evidence-no-control.json` | Exit 1, `Run blocked. [unproven-selection]` |
 | Route D unfiltered | `caac evidence run caac-evidence-all-tests.json ... --zero-trust` | Exit 0, `result: passed`, negative control `detected-regression` |
 | Lint the stored contract | `caac lint examples/replay-xml-name-validator/CONTRACT.md` | `FAIL`, exit 1, `open-decision`. The same contract with the decision recorded passes with exit 0. |
 
@@ -197,6 +215,7 @@ The negative control changes `exports.name = potentialName => {` to `exports.nam
 | Step records and tool versions | `replay.json` |
 | Negative control | `lib/xml-name-validator.js` in the clone |
 | Proof that the filter binds the case | The `false-green-test` record in `replay.json` |
+| Block of a binding without protection | The `unproven-selection` record in `replay.json` |
 | Repeat the replay | The command blocks in this file |
 
 ## Flowchart
@@ -211,7 +230,9 @@ flowchart LR
     Resolve --> Pass["run, check, verify and map pass on one test"]
     Pass --> Remove["Remove 0:a from the input list and commit"]
     Remove --> FalseGreen["The negative control reports false-green-test"]
-    Remove --> NoControl["Without a negative control the run still passes"]
+    Remove --> NoControl["Bind the case without a negative control"]
+    NoControl -->|"With zero trust"| Unproven["Block with unproven-selection"]
+    NoControl -->|"Without zero trust"| StillPass["The run still passes"]
 ```
 
 ## See also
