@@ -8,7 +8,7 @@ publication: "review-required"
 
 # CAAC roadmap
 
-**1.0.0 goal.** A team can review a contract, trace an accepted clause to the code and tests that implement it, and reproduce the evidence from a clean checkout.
+**1.0.0 goal.** Compile a reviewed contract, compare implementations and replay the evidence from a clean checkout.
 
 | Version | What the user gets | Status |
 | --- | --- | --- |
@@ -19,7 +19,11 @@ publication: "review-required"
 | [0.14.0 Visual feature map and onboarding](#0140-visual-feature-map-and-onboarding) | Read contract status in HTML, Markdown, or JSON. Start a contract with `caac init`. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.14.0) |
 | [0.15.0 Multilanguage evidence and isolated verification](#0150-multilanguage-evidence-and-isolated-verification) | Run test commands across languages. Replay from a clean checkout with an isolated environment and detect tests that still pass after a controlled change. | [Released](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.15.0) |
 | [0.16.0 Contract impact and release binaries](#0160-contract-impact-and-release-binaries) | Verify a case from an existing Python project, inspect the results and find cases affected by a Git change. | Verified scope complete · [v0.16.0](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.16.0) |
-| [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Use a streamlined CLI to replay contracts for real projects in multiple languages from clean checkouts. | Target |
+| [0.17.0 Contract language and compiler](#0170-contract-language-and-compiler) | Write controlled English and inspect the pseudocode for each supported clause. | Planned |
+| [0.18.0 AI implementation and independent review](#0180-ai-implementation-and-independent-review) | Compare two implementations against the same contract and independent tests. | Planned |
+| [0.19.0 Formal verification](#0190-formal-verification) | See which clauses have a proof, what the proof covers, and which inputs can break the rule. | Planned |
+| [0.20.0 Incremental regeneration and verification](#0200-incremental-regeneration-and-verification) | See what a change invalidates and regenerate the affected outputs. | Planned |
+| [1.0.0 Core CLI and clean checkout replay](#100-core-cli-and-clean-checkout-replay) | Compile a reviewed contract, compare implementations and replay the evidence from a clean checkout. | Target |
 
 [Backlog by milestone](#backlog) · [Machine-readable milestones](ROADMAP.json)
 
@@ -162,24 +166,107 @@ flowchart LR
 
 After publishing the release, verify that the tag workflow attaches both tarballs and `SHA256SUMS.txt`. [Release workflow](../.github/workflows/release-binaries.yml)
 
+## 0.17.0 Contract language and compiler
+
+| Feature | Planned scope |
+| --- | --- |
+| Controlled English | Apply [STE100 writing principles](concept.md#three-foundations). Draft the [CAAC grammar](design/controlled-english.md) for actors, typed terms, conditions, results and rejection rules. |
+| Contract model | Treat Markdown edits as proposed changes to the [canonical schema](design/contract-model.md#d03-canonical-schema-and-derived-documents). Show the author each change before adoption. |
+| Compiler | Parse supported clauses into a typed intermediate representation (IR). Generate pseudocode, test specifications and proof obligations from the same IR. Preserve clause IDs and revisions in each output. |
+| Diagnostics | Identify ambiguous terms, missing bindings and unsupported patterns at the source clause. Block generation for affected operations until the author resolves the issue. |
+
+**Done when** a reviewer can complete these checks.
+
+1. Compile the same contract twice with the same compiler and settings, without an AI model. Require byte-identical pseudocode, test specifications and proof obligations.
+2. Trace each output for INC-001 to the rule that successor returns the input plus one for bytes 0 through 254.
+3. Remove the input type or leave a required decision open. Verify that the compiler identifies the clause and emits no implementation instructions for it.
+
+## 0.18.0 AI implementation and independent review
+
+| Feature | Planned scope |
+| --- | --- |
+| Builders | Give two AI agents the same reviewed pseudocode, target language and bindings. Each agent writes a separate candidate without seeing the other implementation. |
+| Test author | Generate tests from the contract and test specifications without reading either candidate. Keep the expected results fixed during comparison. |
+| Reviewer | Run both candidates against the same cases. Report differences by clause ID and retain the smallest known input that distinguishes them. |
+
+**Done when** a reviewer can complete these checks.
+
+1. Run two builders in isolated workspaces. Give the test author only the reviewed contract and test specifications. Verify that both candidates use identical tests and expected results.
+2. For INC-001, compare a correct implementation with a control that always returns 42. Both pass at 41. Only the correct implementation passes at 0.
+3. When a disagreement depends on an unresolved decision, return it to the owner. Keep candidate selection and owner acceptance separate.
+
+## 0.19.0 Formal verification
+
+An adapter connects CAAC to a verifier. It prepares the input, runs the verifier and records the result for one clause.
+
+| Feature | Planned scope |
+| --- | --- |
+| Clause review | Review the formal statement from the IR against its clause, input range, assumptions and expected result. |
+| Z3 adapter | Check that the assumptions admit the full declared input range. Ask Z3 for an input that violates the rule. This check covers only the supplied model. |
+| Rattle adapter | Check the theorem for a specific function. Record the imported contracts and the exact source revision. Verify the executable separately. |
+| Evidence | Record the verifier version, options and input hashes. Show proof scope and freshness separately from test counts and owner acceptance. |
+| Inconclusive results | Distinguish an unknown result, a timeout, an unsupported rule and a tool error. None establishes a proof or a counterexample. |
+
+**Done when** a reviewer can complete these checks.
+
+1. For INC-001, use Z3 to prove the model returns x + 1 for each byte from 0 through 254. Use Rattle to check the function theorem under its imported contracts.
+2. Change only the function to return 42. Require Rattle to reject the postcondition. Keep the proof of the unchanged model separate.
+3. Change the model to return 42 and require a counterexample from Z3. Replay the changed function at 41 and 0. The test at 41 passes, but 0 returns 42 instead of 1.
+4. Restrict the constant model to x = 41. Reject any claim that this proof covers the full range from 0 through 254.
+5. Force a timeout. Verify that the report records an inconclusive result and claims no proof or counterexample.
+6. Replay from a clean checkout. Mark each proof stale if its clause, assumptions, bound inputs, verifier or options change.
+
+## 0.20.0 Incremental regeneration and verification
+
+| Feature | Planned scope |
+| --- | --- |
+| Impact | Trace each change through clause IDs, shared types, dependencies and generated files. Report unknown dependencies and require a wider check when necessary. |
+| Regeneration | Preview changes to affected artifacts. Preserve manual edits and require review when a proposed edit conflicts with them. |
+| Freshness | Bind tests, proofs and approvals to their exact inputs. Recheck each affected result before reporting a current pass. |
+
+**Done when** a reviewer can complete these checks.
+
+1. Change a shared type. Regenerate both dependent operations and keep an unrelated operation byte-identical.
+2. Start a check, edit a bound input and finish the old check. Confirm that its pass stays stale. Replay the new revision before reporting success.
+3. Edit a generated file by hand. Confirm that regeneration reports a conflict and preserves the edit until review.
+
 ## 1.0.0 Core CLI and clean checkout replay
 
-| Feature | Scope |
+| Feature | Planned scope |
 | --- | --- |
-| Core CLI | Streamline the commands for authoring, inspection, verification, and admission. |
+| Core CLI | Streamline authoring, compilation, inspection, verification and admission. |
 | Clean checkout replay | Reproduce contracts and evidence for real projects in multiple languages from pinned checkouts. |
+| Evidence review | Show runtime results, proof scope, unsupported claims and owner decisions separately for each clause. |
+
+**Done when** a reviewer can complete these checks.
+
+1. Replay a pinned project in each of two languages. Trace every generated artifact to its contract revision and reproduce the recorded checks.
+2. Block admission on a failed required test or a verified counterexample. Repeat after a contract change with missing, stale or inconclusive required evidence. Each case must block admission.
 
 Integrate `caac admit exec` into a trusted service that selects and protects the manifest, checkout, receipt, and shared journal.
 
+### Milestone workflow
+
 ```mermaid
-flowchart LR
+flowchart TD
     Map["0.14 · Map and initialize a contract"] --> Evidence["0.15 · Replay in multiple languages"]
     Evidence --> Isolation["0.15 · Isolate execution and replay"]
     Isolation --> Control["0.15 · Run a negative control"]
     Control --> Verify["0.16 · Verify a case from a Python project"]
     Verify --> Results["0.16 · Inspect the case and any negative control"]
     Results --> Impact["0.16 · Find cases affected by a Git change"]
-    Impact --> Replay["1.0 · Replay real projects from clean checkouts"]
+    Impact --> Compile["0.17 · Compile reviewed clauses"]
+    Compile --> Design["0.17 · Generate pseudocode"]
+    Compile --> Specs["0.17 · Generate test specifications"]
+    Compile --> Goals["0.17 · Generate proof obligations"]
+    Design --> Build["0.18 · Build two candidates"]
+    Specs --> Tests["0.18 · Write independent tests"]
+    Build --> Compare["0.18 · Compare candidates"]
+    Tests --> Compare
+    Goals --> Proof["0.19 · Check model and function"]
+    Compare --> Proof
+    Proof --> Refresh["0.20 · Regenerate and recheck changes"]
+    Refresh --> Replay["1.0 · Replay real projects from clean checkouts"]
 ```
 
 ## Backlog

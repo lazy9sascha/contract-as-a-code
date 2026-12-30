@@ -1,0 +1,184 @@
+{
+  "title": "Controlled English for byte operations",
+  "status": "Draft for 0.17.0. Owner acceptance is pending. The current CLI parses the example but does not compile these rules.",
+  "gate_rule": "A pending gate is a proposal, not accepted behavior. Only the owner can decide a gate. Each decision records the role `owner` and the date. The `decision_gates` test checks these records.",
+  "owner_acceptance": {
+    "status": "pending",
+    "revision": "draft-1"
+  },
+  "decisions": [
+    {
+      "id": "INC-002",
+      "question": "What does `successor` do with input 255?",
+      "proposal": "Reject it with `LimitReached`.",
+      "status": "pending",
+      "affects": [
+        "example_markdown",
+        "ir.rules",
+        "expected.pseudocode",
+        "expected.tests",
+        "expected.obligations"
+      ]
+    }
+  ],
+  "scope": "The proposed profile caac-byte-v0 uses STE100 writing principles and a restricted English grammar. It makes no claim of full ASD dictionary compliance.",
+  "authority": "Markdown edits propose changes to the canonical schema. The compiler derives one typed intermediate representation (IR) from the reviewed schema. It never infers missing behavior.",
+  "decision": "Keep the actor first. The existing parser treats all words before `must` as the actor. A leading condition changes that field. A bare symbolic rule lacks the required actor and obligation.",
+  "boundary": "INC-001 covers inputs 0 through 254. INC-002 proposes an explicit rejection at 255 for this draft. The earlier example left 255 outside its domain. This proposal requires a separate decision on the new error behavior.",
+  "example_markdown": "# Byte successor\n\nRevision: draft-1. Status: draft. Owner acceptance: pending.\n\n## Terms and inputs\n\nA `Counter` is the actor that computes the next byte.\n\n## Operation signatures\n\n- `successor(value: u8)` -> `Result<u8, LimitReached>`\n\n## Clauses\n\n### successor\n\nINC-001 | Counter must return value plus 1 if value is less than 255.\n\nINC-002 | Counter must reject with LimitReached if value equals 255.\n\n## Contract cases\n\n| Case | Input | Expected result | Clauses |\n| --- | --- | --- | --- |\n| Zero | 0 | 1 | INC-001 |\n| Ordinary | 41 | 42 | INC-001 |\n| Last success | 254 | 255 | INC-001 |\n| Limit | 255 | LimitReached | INC-002 |",
+  "grammar": "clause    = id, \" | \", actor, \" must \", effect, [ \" if \", predicate ], \".\" ;\neffect    = \"return \", input, [ \" plus \", byte ] | \"reject with \", error ;\npredicate = input, ( \" is less than \" | \" equals \" ), byte ;\nactor     = upper, { letter | digit } ;\nerror     = upper, { letter | digit } ;\ninput     = lower, { lower | digit } ;\nbyte      = \"0\" | nonzero, { digit } ;\nid        = group, { \"-\", group }, \"-\", digit, digit, digit ;\ngroup     = upper, { upper | digit } ;\nletter    = upper | lower ;\ndigit     = \"0\" | nonzero ;\nlower     = ? ASCII a through z ? ;\nupper     = ? ASCII A through Z ? ;\nnonzero   = ? ASCII 1 through 9 ? ;",
+  "semantics": [
+    "Use the existing Markdown parser for the outer document. The example defines one pure operation, one `u8` input and one `Result<u8, ErrorName>` output. A `u8` is an integer from 0 through 255. The error tag has no payload.",
+    "Read the actor from a declared term. All clauses name the same actor. The input name and error tag must match the signature exactly.",
+    "Use ASCII letters and digits. Reserve the lowercase grammar keywords. Use one space where shown. Match case and consume the complete sentence.",
+    "Limit each sentence to 20 words after the clause ID. Require unique IDs. A byte literal is a decimal integer from 0 through 255 without leading zeros.",
+    "The predicate after `if` is the guard. An absent guard means true. Check all guards against the same input. Exactly one guard must hold for each byte. Every clause must apply to at least one byte. Document order gives no priority.",
+    "Evaluate addition as mathematical integer addition. Reject any reachable result outside 0 through 255. A return produces `Ok(expression result)`. A rejection produces `Err(tag)`. Neither changes external state.",
+    "Each case names one clause. Check case expectations after guard coverage and arithmetic safety. Its decimal input selects that clause. Its expected result is a decimal byte or the declared error tag. Require a matching case for every clause.",
+    "An unresolved decision, an unsupported clause or an invalid binding blocks the operation. Report the source location, clause ID when available, and a witness input when possible. Emit no partial artifacts.",
+    "In the IR, `lt` means less than, `eq` means equality and `add` means integer addition. An unconditional guard is the Boolean `true`.",
+    "Sort rules by clause ID and tests by clause ID then numeric input. Carry the profile, contract revision and clause IDs into all outputs. Bind the package to the exact schema revision and compiler settings. AI agents can propose edits but cannot fill missing terms during compilation."
+  ],
+  "ir": {
+    "profile": "caac-byte-v0",
+    "revision": "draft-1",
+    "operation": "successor",
+    "actor": "Counter",
+    "input": {
+      "name": "value",
+      "type": "u8"
+    },
+    "output": {
+      "ok": "u8",
+      "error": "LimitReached"
+    },
+    "rules": [
+      {
+        "id": "INC-001",
+        "guard": [
+          "lt",
+          "value",
+          255
+        ],
+        "effect": [
+          "return",
+          [
+            "add",
+            "value",
+            1
+          ]
+        ]
+      },
+      {
+        "id": "INC-002",
+        "guard": [
+          "eq",
+          "value",
+          255
+        ],
+        "effect": [
+          "reject",
+          "LimitReached"
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "pseudocode": [
+      "OPERATION successor(value: u8) -> Result<u8, LimitReached>",
+      "    WHEN value < 255 RETURN value + 1    [INC-001]",
+      "    WHEN value = 255 REJECT LimitReached [INC-002]"
+    ],
+    "tests": [
+      [
+        "INC-001",
+        0,
+        1
+      ],
+      [
+        "INC-001",
+        41,
+        42
+      ],
+      [
+        "INC-001",
+        254,
+        255
+      ],
+      [
+        "INC-002",
+        255,
+        "LimitReached"
+      ]
+    ],
+    "obligations": [
+      "INC-001 | FOR ALL value IN u8 WHERE value < 255 REQUIRE result = Ok(value + 1)",
+      "INC-002 | FOR ALL value IN u8 WHERE value = 255 REQUIRE result = Err(LimitReached)"
+    ]
+  },
+  "control_clause": "INC-001",
+  "controls": [
+    {
+      "sentence": "If value is less than 255, Counter must return value plus 1.",
+      "diagnostic": "actor",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must not return value if value equals 255.",
+      "diagnostic": "unsupported",
+      "witness": null
+    },
+    {
+      "sentence": "Counter may return value plus 1 if value is less than 255.",
+      "diagnostic": "unsupported",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must return amount plus 1 if value is less than 255.",
+      "diagnostic": "unbound-input",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must return value plus 1 if value is small.",
+      "diagnostic": "unsupported",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must return value plus 1 if value is less than 025.",
+      "diagnostic": "literal",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must return value plus 1 if value is less than 256.",
+      "diagnostic": "literal",
+      "witness": null
+    },
+    {
+      "sentence": "Counter must return value plus 1 if value is less than 254.",
+      "diagnostic": "gap",
+      "witness": 254
+    },
+    {
+      "sentence": "Counter must return value plus 1.",
+      "diagnostic": "overlap",
+      "witness": 255
+    },
+    {
+      "sentence": "Counter must return value plus 2 if value is less than 255.",
+      "diagnostic": "overflow",
+      "witness": 254
+    },
+    {
+      "sentence": "Counter must return value if value is less than 255.",
+      "diagnostic": "case-mismatch",
+      "witness": 0
+    }
+  ],
+  "feature_map": {
+    "Author": "Write one obligation per line. Review the affected clause and its case together.",
+    "Compiler": "Resolve the actor and types. Bind each clause to exactly one operation. Check every input before generating any output.",
+    "Reviewer": "Trace each instruction, test and proof obligation to its clause ID and revision. Review the translation before adoption."
+  },
+  "flowchart": "flowchart TD\n    Draft[Markdown proposal] --> Parse[Bind clause IDs and typed terms]\n    Parse --> Check{Valid for every input?}\n    Check -->|No| Stop[Report the clause and witness]\n    Check -->|Yes| IR[Typed operation]\n    IR --> Code[Pseudocode]\n    IR --> Tests[Test specifications]\n    IR --> Proof[Proof obligations]\n    Code --> Review[Review against the source clause]\n    Tests --> Review\n    Proof --> Review",
+  "limits": "Only the declared byte operation is in scope. Other types, permissions, prohibitions, state changes, loops and retries need separate rules. Existing contracts keep their current lint and parse behavior."
+}

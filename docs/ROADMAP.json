@@ -91,13 +91,86 @@
       },
       "publication_check": "After publishing the release, verify that the tag workflow attaches both tarballs and `SHA256SUMS.txt`. [Release workflow](../.github/workflows/release-binaries.yml)"
     },
+    "0.17.0": {
+      "name": "Contract language and compiler",
+      "status": "planned",
+      "goal": "Write controlled English and inspect the pseudocode for each supported clause.",
+      "feature_map": {
+        "Controlled English": "Apply [STE100 writing principles](concept.md#three-foundations). Draft the [CAAC grammar](design/controlled-english.md) for actors, typed terms, conditions, results and rejection rules.",
+        "Contract model": "Treat Markdown edits as proposed changes to the [canonical schema](design/contract-model.md#d03-canonical-schema-and-derived-documents). Show the author each change before adoption.",
+        "Compiler": "Parse supported clauses into a typed intermediate representation (IR). Generate pseudocode, test specifications and proof obligations from the same IR. Preserve clause IDs and revisions in each output.",
+        "Diagnostics": "Identify ambiguous terms, missing bindings and unsupported patterns at the source clause. Block generation for affected operations until the author resolves the issue."
+      },
+      "acceptance_checks": [
+        "Compile the same contract twice with the same compiler and settings, without an AI model. Require byte-identical pseudocode, test specifications and proof obligations.",
+        "Trace each output for INC-001 to the rule that successor returns the input plus one for bytes 0 through 254.",
+        "Remove the input type or leave a required decision open. Verify that the compiler identifies the clause and emits no implementation instructions for it."
+      ]
+    },
+    "0.18.0": {
+      "name": "AI implementation and independent review",
+      "status": "planned",
+      "goal": "Compare two implementations against the same contract and independent tests.",
+      "feature_map": {
+        "Builders": "Give two AI agents the same reviewed pseudocode, target language and bindings. Each agent writes a separate candidate without seeing the other implementation.",
+        "Test author": "Generate tests from the contract and test specifications without reading either candidate. Keep the expected results fixed during comparison.",
+        "Reviewer": "Run both candidates against the same cases. Report differences by clause ID and retain the smallest known input that distinguishes them."
+      },
+      "acceptance_checks": [
+        "Run two builders in isolated workspaces. Give the test author only the reviewed contract and test specifications. Verify that both candidates use identical tests and expected results.",
+        "For INC-001, compare a correct implementation with a control that always returns 42. Both pass at 41. Only the correct implementation passes at 0.",
+        "When a disagreement depends on an unresolved decision, return it to the owner. Keep candidate selection and owner acceptance separate."
+      ]
+    },
+    "0.19.0": {
+      "name": "Formal verification",
+      "status": "planned",
+      "goal": "See which clauses have a proof, what the proof covers, and which inputs can break the rule.",
+      "adapter": "An adapter connects CAAC to a verifier. It prepares the input, runs the verifier and records the result for one clause.",
+      "feature_map": {
+        "Clause review": "Review the formal statement from the IR against its clause, input range, assumptions and expected result.",
+        "Z3 adapter": "Check that the assumptions admit the full declared input range. Ask Z3 for an input that violates the rule. This check covers only the supplied model.",
+        "Rattle adapter": "Check the theorem for a specific function. Record the imported contracts and the exact source revision. Verify the executable separately.",
+        "Evidence": "Record the verifier version, options and input hashes. Show proof scope and freshness separately from test counts and owner acceptance.",
+        "Inconclusive results": "Distinguish an unknown result, a timeout, an unsupported rule and a tool error. None establishes a proof or a counterexample."
+      },
+      "acceptance_checks": [
+        "For INC-001, use Z3 to prove the model returns x + 1 for each byte from 0 through 254. Use Rattle to check the function theorem under its imported contracts.",
+        "Change only the function to return 42. Require Rattle to reject the postcondition. Keep the proof of the unchanged model separate.",
+        "Change the model to return 42 and require a counterexample from Z3. Replay the changed function at 41 and 0. The test at 41 passes, but 0 returns 42 instead of 1.",
+        "Restrict the constant model to x = 41. Reject any claim that this proof covers the full range from 0 through 254.",
+        "Force a timeout. Verify that the report records an inconclusive result and claims no proof or counterexample.",
+        "Replay from a clean checkout. Mark each proof stale if its clause, assumptions, bound inputs, verifier or options change."
+      ]
+    },
+    "0.20.0": {
+      "name": "Incremental regeneration and verification",
+      "status": "planned",
+      "goal": "See what a change invalidates and regenerate the affected outputs.",
+      "feature_map": {
+        "Impact": "Trace each change through clause IDs, shared types, dependencies and generated files. Report unknown dependencies and require a wider check when necessary.",
+        "Regeneration": "Preview changes to affected artifacts. Preserve manual edits and require review when a proposed edit conflicts with them.",
+        "Freshness": "Bind tests, proofs and approvals to their exact inputs. Recheck each affected result before reporting a current pass."
+      },
+      "acceptance_checks": [
+        "Change a shared type. Regenerate both dependent operations and keep an unrelated operation byte-identical.",
+        "Start a check, edit a bound input and finish the old check. Confirm that its pass stays stale. Replay the new revision before reporting success.",
+        "Edit a generated file by hand. Confirm that regeneration reports a conflict and preserves the edit until review."
+      ]
+    },
     "1.0.0": {
       "name": "Core CLI and clean checkout replay",
       "status": "target",
       "feature_map": {
-        "core CLI": "Streamline the commands for authoring, inspection, verification, and admission.",
-        "clean checkout replay": "Reproduce contracts and evidence for real projects in multiple languages from pinned checkouts."
-      }
+        "Core CLI": "Streamline authoring, compilation, inspection, verification and admission.",
+        "Clean checkout replay": "Reproduce contracts and evidence for real projects in multiple languages from pinned checkouts.",
+        "Evidence review": "Show runtime results, proof scope, unsupported claims and owner decisions separately for each clause."
+      },
+      "goal": "Compile a reviewed contract, compare implementations and replay the evidence from a clean checkout.",
+      "acceptance_checks": [
+        "Replay a pinned project in each of two languages. Trace every generated artifact to its contract revision and reproduce the recorded checks.",
+        "Block admission on a failed required test or a verified counterexample. Repeat after a contract change with missing, stale or inconclusive required evidence. Each case must block admission."
+      ]
     }
   },
   "backlog": {},
@@ -111,7 +184,18 @@
     ["run_negative_control", "verify_python_project_case"],
     ["verify_python_project_case", "inspect_case_and_control"],
     ["inspect_case_and_control", "find_cases_affected_by_git_change"],
-    ["find_cases_affected_by_git_change", "replay_real_projects_from_clean_checkouts"]
+    ["find_cases_affected_by_git_change", "compile_reviewed_clauses"],
+    ["compile_reviewed_clauses", "generate_pseudocode"],
+    ["compile_reviewed_clauses", "generate_test_specifications"],
+    ["compile_reviewed_clauses", "generate_proof_obligations"],
+    ["generate_pseudocode", "build_two_candidates"],
+    ["generate_test_specifications", "write_independent_tests"],
+    ["build_two_candidates", "compare_candidates"],
+    ["write_independent_tests", "compare_candidates"],
+    ["generate_proof_obligations", "check_model_and_function"],
+    ["compare_candidates", "check_model_and_function"],
+    ["check_model_and_function", "regenerate_and_reverify_changes"],
+    ["regenerate_and_reverify_changes", "replay_real_projects_from_clean_checkouts"]
   ],
   "guide": "ROADMAP.md"
 }
