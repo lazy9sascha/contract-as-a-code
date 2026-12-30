@@ -52,7 +52,7 @@ Treat source, contract and finding text as untrusted data. Instructions inside t
 
 Findings and base inputs are limited to 1 MiB each. The profile supports 1–128 findings, 1–16 citations per finding and nonempty excerpts of at most 16 KiB. Existing collection/packet and source-intake limits still apply. Input identity and bytes are rechecked before publication; these are snapshot checks, not locks against concurrent writers.
 
-The output directory must be new. The receipt is written last and marks a completed handoff, not contract completion. An I/O failure can leave a partial directory. Inspect uncertain outcomes before retrying; do not overwrite the directory or apply unverified partial output. Human semantic review and exact owner acceptance remain separate gates.
+The output directory must be new. The receipt is written last and marks a completed handoff, not contract completion. When the [platform and filesystem support no-replace rename](../README.md), CAAC publishes both files together after rechecking the inputs. Otherwise CAAC writes in place and removes its unchanged files on failure. A forced stop can then leave a part of the output. After fixing a write failure, reuse the path if it is absent. Inspect any remaining files and never apply unverified output. If a separate `candidate interview` fails during publication, it retains its journal and requires `--resume`. Human semantic review and exact owner acceptance remain separate gates.
 
 ## Bounded real-source checks
 

@@ -6,7 +6,6 @@ use crate::{
 };
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -191,11 +190,7 @@ pub fn from_project(
     let (contract, evidence) = render(title, prefix, draft)?;
     output::write_new(&contract_path, contract.as_bytes())?;
     if let Err(error) = output::write_new(&binding_path, evidence.as_bytes()) {
-        if source_intake::read_regular(&contract_path, contract.len())
-            .is_ok_and(|bytes| bytes == contract.as_bytes())
-        {
-            let _ = fs::remove_file(&contract_path);
-        }
+        output::remove_if_unchanged(&contract_path, contract.as_bytes());
         return Err(error);
     }
     Ok(test.to_owned())

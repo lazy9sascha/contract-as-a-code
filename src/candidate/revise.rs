@@ -308,16 +308,18 @@ pub(super) fn publish(
     let target_modules = module_artifacts::ModuleArtifacts::render(&target, review.len())?;
     let parent: Candidate = serde_json::from_slice(&bytes[0]).map_err(|e| e.to_string())?;
     let parent_modules = module_artifacts::ModuleArtifacts::render(&parent, bytes[2].len())?;
-    for ((p, limit), expected) in paths.iter().zip(limits).zip(bytes) {
-        if crate::source_intake::read_regular(p, *limit)? != *expected {
-            return Err("Revision input changed before publication".into());
-        }
-    }
-    parent_modules.verify(paths[2])?;
-    fs::create_dir(destination).map_err(|e| e.to_string())?;
-    crate::output::write_new(&destination.join("candidate.json"), candidate)?;
-    crate::output::write_new(&destination.join("review.md"), review.as_bytes())?;
-    target_modules.publish(destination)?;
-    crate::output::write_new(&destination.join("provenance.json"), provenance)?;
-    Ok(())
+    crate::output::write_new_directory_checked(
+        destination,
+        &target_modules.files(candidate, review, provenance),
+        crate::output::DirectoryPolicy::RequireParent,
+        || {
+            for ((p, limit), expected) in paths.iter().zip(limits).zip(bytes) {
+                if crate::source_intake::read_regular(p, *limit)? != *expected {
+                    return Err("Revision input changed before publication".into());
+                }
+            }
+            parent_modules.verify(paths[2])?;
+            Ok(())
+        },
+    )
 }

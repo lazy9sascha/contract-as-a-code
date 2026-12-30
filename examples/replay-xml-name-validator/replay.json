@@ -1,0 +1,138 @@
+{
+  "project": "https://github.com/jsdom/xml-name-validator",
+  "commit": "836f307eec81279d2b1655587892e38a1effe039",
+  "license_file": "LICENSE.txt",
+  "tool_versions": {
+    "caac": "0.16.0, built with cargo fetch --locked and cargo build --locked --offline. Step 14 uses a later unreleased build that blocks a command binding without protection.",
+    "cargo": "1.99.1",
+    "rustc": "1.99.1",
+    "node": "v24.21.0",
+    "git": "2.54.0",
+    "python3": "3.15.3",
+    "platform": "darwin"
+  },
+  "steps": [
+    {
+      "step": 1,
+      "command": "cargo fetch --locked; cargo build --locked --offline",
+      "status": "ok",
+      "note": "With an empty Cargo home, cargo build --locked --offline fails with error: no matching package named `async-trait` found. After cargo fetch --locked the same build succeeds. Run the fetch first on a new machine."
+    },
+    {
+      "step": 2,
+      "command": "git clone https://github.com/jsdom/xml-name-validator.git \"$WORK/xnv-$NAME\"; git checkout 836f307eec81279d2b1655587892e38a1effe039; git rev-parse HEAD",
+      "status": "ok",
+      "note": "git rev-parse HEAD prints 836f307eec81279d2b1655587892e38a1effe039 in every clone. The clone holds LICENSE.txt, lib/xml-name-validator.js, test/test.js and test/cases.json."
+    },
+    {
+      "step": 3,
+      "command": "read docs/quickstart.md, docs/init.md, docs/execution-evidence.md and examples/pigeonmq-conflict.md",
+      "status": "ok",
+      "note": "Read in the CAAC checkout with no project command. docs/init.md limits init to tracked Python tests. docs/execution-evidence.md documents the command target and the negative control."
+    },
+    {
+      "step": 4,
+      "command": "node --version; node --test test/test.js",
+      "status": "ok",
+      "note": "Node.js v24.21.0. No npm install and no node_modules directory. Exit 0 with 32 tests, 32 pass and 0 fail."
+    },
+    {
+      "step": 5,
+      "command": "caac init --from-project . --title \"XML name validator\" --clause-prefix XNV",
+      "status": "failed",
+      "note": "Exit 2 with ERROR: No tracked Python test found. Add a regular test_*.py or *_test.py file to Git. Adding --test-file test/test.js also exits 2 with ERROR: Use --test-file with a tracked, regular test_*.py or *_test.py path relative to the Git root. The new-directory mode of caac init writes a Python starter test. This blocks a user who wants a draft for a Node project. Missing feature: language-neutral test discovery in caac init --from-project."
+    },
+    {
+      "step": 6,
+      "command": "cp \"$REPO/examples/replay-xml-name-validator/CONTRACT.md\" \"$REPO/examples/replay-xml-name-validator/caac-evidence.json\" .",
+      "status": "manual",
+      "note": "The contract and the binding are written by hand because step 5 produces no draft. CONTRACT.md holds clause XNV-001, one case and one open decision, with owner acceptance pending. The binding uses target command with [\"node\", \"--test\", \"--test-name-pattern\", \"^\\\"0:a\\\" is recognized as an invalid name$\", \"test/test.js\"]."
+    },
+    {
+      "step": 7,
+      "command": "python3 -c 'text=open(\"lib/xml-name-validator.js\",encoding=\"utf-8\").read();find=\"exports.name = potentialName => {\";print(\"matches:\", sum(1 for i in range(len(text)) if text.startswith(find,i)))'",
+      "status": "ok",
+      "note": "The find text occurs 1 time, counting overlapping matches. The negative control replaces it with exports.name = potentialName => { return true;"
+    },
+    {
+      "step": 8,
+      "command": "caac evidence run caac-evidence.json --out \"$WORK/$NAME-dirty/run\" --zero-trust",
+      "status": "failed",
+      "note": "The run before the commit exits 1 with code dirty-checkout, result not-run and verdict blocked."
+    },
+    {
+      "step": 9,
+      "command": "git add CONTRACT.md caac-evidence.json; git commit -m \"Bind the leading digit name case\"",
+      "status": "ok",
+      "note": "The commit is necessary, because --zero-trust blocks a checkout with staged, modified or untracked files. The clone also needs a Git identity."
+    },
+    {
+      "step": 10,
+      "command": "caac evidence run caac-evidence.json --out \"$WORK/$NAME-open/run\" --zero-trust",
+      "status": "failed",
+      "note": "The run with the open decision exits 1 with result not-run, verdict blocked and reason Contract or case binding failed. See lint.json. The lint.json file holds one open-decision finding. Missing feature: no way to keep an open decision in the bound contract and still run evidence."
+    },
+    {
+      "step": 11,
+      "command": "resolve the open decision as the Route A block of README.md shows; caac lint CONTRACT.md; git add CONTRACT.md; git commit -m \"Resolve the owner decision\"; caac evidence run caac-evidence.json --out \"$WORK/$NAME-run/run\" --zero-trust; caac evidence check caac-evidence.json --out \"$WORK/$NAME-run/run\" --zero-trust; caac verify caac-evidence.json; caac map --contract CONTRACT.md --evidence-binding caac-evidence.json --evidence-run \"$WORK/$NAME-run/run\" --format html --output \"$WORK/$NAME-map/map.html\"",
+      "status": "ok",
+      "note": "caac lint exits 0 with PASS: declared syntax and case bindings. Semantic review pending. The run exits 0 with result passed, verdict pass and negative control detected-regression. The baseline log reports tests 1, pass 1, fail 0, so the bound command selects exactly the case test. The check exits 0 with reverified true and verification_mode reverified. caac verify prints PASS XNV-001 — Leading digit name (reverified) and exits 0. caac map exits 0 with 1/1 cases verified."
+    },
+    {
+      "step": 12,
+      "command": "caac evidence run caac-evidence.json --out \"$WORK/$NAME-before/run\" --zero-trust",
+      "status": "ok",
+      "note": "Route B in a new clone, before the removal. Exit 0 with result passed, verdict pass and negative control detected-regression."
+    },
+    {
+      "step": 13,
+      "command": "remove 0:a from test/cases.json as the Route B block of README.md shows; git add test/cases.json; git commit -m \"Remove the 0:a case from the input list\"; caac evidence run caac-evidence.json --out \"$WORK/$NAME-after/run\" --zero-trust",
+      "status": "failed",
+      "note": "Required proof that the evidence is bound to its case. After 0:a leaves test/cases.json, the run exits 1 with result failed, verdict blocked, code false-green-test and reason The test still passed after the declared mutation. The negative control records false-green-test with exit_status 0. The baseline log reports suites 0 and the file itself as one passing test, so the filter selected no test."
+    },
+    {
+      "step": 14,
+      "command": "write caac-evidence-no-control.json as the Route C block of README.md shows; git add caac-evidence-no-control.json; git commit -m \"Bind the case without a negative control\"; caac evidence run caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\" --zero-trust; caac evidence run caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\"; caac evidence check caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\" --zero-trust; caac verify caac-evidence-no-control.json",
+      "status": "ok",
+      "note": "A new clone with the Route B removal and a binding that has no negative_control. The zero-trust run exits 1 with result not-run, verdict blocked and code unproven-selection, and creates no run directory. The run without --zero-trust exits 0 with result passed and verdict pass, although the filter selected no test: the baseline log reports suites 0 and the file itself as one passing test. The zero-trust check of that receipt exits 1 with result passed, verdict blocked, code unproven-selection and reverified false. caac verify prints Run blocked. [unproven-selection] and exits 1."
+    },
+    {
+      "step": 15,
+      "command": "write caac-evidence-all-tests.json as the Route D block of README.md shows; git add caac-evidence-all-tests.json; git commit -m \"Bind the whole test file\"; caac evidence run caac-evidence-all-tests.json --out \"$WORK/$NAME-alltests/run\" --zero-trust",
+      "status": "ok",
+      "note": "The same clone with the unfiltered command [\"node\", \"--test\", \"test/test.js\"]. The run exits 0 with result passed and negative control detected-regression, although 0:a is no longer in the input list. The baseline log reports 30 tests. A command that runs the whole test file is not bound to its case."
+    },
+    {
+      "step": 16,
+      "command": "NAME=c; repeat the Route A blocks of README.md",
+      "status": "ok",
+      "note": "The new clone reproduces the first clone: result passed, verdict pass, negative control detected-regression with exit status 1 and the same mutated file digest. The baseline log reports tests 1, pass 1, fail 0. The raw log digests differ, because Node prints durations."
+    },
+    {
+      "step": 17,
+      "command": "caac lint examples/replay-xml-name-validator/CONTRACT.md",
+      "status": "failed",
+      "note": "Run from the CAAC repository root. The stored contract keeps its open decision, so lint exits 1 with FAIL and one open-decision finding. Step 11 shows that the same contract passes with exit 0 after the decision is recorded."
+    }
+  ],
+  "checks": [
+    {
+      "step": "check-1",
+      "command": "run every command of README.md in a new clone",
+      "status": "ok",
+      "note": "The results agree with the steps above."
+    },
+    {
+      "step": "check-2",
+      "command": "python3 -m json.tool examples/replay-xml-name-validator/caac-evidence.json; python3 -m json.tool examples/replay-xml-name-validator/replay.json",
+      "status": "ok",
+      "note": "Both files parse."
+    },
+    {
+      "step": "check-3",
+      "command": "cargo test --locked --offline",
+      "status": "ok",
+      "note": "The suite passes in the CAAC checkout with the corrected binding."
+    }
+  ]
+}

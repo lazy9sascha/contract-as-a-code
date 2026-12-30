@@ -222,13 +222,19 @@ pub fn compare_review(
     if encoded.len() > MAX_ARTIFACT {
         return Err("Proposal exceeds artifact budget".into());
     }
-    for ((path, limit), expected) in paths.iter().zip(limits).zip(&bytes) {
-        if crate::source_intake::read_regular(path, limit)? != *expected {
-            return Err("Input changed before proposal publication".into());
-        }
-    }
-    fs::create_dir(destination).map_err(|e| e.to_string())?;
-    crate::output::write_new(&destination.join("proposal.json"), &encoded)?;
+    crate::output::write_new_directory_checked(
+        destination,
+        &[("proposal.json", encoded.as_slice())],
+        crate::output::DirectoryPolicy::RequireParent,
+        || {
+            for ((path, limit), expected) in paths.iter().zip(limits).zip(&bytes) {
+                if crate::source_intake::read_regular(path, limit)? != *expected {
+                    return Err("Input changed before proposal publication".into());
+                }
+            }
+            Ok(())
+        },
+    )?;
     Ok(status.into())
 }
 

@@ -366,7 +366,10 @@ Preflight detects exact and resolved-parent collisions, but not every filesystem
 Watch updates only outputs created by its current invocation. Detected external
 output edits stop regeneration. This check is not a lock against simultaneous writers.
 Publication is atomic per file, not transactional across several outputs.
-An I/O failure can leave earlier outputs published; the error reports that limit.
+If initial publication fails, sync removes the files it created whose bytes
+still match, keeps parent directories and warns if cleanup cannot be confirmed.
+It prints `Synced:` only after all initial outputs succeed. A later watch
+failure can leave earlier updates published. The error reports that limit.
 
 ## Interview and resume
 

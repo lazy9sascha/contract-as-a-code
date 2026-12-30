@@ -1,0 +1,16 @@
+{
+  "contract": "CONTRACT.md",
+  "clause": "XNV-001",
+  "clause_text": "The name function must reject a name that starts with a digit.",
+  "case": "Leading digit name",
+  "input": "`0:a`",
+  "expected": "`false`",
+  "test_file": "test/test.js",
+  "target": "command",
+  "command": ["node", "--test", "--test-name-pattern", "^\"0:a\" is recognized as an invalid name$", "test/test.js"],
+  "negative_control": {
+    "file": "lib/xml-name-validator.js",
+    "find": "exports.name = potentialName => {",
+    "replace": "exports.name = potentialName => { return true;"
+  }
+}

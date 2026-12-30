@@ -90,6 +90,13 @@ impl Binding {
         self.observation.is_some()
     }
 
+    fn detects_empty_selection(&self) -> bool {
+        self.target != "command"
+            || self.negative_control.is_some()
+            || self.observation.is_some()
+            || self.require_test_failure
+    }
+
     pub(crate) fn bound_paths(&self) -> impl Iterator<Item = &str> {
         [self.contract.as_str(), self.test_file.as_str()]
             .into_iter()
@@ -344,6 +351,14 @@ impl Report {
         self.block(
             "dirty-checkout",
             "Use a clean Git checkout with no staged, modified, or untracked files.",
+        );
+    }
+
+    fn unproven_selection(&mut self) {
+        self.use_isolation();
+        self.block(
+            "unproven-selection",
+            "CAAC cannot show which test this command ran. Add negative_control or observation to the binding.",
         );
     }
 }
@@ -1387,6 +1402,11 @@ fn run_evidence(
     let (binding, _) = read_binding(&workspace.source().join(binding_file))?;
     let zero_trust = workspace.git_environment.is_some();
     let mut receipt = prepare_receipt(binding, binding_path, revisions, zero_trust)?;
+    if zero_trust && !receipt.binding.detects_empty_selection() {
+        let mut report = Report::not_run("The test did not run.");
+        report.unproven_selection();
+        return Ok(report);
+    }
     let control = negative_control::Prepared::from_baseline(root, workspace, &receipt)?;
     if control.is_some() && workspace.is_dirty(root)? {
         return Ok(dirty_checkout());
@@ -1446,6 +1466,10 @@ fn reverify_evidence(
     }
 
     let binding = matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?;
+    if !binding.detects_empty_selection() {
+        historical.unproven_selection();
+        return Ok(historical);
+    }
     if let Some(control) = &receipt.negative_control {
         control.verify_mutation(&receipt, &workspace.source())?;
     }
