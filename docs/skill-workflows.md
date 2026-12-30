@@ -69,7 +69,7 @@ python3 -I scripts/check-contract-impact.py --base BASE_COMMIT --out "$results/i
 
 ### Check before committing
 
-The repository's pre-commit hook checks the BATCH-006 review against staged Git blobs. Run the same check from the repository root. The hook checks the review before formatting checks and tests.
+The repository's pre-commit hook checks the BATCH-006 review against staged Git blobs. Run the same check from the repository root. The hook checks the review before tests.
 
 ```sh
 python3 -I scripts/check-contract-impact.py --staged

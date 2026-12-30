@@ -1,31 +1,77 @@
 #!/bin/sh
-set -e
+set -eu
 
-echo "Running pre-commit checks..."
+echo "Running pre-commit checks on the staged tree..."
 
-python3 -I scripts/check-contract-impact.py --staged
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+tree=$(git write-tree)
+entries=$(git ls-tree -r "$tree")
+links=$(printf '%s\n' "$entries" | awk -F '\t' '/^120000 / { print $2 }')
+if [ -n "$links" ]; then
+    echo "The staged check does not support symlinks. Remove them from the commit:"
+    printf '%s\n' "$links"
+    exit 1
+fi
+objects=$(cd "$(git rev-parse --git-path objects)" && pwd)
+work=$(git rev-parse --absolute-git-dir)/caac-pre-commit
+snapshot=$work/tree
+git_env=$(git rev-parse --local-env-vars)
+
+mkdir -p "$work"
+mkdir "$work/lock" 2>/dev/null || {
+    echo "Cannot lock the snapshot. If no other commit is running, remove $work/lock"
+    exit 1
+}
+trap 'rmdir "$work/lock"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# Git exports these to hooks. Child git commands would act on this repository.
+isolated() (
+    unset $git_env GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_EDITOR
+    "$@"
+)
+
+rm -rf "$snapshot"
+isolated git init --quiet --template= "$snapshot"
+printf '%s\n' "$objects" > "$snapshot/.git/objects/info/alternates"
+isolated git -C "$snapshot" read-tree "$tree"
+isolated git -C "$snapshot" checkout-index --all
+commit=$(isolated git -C "$snapshot" -c user.name=pre-commit -c user.email=pre-commit@invalid \
+    commit-tree -m snapshot "$tree")
+isolated git -C "$snapshot" update-ref HEAD "$commit"
+
+export CARGO_TARGET_DIR="$work/target"
+cd "$snapshot"
+
+isolated sh tests/checkout_bytes.sh
 
 # Rust formatting
-cargo fmt --all -- --check || {
+isolated cargo fmt --all -- --check || {
     echo "cargo fmt failed. Run: cargo fmt --all"
     exit 1
 }
 
+# The staged review check reads the index of the real repository.
+isolated cargo build --offline --locked --bin caac
+python3 -I scripts/check-contract-impact.py --staged --root "$root" \
+    --caac "$CARGO_TARGET_DIR/debug/caac"
+
 # Rust tests
-cargo test --offline --locked || {
+isolated cargo test --offline --locked || {
     echo "cargo test failed."
     exit 1
 }
 
 # Rust clippy
-cargo clippy --all-targets --offline --locked -- -D warnings || {
+isolated cargo clippy --all-targets --offline --locked -- -D warnings || {
     echo "cargo clippy failed."
     exit 1
 }
 
 # Syntax check on contract files
 if [ -f scripts/check_contracts.sh ]; then
-    sh scripts/check_contracts.sh || exit 1
+    isolated sh scripts/check_contracts.sh || exit 1
 fi
 
 echo "Pre-commit checks passed."
