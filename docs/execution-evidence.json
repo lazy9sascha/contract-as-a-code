@@ -4,7 +4,7 @@
     "cargo": "Check a named Cargo integration test and preserve caac-cargo-evidence-v1 receipts.",
     "command": "Compare exit status and optional JSON observations from an explicit argument array.",
     "verification": "Use either adapter in acceptance gates, admission, feature maps, and MCP.",
-    "isolated_verification": "Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass.",
+    "isolated_verification": "Require a clean checkout and a fresh test environment. An isolated check replays the baseline and any declared negative control before reporting a pass. A command binding also needs a field that catches an empty test selection.",
     "negative_control": "Require a passing baseline and a test that catches the declared mutation."
   },
   "command_workflow": {
@@ -85,13 +85,30 @@
     },
     "receipt": { "zero_trust": { "env_isolated": true, "clean_checkout_required": true } },
     "replay": "Verify the saved logs, input revisions, and current binding. Run the current bound test once on the baseline and once on the mutation when declared. Preserve the old logs and receipt. Receipts without the isolation fields can be reverified.",
+    "command_selection": {
+      "applies_to": "target command with --zero-trust, including caac verify",
+      "protection_limit": "Each field rests on an assumption. A field alone does not show that the intended test ran.",
+      "protection": {
+        "negative_control": "Assumes that an empty selection passes the changed run, which gives false-green-test. By default, any nonzero exit of the changed run counts as a failure, so the mutation must still let the test file load. With require_test_failure, the marker rule in negative_control_workflow.command_failure applies.",
+        "observation": "Assumes that an empty selection emits no observation, which is an execution error. The selected test must emit the line.",
+        "require_test_failure": "Assumes that the runner exits nonzero when no test passes. This depends on a correct report from the runner. The pytest runner from caac init --from-project needs one passed test."
+      },
+      "code": "unproven-selection",
+      "run": { "result": "not-run", "verdict": "blocked", "exit": 1, "writes_output_directory": false, "order": "After the structure check of the binding and before the lint of the contract." },
+      "check": { "applies_to": "A saved receipt that passed and is current. An earlier failure or a stale receipt keeps its own report and exit code.", "verdict": "blocked", "exit": 1, "reverified": false, "runs_command": false },
+      "priority": "A dirty checkout, an invalid binding, and a binding mismatch keep their own reports.",
+      "unaffected": "Cargo bindings and runs without --zero-trust",
+      "receipt_only_consumers": "A receipt from a run without --zero-trust can still satisfy a gate, admission, and the feature map."
+    },
     "pass_report": { "zero_trust": true, "reverified": true },
-    "block_codes": ["dirty-checkout", "reverify-failed", "reverify-observation-mismatch"],
+    "block_codes": ["dirty-checkout", "unproven-selection", "reverify-failed", "reverify-observation-mismatch"],
     "flowchart": {
       "clean_git_status": ["capture", "block"],
-      "capture": ["run", "verify_saved_record"],
+      "capture": ["check_run_selection", "verify_saved_record"],
+      "check_run_selection": ["run", "block"],
       "run": ["receipt"],
-      "verify_saved_record": ["replay", "block"],
+      "verify_saved_record": ["check_saved_selection", "block"],
+      "check_saved_selection": ["replay", "block"],
       "replay": ["reverified", "block"]
     }
   },

@@ -3,7 +3,7 @@
   "commit": "836f307eec81279d2b1655587892e38a1effe039",
   "license_file": "LICENSE.txt",
   "tool_versions": {
-    "caac": "0.16.0, built with cargo fetch --locked and cargo build --locked --offline",
+    "caac": "0.16.0, built with cargo fetch --locked and cargo build --locked --offline. Step 14 uses a later unreleased build that blocks a command binding without protection.",
     "cargo": "1.99.1",
     "rustc": "1.99.1",
     "node": "v24.21.0",
@@ -92,9 +92,9 @@
     },
     {
       "step": 14,
-      "command": "write caac-evidence-no-control.json as the Route C block of README.md shows; git add caac-evidence-no-control.json; git commit -m \"Bind the case without a negative control\"; caac evidence run caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\" --zero-trust",
+      "command": "write caac-evidence-no-control.json as the Route C block of README.md shows; git add caac-evidence-no-control.json; git commit -m \"Bind the case without a negative control\"; caac evidence run caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\" --zero-trust; caac evidence run caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\"; caac evidence check caac-evidence-no-control.json --out \"$WORK/$NAME-nocontrol/run\" --zero-trust; caac verify caac-evidence-no-control.json",
       "status": "ok",
-      "note": "The same clone and the same removed input, with a binding that has no negative_control. The run exits 0 with result passed and verdict pass, although the filter selected no test. Always add a negative control to a command binding. Without it, CAAC accepts an empty test selection as a pass."
+      "note": "A new clone with the Route B removal and a binding that has no negative_control. The zero-trust run exits 1 with result not-run, verdict blocked and code unproven-selection, and creates no run directory. The run without --zero-trust exits 0 with result passed and verdict pass, although the filter selected no test: the baseline log reports suites 0 and the file itself as one passing test. The zero-trust check of that receipt exits 1 with result passed, verdict blocked, code unproven-selection and reverified false. caac verify prints Run blocked. [unproven-selection] and exits 1."
     },
     {
       "step": 15,
