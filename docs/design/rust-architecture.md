@@ -328,7 +328,7 @@ The inventory's complete hashes are canonical in the retained manifest. The foll
 | --- | --- | --- |
 | `src/lib.rs` | Exports author, batch, checker. | Rust CLI and integration tests. No controller/model/host protocol exports. |
 | `src/main.rs`, `src/cli.rs` | UTF-8 argument boundary; scratch/plugin/migration/check; JSON/text syntax output; exit codes. | Binary tests and README commands. No T06 or T13 envelope. |
-| `src/author.rs` | Creates draft headings/open decisions; selected-source digests; rejects existing output and invalid inputs. | CLI and CLI tests. Writes files; later I/O failure can leave partial output. No atomic-output claim. |
+| `src/author.rs` | Creates draft headings/open decisions; selected-source digests; rejects existing output and invalid inputs. | CLI and CLI tests. Uses shared directory publication with no-replace rename where supported and cleanup on write failure elsewhere. |
 | `src/checker.rs` | Declared Markdown syntax checks and located diagnostics. | CLI/library callers. No broad semantic pattern/composition/owner checker. |
 | `src/batch.rs` | Validates batch input, ordered trait calls, Divide binding, tagged results. | Batch tests and declared example binding. Public external usage remains unknown. |
 | `tests/cli.rs` | Sixteen executable tests for draft creation, source baselines, malformed syntax and JSON/exit handling. | Test runner. No skill/controller/enforcement tests. |

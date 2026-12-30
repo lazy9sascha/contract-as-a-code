@@ -1,5 +1,4 @@
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub fn create(
@@ -91,22 +90,17 @@ pub fn create_with_scope_size(
         text.push_str("\n## Source intake (non-normative)\n\n`baseline.json` records exact source revisions and bounded syntax observations, not requirements. Run `caac baseline check baseline.json` to recheck selected source identities. Runtime behavior, dependencies, and owner acceptance remain unverified.\n");
     }
 
-    if let Some(parent) = destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let mut files = vec![("CONTRACT.md", text.as_bytes())];
+    if let Some(baseline) = &baseline_text {
+        files.push(("baseline.json", baseline.as_bytes()));
     }
-    fs::create_dir(destination).map_err(|error| error.to_string())?;
-    let contract_path = destination.join("CONTRACT.md");
-    let mut contract_file = fs::File::create(&contract_path).map_err(|error| error.to_string())?;
-    contract_file
-        .write_all(text.as_bytes())
-        .map_err(|error| error.to_string())?;
-    if let Some(baseline_text) = baseline_text {
-        fs::write(destination.join("baseline.json"), baseline_text).map_err(|e| e.to_string())?;
-    }
-    Ok(contract_path)
+    crate::output::write_new_directory_checked(
+        destination,
+        &files,
+        crate::output::DirectoryPolicy::Draft,
+        || Ok(()),
+    )?;
+    Ok(destination.join("CONTRACT.md"))
 }
 
 fn invalid_title_character(character: char) -> bool {
