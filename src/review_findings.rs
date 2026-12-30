@@ -83,22 +83,23 @@ pub fn handoff(
     request: &Request,
     destination: &Path,
 ) -> Result<(), String> {
-    let prepared = prepare(
+    prepare(
         collection_path,
         packet_path,
         findings_path,
         base_path,
         request,
         destination,
+        Action::Publish,
     )?;
-    if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    fs::create_dir(destination).map_err(|e| e.to_string())?;
-    output::write_new(&destination.join("answers.json"), &prepared.answer_bytes)?;
-    output::write_new(&destination.join("receipt.json"), &prepared.receipt_bytes)?;
     Ok(())
 }
+
+enum Action {
+    Publish,
+    Validate,
+}
+
 struct Prepared {
     base_bytes: Vec<u8>,
     answer_bytes: Vec<u8>,
@@ -111,6 +112,7 @@ fn prepare(
     base_path: &Path,
     request: &Request,
     destination: &Path,
+    action: Action,
 ) -> Result<Prepared, String> {
     output::require_absent(destination)?;
     let paths = [collection_path, packet_path, findings_path, base_path];
@@ -250,16 +252,31 @@ fn prepare(
     if receipt_bytes.len() > ARTIFACT {
         return Err("Receipt exceeds 32 MiB".into());
     }
-    let (_, rechecked) = review_packet::prepare(collection_path, request, destination)?;
-    if rechecked != snapshots[1].1 {
-        return Err("Packet inputs changed before publication".into());
-    }
-    for ((path, limit), (resolved, bytes)) in paths.iter().zip(limits).zip(&snapshots) {
-        if source_intake::read_regular(path, limit)? != *bytes
-            || fs::canonicalize(path).map_err(|e| e.to_string())? != *resolved
-        {
-            return Err("Handoff input changed before publication".into());
+    let recheck = || {
+        let (_, rechecked) = review_packet::prepare(collection_path, request, destination)?;
+        if rechecked != snapshots[1].1 {
+            return Err("Packet inputs changed before publication".into());
         }
+        for ((path, limit), (resolved, bytes)) in paths.iter().zip(limits).zip(&snapshots) {
+            if source_intake::read_regular(path, limit)? != *bytes
+                || fs::canonicalize(path).map_err(|e| e.to_string())? != *resolved
+            {
+                return Err("Handoff input changed before publication".into());
+            }
+        }
+        Ok(())
+    };
+    match action {
+        Action::Publish => output::write_new_directory_checked(
+            destination,
+            &[
+                ("answers.json", &answer_bytes),
+                ("receipt.json", &receipt_bytes),
+            ],
+            output::Parent::Create,
+            recheck,
+        )?,
+        Action::Validate => recheck()?,
     }
     Ok(Prepared {
         base_bytes: snapshots[3].1.clone(),
@@ -302,6 +319,7 @@ pub fn apply_bound(
         base,
         evidence.selections,
         destination,
+        Action::Validate,
     )?;
     if receipt_bytes != prepared.receipt_bytes || answer_bytes != prepared.answer_bytes {
         return Err("Answers or receipt differ from the exact regenerated handoff".into());
@@ -314,6 +332,7 @@ pub fn apply_bound(
             base,
             evidence.selections,
             destination,
+            Action::Validate,
         )?;
         if current.base_bytes != prepared.base_bytes
             || current.answer_bytes != answer_bytes

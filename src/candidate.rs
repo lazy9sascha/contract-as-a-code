@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     io::{BufRead, Read, Write},
     path::Path,
 };
@@ -1274,7 +1273,8 @@ pub(crate) fn evaluate_answers(
 }
 
 /// Inputs are immutable; a fresh output directory is never overwritten.
-/// The final provenance file marks publication completion. I/O failure may leave partial output.
+/// Publishes the complete directory by no-replace rename where supported.
+/// Other platforms write in place and attempt cleanup on failure.
 pub fn apply(base_path: &Path, answers_path: &Path, destination: &Path) -> Result<(), String> {
     apply_bound(base_path, answers_path, destination, None)
 }
@@ -1310,27 +1310,29 @@ pub(crate) fn apply_guarded(
     if bytes.len() > MAX_INPUT || view.len() > MAX_ARTIFACT || manifest_bytes.len() > MAX_ARTIFACT {
         return Err("Generated candidate or review artifacts exceed supported size limits".into());
     }
-    // Recheck before output; this is conflict detection, not a lock against concurrent writers.
-    if crate::source_intake::read_regular(base_path, MAX_INPUT)? != original
-        || crate::source_intake::read_regular(answers_path, MAX_INPUT)? != answer_bytes
-    {
-        return Err("Input changed during authoring; no output published".into());
-    }
-    if let Some(guard) = guard {
-        guard()?;
-        if crate::source_intake::read_regular(base_path, MAX_INPUT)? != original
-            || crate::source_intake::read_regular(answers_path, MAX_INPUT)? != answer_bytes
-        {
-            return Err("Input changed after evidence revalidation; no output published".into());
-        }
-    }
-    crate::output::require_absent(destination)?;
-    fs::create_dir(destination).map_err(|e| e.to_string())?;
-    crate::output::write_new(&destination.join("candidate.json"), &bytes)?;
-    crate::output::write_new(&destination.join("review.md"), view.as_bytes())?;
-    modules.publish(destination)?;
-    crate::output::write_new(&destination.join("provenance.json"), &manifest_bytes)?;
-    Ok(())
+    crate::output::write_new_directory_checked(
+        destination,
+        &modules.files(&bytes, &view, &manifest_bytes),
+        crate::output::Parent::Existing,
+        || {
+            if crate::source_intake::read_regular(base_path, MAX_INPUT)? != original
+                || crate::source_intake::read_regular(answers_path, MAX_INPUT)? != answer_bytes
+            {
+                return Err("Input changed during authoring; no output published".into());
+            }
+            if let Some(guard) = guard {
+                guard()?;
+                if crate::source_intake::read_regular(base_path, MAX_INPUT)? != original
+                    || crate::source_intake::read_regular(answers_path, MAX_INPUT)? != answer_bytes
+                {
+                    return Err(
+                        "Input changed after evidence revalidation; no output published".into(),
+                    );
+                }
+            }
+            Ok(())
+        },
+    )
 }
 
 fn unique_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
@@ -1768,6 +1770,7 @@ fn verify_bytes(
 #[cfg(test)]
 mod evidence_publication_guard_tests {
     use super::*;
+    use std::fs;
     #[test]
     fn final_guard_cannot_switch_the_evaluated_answers_before_publication() {
         let directory = tempfile::tempdir().unwrap();

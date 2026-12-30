@@ -180,7 +180,11 @@ fn revision_inputs(root: &Path) {
     );
     assert_ne!(edited, review);
     fs::write(root.join("edited"), edited).unwrap();
-    let comparison = [
+    assert!(run(root, compare_arguments("proposal")).status.success());
+}
+
+fn compare_arguments(output: &str) -> [&str; 12] {
+    [
         "candidate",
         "compare-review",
         "--candidate",
@@ -192,9 +196,8 @@ fn revision_inputs(root: &Path) {
         "--edited",
         "edited",
         "--output",
-        "proposal",
-    ];
-    assert!(run(root, comparison).status.success());
+        output,
+    ]
 }
 
 fn selections(root: &Path) -> [String; 4] {
@@ -485,8 +488,82 @@ fn exit_codes(mut children: Vec<Child>) -> Vec<Option<i32>> {
     codes
 }
 
+fn assert_unpublished(root: &Path, output: &str) {
+    assert_eq!(
+        root.join(output).symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(staged_temporaries(root).is_empty(), "{:?}", names(root));
+}
+
 #[test]
-fn plugin_intake_keeps_the_contract_when_the_baseline_write_fails() {
+fn published_directory_uses_normal_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("ordinary")).unwrap();
+    let result = run(root, ["scratch", "draft", "--title", "Test"]);
+    assert!(result.status.success(), "{result:?}");
+    let mode = |name: &str| fs::metadata(root.join(name)).unwrap().permissions().mode();
+    assert_eq!(mode("draft"), mode("ordinary"));
+}
+
+#[test]
+fn scratch_and_migration_allow_retry_after_write_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("lib.rs"), "pub fn example() {}").unwrap();
+    for args in [
+        vec!["scratch", "draft", "--title", "Example"],
+        vec![
+            "migration",
+            "plan",
+            "--title",
+            "Example",
+            "--source",
+            "lib.rs",
+        ],
+    ] {
+        let stopped = run_with_file_limit(root, 0, &args);
+        assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+        assert_unpublished(root, args[1]);
+        let second = run(root, &args);
+        assert!(second.status.success(), "{second:?}");
+    }
+}
+
+#[test]
+fn candidate_compare_review_allows_retry_after_write_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    revision_inputs(root);
+    let args = compare_arguments("comparison");
+    let stopped = run_with_file_limit(root, 0, args);
+    assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+    assert_unpublished(root, "comparison");
+    let second = run(root, args);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(names(&root.join("comparison")), ["proposal.json"]);
+}
+
+#[test]
+fn candidate_commands_require_existing_parents() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    revision_inputs(root);
+    for args in [
+        apply_arguments("missing/out").to_vec(),
+        revise_arguments("missing/out").to_vec(),
+        compare_arguments("missing/out").to_vec(),
+    ] {
+        let stopped = run(root, args);
+        assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+        assert_unpublished(root, "missing");
+    }
+}
+
+#[test]
+fn plugin_allows_retry_after_baseline_write_failure() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let source: String = (0..20)
@@ -532,17 +609,7 @@ fn plugin_intake_keeps_the_contract_when_the_baseline_write_fails() {
     );
 
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert_eq!(
-        names(&root.join("intake")),
-        ["CONTRACT.md", "baseline.json"]
-    );
-    assert_eq!(fs::read(root.join("intake/CONTRACT.md")).unwrap(), contract);
-    let partial = fs::read(root.join("intake/baseline.json")).unwrap();
-    assert!(!partial.is_empty(), "the stopped write left no bytes");
-    assert!(
-        partial.len() < baseline.len(),
-        "the stopped write left a complete file"
-    );
+    assert_unpublished(root, "intake");
 
     let second = run(
         root,
@@ -555,15 +622,15 @@ fn plugin_intake_keeps_the_contract_when_the_baseline_write_fails() {
             "lib.rs",
         ],
     );
-    assert_eq!(second.status.code(), Some(2), "{second:?}");
+    assert!(second.status.success(), "{second:?}");
     assert_eq!(
-        names(&root.join("intake")),
-        ["CONTRACT.md", "baseline.json"]
+        fs::read(root.join("intake/baseline.json")).unwrap(),
+        baseline
     );
 }
 
 #[test]
-fn review_findings_keeps_the_answers_when_the_receipt_write_fails() {
+fn review_findings_allows_retry_when_the_receipt_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     handoff_inputs(root);
@@ -581,19 +648,18 @@ fn review_findings_keeps_the_answers_when_the_receipt_write_fails() {
     let stopped = run_with_file_limit(root, units, findings_arguments(root, "handoff"));
 
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert_eq!(names(&root.join("handoff")), ["answers.json"]);
-    assert_eq!(
-        fs::read(root.join("handoff/answers.json")).unwrap(),
-        answers
-    );
+    assert_unpublished(root, "handoff");
 
     let second = run(root, findings_arguments(root, "handoff"));
-    assert_eq!(second.status.code(), Some(2), "{second:?}");
-    assert_eq!(names(&root.join("handoff")), ["answers.json"]);
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(
+        fs::read(root.join("handoff/receipt.json")).unwrap(),
+        receipt
+    );
 }
 
 #[test]
-fn candidate_apply_keeps_candidate_json_when_the_review_write_fails() {
+fn candidate_apply_allows_retry_when_the_review_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     candidate_inputs(root);
@@ -611,19 +677,15 @@ fn candidate_apply_keeps_candidate_json_when_the_review_write_fails() {
     let stopped = run_with_file_limit(root, units, apply_arguments("out"));
 
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert_eq!(names(&root.join("out")), ["candidate.json"]);
-    assert_eq!(
-        fs::read(root.join("out/candidate.json")).unwrap(),
-        candidate
-    );
+    assert_unpublished(root, "out");
 
     let second = run(root, apply_arguments("out"));
-    assert_eq!(second.status.code(), Some(2), "{second:?}");
-    assert_eq!(names(&root.join("out")), ["candidate.json"]);
+    assert!(second.status.success(), "{second:?}");
+    assert!(run(root, verify_arguments("out")).status.success());
 }
 
 #[test]
-fn candidate_revise_keeps_candidate_json_when_the_review_write_fails() {
+fn candidate_revise_allows_retry_when_the_review_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     revision_inputs(root);
@@ -641,15 +703,11 @@ fn candidate_revise_keeps_candidate_json_when_the_review_write_fails() {
     let stopped = run_with_file_limit(root, units, revise_arguments("revised"));
 
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert_eq!(names(&root.join("revised")), ["candidate.json"]);
-    assert_eq!(
-        fs::read(root.join("revised/candidate.json")).unwrap(),
-        candidate
-    );
+    assert_unpublished(root, "revised");
 
     let second = run(root, revise_arguments("revised"));
-    assert_eq!(second.status.code(), Some(2), "{second:?}");
-    assert_eq!(names(&root.join("revised")), ["candidate.json"]);
+    assert!(second.status.success(), "{second:?}");
+    assert!(run(root, verify_arguments("revised")).status.success());
 }
 
 #[test]
@@ -683,7 +741,7 @@ fn init_from_project_leaves_no_output_when_the_evidence_write_fails() {
     );
 
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert!(!project.join("CONTRACT.md").exists());
+    assert_unpublished(&project, "CONTRACT.md");
     assert!(!project.join("caac-evidence.example.json").exists());
 
     let second = run(
@@ -745,7 +803,7 @@ fn init_directory_publishes_nothing_when_the_last_staged_write_fails() {
 }
 
 #[test]
-fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fails() {
+fn sync_rolls_back_and_allows_retry_when_the_document_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     fs::write(root.join("schema.json"), SCHEMA).unwrap();
@@ -773,20 +831,31 @@ fn sync_keeps_the_code_file_and_refuses_a_second_run_when_the_document_write_fai
         "sync",
         "schema.json",
         "--code",
-        "code.rs",
+        "generated/code.rs",
         "--docs",
         "documents/docs.md",
     ];
 
     let stopped = run(root, arguments);
     assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-    assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-    assert!(!missing.exists(), "the link target must not exist");
-
+    assert_unpublished(&root.join("generated"), "code.rs");
+    assert!(staged_temporaries(root).is_empty());
+    assert!(!String::from_utf8_lossy(&stopped.stdout).contains("Synced:"));
+    assert!(!missing.exists());
+    fs::create_dir(&missing).unwrap();
     let second = run(root, arguments);
-    assert_eq!(second.status.code(), Some(2), "{second:?}");
-    assert_eq!(fs::read(root.join("code.rs")).unwrap(), code);
-    assert!(!missing.exists(), "the link target must not exist");
+    assert!(second.status.success(), "{second:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&second.stdout)
+            .matches("Synced:")
+            .count(),
+        2
+    );
+    assert_eq!(fs::read(root.join("generated/code.rs")).unwrap(), code);
+    assert_eq!(
+        fs::read(missing.join("docs.md")).unwrap(),
+        fs::read(measured.join("docs.md")).unwrap()
+    );
 }
 
 #[test]
@@ -840,31 +909,12 @@ fn evidence_run_leaves_an_empty_directory_when_it_stops_before_the_receipt() {
 fn candidate_verify_rejects_a_partial_apply_and_a_partial_revise() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    candidate_inputs(root);
     revision_inputs(root);
-
-    let applied = run(root, apply_arguments("reference"));
-    assert!(applied.status.success(), "{applied:?}");
-    let units = limit_units(
-        file_size_unit(root),
-        length(&root.join("reference/candidate.json")),
-        length(&root.join("reference/review.md")),
-    );
-    let stopped = run_with_file_limit(root, units, apply_arguments("partial-apply"));
-    assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-
-    let revised = run(root, revise_arguments("reference-revise"));
-    assert!(revised.status.success(), "{revised:?}");
-    let units = limit_units(
-        file_size_unit(root),
-        length(&root.join("reference-revise/candidate.json")),
-        length(&root.join("reference-revise/review.md")),
-    );
-    let stopped = run_with_file_limit(root, units, revise_arguments("partial-revise"));
-    assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
-
-    for output in ["partial-apply", "partial-revise"] {
-        assert_eq!(names(&root.join(output)), ["candidate.json"]);
+    assert!(run(root, revise_arguments("revised")).status.success());
+    for output in ["source", "revised"] {
+        for name in ["review.md", "provenance.json"] {
+            fs::remove_file(root.join(output).join(name)).unwrap();
+        }
         let verified = run(root, verify_arguments(output));
         assert_eq!(verified.status.code(), Some(2), "{verified:?}");
     }
@@ -891,6 +941,7 @@ fn concurrent_candidate_apply_publishes_one_complete_directory() {
         }
         let codes = exit_codes(runner.round(&directory));
         assert_eq!(codes, exclusive_codes(), "round {round}");
+        assert!(staged_temporaries(&directory).is_empty());
         assert_eq!(names(&directory.join("out")), expected, "round {round}");
         for name in &expected {
             assert_eq!(

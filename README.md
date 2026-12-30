@@ -128,6 +128,14 @@ cargo run -- plugin /tmp/caac-plugin --title "Batch division" --source src/batch
 cargo run -- migration /tmp/caac-migration --title "Batch transition" --source src/batch.rs
 ```
 
+These draft commands, `init NAME`, `review-findings`, and candidate apply,
+revise and compare-review stage a complete directory beside the destination
+on Apple platforms, Linux, Android and Redox. A failed write leaves the
+destination absent. Fix the cause and retry at the same path. A forced stop
+can leave a `.caac-` staging directory. Other platforms write in place and
+try to remove unchanged files on failure. Inspect any remaining output
+before retrying. Existing destinations are never overwritten.
+
 To generate code, supply a contract schema at `schema.json`.
 
 ```sh
@@ -171,8 +179,10 @@ Conversion boundaries:
 - `sync schema.json --code new.rs --docs new.md` requires absent destinations.
   `--watch` updates only outputs created by that invocation and stops when it
   detects external output edits. This detects edits between polls; it is not a
-  filesystem lock against simultaneous writers. Multiple outputs are not one
-  filesystem transaction; an I/O failure can leave earlier outputs published.
+  filesystem lock against simultaneous writers. If initial publication fails,
+  sync removes earlier files whose bytes still match and keeps parent
+  directories. It prints `Synced:` after all initial writes succeed. During
+  later watch updates, earlier changes can remain if another write fails.
 - The pre-review check does not validate execution results, independent review,
   owner acceptance, or revision-bound completion evidence.
 

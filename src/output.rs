@@ -103,13 +103,29 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub(crate) fn write_new_directory(path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    write_new_directory_checked(path, files, Parent::Create, || Ok(()))
+}
+
+pub(crate) enum Parent {
+    Create,
+    Existing,
+}
+
+pub(crate) fn write_new_directory_checked(
+    path: &Path,
+    files: &[(&str, &[u8])],
+    policy: Parent,
+    recheck: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     require_absent(path)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-    publish_new_directory(parent, path, files)
+    if matches!(policy, Parent::Create) {
+        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    publish_new_directory(parent, path, files, recheck)
 }
 
 #[cfg(any(
@@ -122,11 +138,18 @@ fn publish_new_directory(
     parent: &Path,
     path: &Path,
     files: &[(&str, &[u8])],
+    recheck: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
 
-    let staged = tempfile::tempdir_in(parent).map_err(|error| error.to_string())?;
-    write_directory_files(staged.path(), files)?;
+    let staged = tempfile::Builder::new()
+        .prefix(".caac-")
+        .tempdir_in(parent)
+        .map_err(|error| error.to_string())?;
+    for (name, bytes) in files {
+        write_new(&staged.path().join(name), bytes)?;
+    }
+    recheck()?;
     renameat_with(CWD, staged.path(), CWD, path, RenameFlags::NOREPLACE)
         .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
     let _ = staged.keep();
@@ -139,16 +162,49 @@ fn publish_new_directory(
     target_os = "android",
     target_os = "redox"
 )))]
-fn publish_new_directory(_: &Path, path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
-    fs::create_dir(path).map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
-    write_directory_files(path, files)
+fn publish_new_directory(
+    _: &Path,
+    path: &Path,
+    files: &[(&str, &[u8])],
+    recheck: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    recheck()?;
+    write_directory_in_place(path, files)
 }
 
-fn write_directory_files(directory: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
-    for (name, bytes) in files {
-        write_new(&directory.join(name), bytes)?;
+#[cfg(any(
+    test,
+    not(any(
+        target_vendor = "apple",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "redox"
+    ))
+))]
+fn write_directory_in_place(path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    fs::create_dir(path).map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
+    for (index, (name, bytes)) in files.iter().enumerate() {
+        if let Err(error) = write_new(&path.join(name), bytes) {
+            for (written, expected) in &files[..index] {
+                remove_if_unchanged(&path.join(written), expected);
+            }
+            for (name, _) in &files[..=index] {
+                for parent in Path::new(name).ancestors().skip(1) {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::remove_dir(path.join(parent));
+                    }
+                }
+            }
+            let _ = fs::remove_dir(path);
+            return Err(error);
+        }
     }
     Ok(())
+}
+
+pub(crate) fn remove_if_unchanged(path: &Path, expected: &[u8]) -> bool {
+    crate::source_intake::read_regular(path, expected.len()).is_ok_and(|bytes| bytes == expected)
+        && fs::remove_file(path).is_ok()
 }
 
 /// Replace a file produced by this sync session only if its bytes remain unchanged.
@@ -175,4 +231,29 @@ pub fn replace_owned(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<(), S
     })();
     let _ = fs::remove_file(temporary);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_place_failure_removes_nested_files_and_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        let files: &[(&str, &[u8])] = &[("nested/file", b"first"), ("nested/file", b"duplicate")];
+        assert!(write_directory_in_place(&path, files).is_err());
+        assert!(!path.exists());
+        assert!(directory.path().is_dir());
+    }
+
+    #[test]
+    fn cleanup_preserves_an_external_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("output");
+        write_new(&path, b"first").unwrap();
+        fs::write(&path, b"other").unwrap();
+        assert!(!remove_if_unchanged(&path, b"first"));
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+    }
 }

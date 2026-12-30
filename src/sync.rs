@@ -109,12 +109,29 @@ pub fn run_sync(
                 crate::output::replace_owned(output, &previous[index], &generated[index])
             };
             if let Err(e) = result {
-                eprintln!(
-                    "ERROR: {e}. Earlier outputs in this operation may already be published."
-                );
+                if previous.is_empty() {
+                    for (path, bytes) in outputs[..index].iter().zip(&generated) {
+                        if !crate::output::remove_if_unchanged(path, bytes) {
+                            eprintln!(
+                                "WARNING: Could not confirm cleanup of {}. Inspect it before retrying.",
+                                path.display()
+                            );
+                        }
+                    }
+                    eprintln!("ERROR: {e}");
+                } else {
+                    eprintln!("ERROR: {e}. Earlier watch updates may already be published.");
+                }
                 return 2;
             }
-            println!("Synced: {}", output.display());
+            if !previous.is_empty() {
+                println!("Synced: {}", output.display());
+            }
+        }
+        if previous.is_empty() {
+            for output in &outputs {
+                println!("Synced: {}", output.display());
+            }
         }
         previous = generated;
         if !watch {

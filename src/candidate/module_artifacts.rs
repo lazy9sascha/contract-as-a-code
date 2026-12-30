@@ -30,10 +30,22 @@ impl ModuleArtifacts {
         Ok(())
     }
 
-    pub(super) fn publish(&self, destination: &Path) -> Result<(), String> {
-        for (name, view) in &self.0 {
-            crate::output::write_new(&destination.join(name), view.as_bytes())?;
-        }
-        Ok(())
+    pub(super) fn files<'a>(
+        &'a self,
+        candidate: &'a [u8],
+        review: &'a str,
+        provenance: &'a [u8],
+    ) -> Vec<(&'a str, &'a [u8])> {
+        let mut files = vec![
+            ("candidate.json", candidate),
+            ("review.md", review.as_bytes()),
+        ];
+        files.extend(
+            self.0
+                .iter()
+                .map(|(name, view)| (name.as_str(), view.as_bytes())),
+        );
+        files.push(("provenance.json", provenance));
+        files
     }
 }
