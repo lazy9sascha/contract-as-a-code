@@ -18,7 +18,12 @@ pub struct Fixture {
 }
 
 impl Fixture {
+    #[allow(dead_code)]
     pub fn new(directory: &Path) -> Self {
+        Self::with_protection(directory, json!({"observation": "json"}))
+    }
+
+    pub fn with_protection(directory: &Path, protection: Value) -> Self {
         let root = directory.join("source");
         fs::create_dir(&root).unwrap();
         fs::write(
@@ -45,7 +50,7 @@ print("CAAC_OBSERVATION " + json.dumps({"status": "ok", "total": total(19, 23)})
 "#,
         )
         .unwrap();
-        let binding = json!({
+        let mut binding = json!({
             "contract": CONTRACT,
             "clause": "PY-001",
             "clause_text": CLAUSE,
@@ -55,8 +60,11 @@ print("CAAC_OBSERVATION " + json.dumps({"status": "ok", "total": total(19, 23)})
             "test_file": "test_case.py",
             "target": "command",
             "command": ["python3", "-B", "test_case.py", "literal $CAAC_VALUE ; *", root],
-            "observation": "json",
         });
+        binding
+            .as_object_mut()
+            .unwrap()
+            .extend(protection.as_object().unwrap().clone());
         write_json(&root.join(BINDING), &binding);
         for args in [&["init", "-q", "--template="][..], &["add", "."][..]] {
             let git = fixture_command("git")

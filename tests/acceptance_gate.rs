@@ -5,6 +5,9 @@ use std::{fs, path::Path, process::Output};
 mod batch_basis;
 use batch_basis::{CONTRACT, RECEIPT, digest, evidence, fixture_command, manifest, start};
 
+#[path = "support/command_basis.rs"]
+mod command_basis;
+
 const GATES: [&str; 4] = [
     "syntax_and_binding",
     "semantic_review",
@@ -190,6 +193,57 @@ fn batch_acceptance_checks_each_gate_against_a_real_receipt() {
     has_code(&report, "syntax_and_binding", "open-decision");
     fs::write(&file, original).unwrap();
     expect(check(&baseline), &[]);
+}
+
+#[test]
+fn command_receipts_need_a_field_that_shows_which_test_ran() {
+    for (protection, blocked) in [
+        (json!({}), &["execution_evidence"][..]),
+        (json!({"observation": "json"}), &[][..]),
+        (json!({"require_test_failure": true}), &[][..]),
+        (
+            json!({"negative_control": {
+                "file": command_basis::SOURCE,
+                "find": "return left + right",
+                "replace": "raise SystemExit(1)"
+            }}),
+            &[][..],
+        ),
+    ] {
+        let temporary = tempfile::tempdir().unwrap();
+        let fixture = command_basis::Fixture::with_protection(temporary.path(), protection);
+        let out = temporary.path().join("run");
+        let run = fixture.evidence("run", &out);
+        assert!(run.status.success(), "{run:?}");
+        let manifest_path = temporary.path().join("acceptance.json");
+        fixture.write_authority(&out, &manifest_path, &temporary.path().join("request.json"));
+        let approval: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        let check = || gate(&fixture.root, &out, &manifest_path, &approval);
+        let report = expect(check(), blocked);
+        if blocked.is_empty() {
+            continue;
+        }
+        let diagnostics = &report["execution_evidence"]["diagnostics"];
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(diagnostics[0]["code"], "unproven-selection");
+        assert_eq!(diagnostics[0]["path"], command_basis::BINDING);
+        let message = diagnostics[0]["message"].as_str().unwrap();
+        for step in [
+            "Add negative_control, observation, or require_test_failure",
+            "run the evidence again",
+            "record a new acceptance",
+        ] {
+            assert!(message.contains(step), "{message}");
+        }
+
+        let source = fixture.root.join(command_basis::SOURCE);
+        let mut changed = fs::read(&source).unwrap();
+        changed.push(b'\n');
+        fs::write(source, changed).unwrap();
+        let report = expect(check(), blocked);
+        has_code(&report, "execution_evidence", "unproven-selection");
+        has_code(&report, "execution_evidence", "evidence-stale");
+    }
 }
 
 #[test]

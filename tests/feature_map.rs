@@ -293,17 +293,10 @@ fn failed_observations_are_visible_and_escaped() {
 #[test]
 fn exit_status_only_does_not_claim_an_observation_from_stdout() {
     let temporary = tempfile::tempdir().unwrap();
-    let mut fixture = command_basis::Fixture::new(temporary.path());
-    fixture
-        .binding
-        .as_object_mut()
-        .unwrap()
-        .remove("observation");
-    fs::write(
-        fixture.root.join(command_basis::BINDING),
-        serde_json::to_vec(&fixture.binding).unwrap(),
-    )
-    .unwrap();
+    let fixture = command_basis::Fixture::with_protection(
+        temporary.path(),
+        json!({"require_test_failure": true}),
+    );
     let run = temporary.path().join("run");
     let output = fixture.evidence("run", &run);
     assert!(output.status.success(), "{output:?}");
@@ -323,6 +316,26 @@ fn exit_status_only_does_not_claim_an_observation_from_stdout() {
     for text in [&markdown, &html] {
         assert!(text.contains("Exit status only. No observation recorded."));
     }
+}
+
+#[test]
+fn an_unprotected_receipt_passes_an_evidence_pair_and_blocks_a_gate_pair() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::with_protection(temporary.path(), json!({}));
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let [canonical, _, _] = command_maps(&fixture, &run);
+    let map: Value = serde_json::from_str(&canonical).unwrap();
+    let clause = clause(&map, "PY-001");
+    assert_eq!(clause["evidence"][0]["status"], "current-pass");
+    let gate = &clause["gates"][0];
+    assert_eq!(gate["status"], "blocked");
+    assert_eq!(
+        gate["execution_evidence"]["diagnostics"][0]["code"],
+        "unproven-selection"
+    );
+    assert_eq!(clause["status"], "blocked");
 }
 
 #[test]

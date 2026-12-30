@@ -97,8 +97,13 @@
       "run": { "result": "not-run", "verdict": "blocked", "exit": 1, "writes_output_directory": false, "order": "After the structure check of the binding and before the lint of the contract." },
       "check": { "applies_to": "A saved receipt that passed and is current. An earlier failure or a stale receipt keeps its own report and exit code.", "verdict": "blocked", "exit": 1, "reverified": false, "runs_command": false },
       "priority": "A dirty checkout, an invalid binding, and a binding mismatch keep their own reports.",
-      "unaffected": "Cargo bindings and runs without --zero-trust",
-      "receipt_only_consumers": "A receipt from a run without --zero-trust can still satisfy a gate, admission, and the feature map."
+      "unaffected": "Cargo bindings. Evidence run and check without --zero-trust.",
+      "receipt_only_consumers": {
+        "gate": "Blocks with unproven-selection, also for a receipt from a run without --zero-trust.",
+        "admission": "Blocks with basis-not-accepted.",
+        "feature_map_evidence_pair": "current-pass",
+        "feature_map_gate_pair": "blocked"
+      }
     },
     "pass_report": { "zero_trust": true, "reverified": true },
     "block_codes": ["dirty-checkout", "unproven-selection", "reverify-failed", "reverify-observation-mismatch"],

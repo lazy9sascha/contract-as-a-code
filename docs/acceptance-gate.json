@@ -8,10 +8,19 @@
     "acceptance": ["owner", "status", "contract_sha256", "evidence_binding", "evidence_receipt_sha256", "allowed_targets", "accepted_scope"]
   },
   "verification_mode": "receipt-only",
+  "evidence_adapters": ["cargo", "command"],
+  "unproven_selection": {
+    "code": "unproven-selection",
+    "gate": "execution_evidence",
+    "applies_to": "a command receipt whose binding has no negative_control, observation, or require_test_failure: true, with or without --zero-trust",
+    "recovery": ["add one of the fields to the binding", "run the evidence again", "record a new acceptance"],
+    "other_findings": "reported together with this code",
+    "runs_command": false
+  },
   "feature_map": {
     "syntax_and_binding": ["contract digest matches", "exact clause and case pass lint"],
     "semantic_review": ["same revision", "nonblank distinct identities after trimming and lowercasing", "accepted review", "zero open findings"],
-    "execution_evidence": ["current passing execution", "binding and case match", "contract digest matches", "receipt digest matches"],
+    "execution_evidence": ["current passing execution", "binding and case match", "contract digest matches", "receipt digest matches", "a command receipt has negative_control, observation, or require_test_failure"],
     "owner_acceptance": ["nonblank owner", "accepted status", "same revision"],
     "admission_policy": ["owner manifest supplies nonempty allowed_targets and accepted_scope", "targets are exact repository-relative paths without symbolic links", "scope entries are nonblank", "a trusted runner selects the owner-controlled manifest"],
     "storage": ["keep the approval manifest and execution receipt outside the checkout or inside a boundary the source snapshot already excludes", "updates to external approval records preserve source freshness", "one changed byte in an included contract or source makes the receipt stale", "receipt edits change the digest the manifest must name"]
