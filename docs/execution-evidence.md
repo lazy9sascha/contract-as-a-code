@@ -182,7 +182,7 @@ Each field has a limit.
 
 ```mermaid
 flowchart LR
-    Binding{"Command binding with --zero-trust?"} -->|No| Continue["Continue"]
+    Binding{"Command binding in evidence run or check with --zero-trust?"} -->|No| Continue["Continue"]
     Binding -->|Yes| Protected{"negative_control, observation, or require_test_failure?"}
     Protected -->|Yes| Continue
     Protected -->|No| Block["Block with unproven-selection"]
