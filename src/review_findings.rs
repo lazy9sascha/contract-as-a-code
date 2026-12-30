@@ -273,7 +273,7 @@ fn prepare(
                 ("answers.json", &answer_bytes),
                 ("receipt.json", &receipt_bytes),
             ],
-            output::Parent::Create,
+            output::DirectoryPolicy::CreateParent,
             recheck,
         )?,
         Action::Validate => recheck()?,

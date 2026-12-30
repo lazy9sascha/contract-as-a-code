@@ -225,7 +225,7 @@ pub fn compare_review(
     crate::output::write_new_directory_checked(
         destination,
         &[("proposal.json", encoded.as_slice())],
-        crate::output::Parent::Existing,
+        crate::output::DirectoryPolicy::RequireParent,
         || {
             for ((path, limit), expected) in paths.iter().zip(limits).zip(&bytes) {
                 if crate::source_intake::read_regular(path, limit)? != *expected {

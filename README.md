@@ -130,11 +130,13 @@ cargo run -- migration /tmp/caac-migration --title "Batch transition" --source s
 
 These draft commands, `init NAME`, `review-findings`, and candidate apply,
 revise and compare-review stage a complete directory beside the destination
-on Apple platforms, Linux, Android and Redox. A failed write leaves the
-destination absent. Fix the cause and retry at the same path. A forced stop
-can leave a `.caac-` staging directory. Other platforms write in place and
-try to remove unchanged files on failure. Inspect any remaining output
-before retrying. Existing destinations are never overwritten.
+on Apple platforms, Linux, Android and Redox when the filesystem supports
+no-replace rename. A forced stop can leave a `.caac-` staging directory.
+If the platform or filesystem lacks this operation, CAAC writes in place
+and removes its files on failure. Inspect any remaining output. Fix the
+cause and retry if the destination is absent. Existing destinations are
+never overwritten. After a publication failure, `candidate interview`
+keeps its journal. Use `--resume` with that journal.
 
 To generate code, supply a contract schema at `schema.json`.
 

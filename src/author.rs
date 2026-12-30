@@ -94,7 +94,12 @@ pub fn create_with_scope_size(
     if let Some(baseline) = &baseline_text {
         files.push(("baseline.json", baseline.as_bytes()));
     }
-    crate::output::write_new_directory(destination, &files)?;
+    crate::output::write_new_directory_checked(
+        destination,
+        &files,
+        crate::output::DirectoryPolicy::Draft,
+        || Ok(()),
+    )?;
     Ok(destination.join("CONTRACT.md"))
 }
 

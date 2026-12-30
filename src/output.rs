@@ -103,29 +103,33 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub(crate) fn write_new_directory(path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
-    write_new_directory_checked(path, files, Parent::Create, || Ok(()))
+    write_new_directory_checked(path, files, DirectoryPolicy::CreateParent, || Ok(()))
 }
 
-pub(crate) enum Parent {
-    Create,
-    Existing,
+#[derive(Clone, Copy)]
+pub(crate) enum DirectoryPolicy {
+    Draft,
+    CreateParent,
+    RequireParent,
 }
 
 pub(crate) fn write_new_directory_checked(
     path: &Path,
     files: &[(&str, &[u8])],
-    policy: Parent,
-    recheck: impl FnOnce() -> Result<(), String>,
+    policy: DirectoryPolicy,
+    recheck: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
     require_absent(path)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    if matches!(policy, Parent::Create) {
-        fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    if !matches!(policy, DirectoryPolicy::RequireParent) {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
     }
-    publish_new_directory(parent, path, files, recheck)
+    publish_new_directory(parent, path, files, policy, recheck)
+        .map_err(|error| format!("Cannot publish {}: {error}", path.display()))
 }
 
 #[cfg(any(
@@ -134,57 +138,88 @@ pub(crate) fn write_new_directory_checked(
     target_os = "android",
     target_os = "redox"
 ))]
-fn publish_new_directory(
-    parent: &Path,
-    path: &Path,
-    files: &[(&str, &[u8])],
-    recheck: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-
-    let staged = tempfile::Builder::new()
-        .prefix(".caac-")
-        .tempdir_in(parent)
-        .map_err(|error| error.to_string())?;
-    for (name, bytes) in files {
-        write_new(&staged.path().join(name), bytes)?;
-    }
-    recheck()?;
-    renameat_with(CWD, staged.path(), CWD, path, RenameFlags::NOREPLACE)
-        .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
-    let _ = staged.keep();
-    Ok(())
+fn unsupported_rename(error: rustix::io::Errno) -> bool {
+    use rustix::io::Errno;
+    [
+        Errno::INVAL,
+        Errno::NOSYS,
+        Errno::OPNOTSUPP,
+        #[cfg(not(target_os = "redox"))]
+        Errno::NOTSUP,
+    ]
+    .contains(&error)
 }
 
-#[cfg(not(any(
-    target_vendor = "apple",
-    target_os = "linux",
-    target_os = "android",
-    target_os = "redox"
-)))]
 fn publish_new_directory(
-    _: &Path,
+    _parent: &Path,
     path: &Path,
     files: &[(&str, &[u8])],
-    recheck: impl FnOnce() -> Result<(), String>,
+    policy: DirectoryPolicy,
+    recheck: impl Fn() -> Result<(), String>,
 ) -> Result<(), String> {
-    recheck()?;
-    write_directory_in_place(path, files)
-}
-
-#[cfg(any(
-    test,
-    not(any(
+    #[cfg(any(
         target_vendor = "apple",
         target_os = "linux",
         target_os = "android",
         target_os = "redox"
-    ))
-))]
-fn write_directory_in_place(path: &Path, files: &[(&str, &[u8])]) -> Result<(), String> {
+    ))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+        let staged = tempfile::Builder::new()
+            .prefix(".caac-")
+            .tempdir_in(_parent)
+            .map_err(|error| error.to_string())?;
+        for (name, bytes) in files {
+            write_directory_file(&staged.path().join(name), bytes, policy)
+                .map_err(|error| format!("{name}: {error}"))?;
+        }
+        recheck()?;
+        match renameat_with(CWD, staged.path(), CWD, path, RenameFlags::NOREPLACE) {
+            Ok(()) => {
+                let _ = staged.keep();
+                return Ok(());
+            }
+            Err(error) if unsupported_rename(error) => staged.close().map_err(|e| e.to_string())?,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    recheck()?;
+    write_directory_in_place(path, files, policy)
+}
+
+fn write_directory_file(
+    path: &Path,
+    bytes: &[u8],
+    _policy: DirectoryPolicy,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if !matches!(_policy, DirectoryPolicy::Draft) {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_directory_in_place(
+    path: &Path,
+    files: &[(&str, &[u8])],
+    policy: DirectoryPolicy,
+) -> Result<(), String> {
     fs::create_dir(path).map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
     for (index, (name, bytes)) in files.iter().enumerate() {
-        if let Err(error) = write_new(&path.join(name), bytes) {
+        if let Err(error) = write_directory_file(&path.join(name), bytes, policy) {
             for (written, expected) in &files[..index] {
                 remove_if_unchanged(&path.join(written), expected);
             }
@@ -196,7 +231,7 @@ fn write_directory_in_place(path: &Path, files: &[(&str, &[u8])]) -> Result<(), 
                 }
             }
             let _ = fs::remove_dir(path);
-            return Err(error);
+            return Err(format!("{name}: {error}"));
         }
     }
     Ok(())
@@ -242,7 +277,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output");
         let files: &[(&str, &[u8])] = &[("nested/file", b"first"), ("nested/file", b"duplicate")];
-        assert!(write_directory_in_place(&path, files).is_err());
+        assert!(write_directory_in_place(&path, files, DirectoryPolicy::CreateParent).is_err());
         assert!(!path.exists());
         assert!(directory.path().is_dir());
     }
@@ -255,5 +290,79 @@ mod tests {
         fs::write(&path, b"other").unwrap();
         assert!(!remove_if_unchanged(&path, b"first"));
         assert_eq!(fs::read(&path).unwrap(), b"other");
+    }
+}
+
+#[cfg(test)]
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android",
+    target_os = "redox"
+))]
+mod staging_tests {
+    use super::*;
+    use rustix::io::Errno;
+
+    const FILES: &[(&str, &[u8])] = &[("first", b"one"), ("nested/second", b"two")];
+
+    #[test]
+    fn rename_fallback_only_for_unsupported_operations() {
+        for error in [
+            Errno::INVAL,
+            Errno::NOSYS,
+            Errno::OPNOTSUPP,
+            #[cfg(not(target_os = "redox"))]
+            Errno::NOTSUP,
+        ] {
+            assert!(unsupported_rename(error));
+        }
+        for error in [
+            Errno::EXIST,
+            Errno::ACCESS,
+            Errno::PERM,
+            Errno::IO,
+            Errno::XDEV,
+            Errno::NOSPC,
+        ] {
+            assert!(!unsupported_rename(error));
+        }
+    }
+
+    #[test]
+    fn concurrent_empty_destination_survives_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("output");
+        let result =
+            write_new_directory_checked(&path, FILES, DirectoryPolicy::RequireParent, || {
+                fs::create_dir_all(&path).unwrap();
+                Ok(())
+            });
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn recheck_sees_complete_staging_directory_only() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("output");
+        let result =
+            write_new_directory_checked(&path, FILES, DirectoryPolicy::RequireParent, || {
+                assert!(!path.exists());
+                let entries: Vec<_> = fs::read_dir(root.path())
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect();
+                assert_eq!(entries.len(), 1);
+                let staged = &entries[0];
+                assert!(staged.file_name().to_string_lossy().starts_with(".caac-"));
+                for (name, bytes) in FILES {
+                    assert_eq!(fs::read(staged.path().join(name)).unwrap(), *bytes);
+                }
+                Err("stop before rename".into())
+            });
+        assert!(result.unwrap_err().contains("stop before rename"));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
 }

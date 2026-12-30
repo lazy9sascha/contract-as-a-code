@@ -7,7 +7,9 @@
     "directories": ["init NAME", "scratch", "plugin", "migration", "review-findings", "candidate apply", "candidate revise", "candidate compare-review"],
     "staged_on": ["Apple", "Linux", "Android", "Redox"],
     "staging_prefix": ".caac-",
-    "other_platforms": "Write in place and attempt cleanup of unchanged files on failure.",
+    "filesystem_requirement": "No-replace directory rename",
+    "fallback": "If the platform or filesystem lacks support, write in place and remove unchanged files on failure.",
+    "candidate_interview": "Publication failure retains the journal. Use --resume with it.",
     "retry": "Correct the failure and reuse the path if absent.",
     "sync": "On initial failure remove unchanged new files and keep parent directories. Later watch updates can remain."
   },

@@ -506,6 +506,23 @@ fn published_directory_uses_normal_permissions() {
     assert!(result.status.success(), "{result:?}");
     let mode = |name: &str| fs::metadata(root.join(name)).unwrap().permissions().mode();
     assert_eq!(mode("draft"), mode("ordinary"));
+    fs::write(root.join("lib.rs"), "pub fn example() {}").unwrap();
+    assert_eq!(mode("draft/CONTRACT.md"), mode("lib.rs"));
+    for command in ["migration", "plugin"] {
+        let result = run(
+            root,
+            [command, command, "--title", "Test", "--source", "lib.rs"],
+        );
+        assert!(result.status.success(), "{result:?}");
+        for name in ["CONTRACT.md", "baseline.json"] {
+            assert_eq!(mode(&format!("{command}/{name}")), mode("lib.rs"));
+        }
+    }
+    candidate_inputs(root);
+    assert!(run(root, apply_arguments("out")).status.success());
+    for name in names(&root.join("out")) {
+        assert_eq!(mode(&format!("out/{name}")) & 0o777, 0o600);
+    }
 }
 
 #[test]
@@ -558,6 +575,7 @@ fn candidate_commands_require_existing_parents() {
     ] {
         let stopped = run(root, args);
         assert_eq!(stopped.status.code(), Some(2), "{stopped:?}");
+        assert!(String::from_utf8_lossy(&stopped.stderr).contains("missing/out"));
         assert_unpublished(root, "missing");
     }
 }

@@ -311,7 +311,7 @@ pub(super) fn publish(
     crate::output::write_new_directory_checked(
         destination,
         &target_modules.files(candidate, review, provenance),
-        crate::output::Parent::Existing,
+        crate::output::DirectoryPolicy::RequireParent,
         || {
             for ((p, limit), expected) in paths.iter().zip(limits).zip(bytes) {
                 if crate::source_intake::read_regular(p, *limit)? != *expected {

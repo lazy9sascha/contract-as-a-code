@@ -1313,7 +1313,7 @@ pub(crate) fn apply_guarded(
     crate::output::write_new_directory_checked(
         destination,
         &modules.files(&bytes, &view, &manifest_bytes),
-        crate::output::Parent::Existing,
+        crate::output::DirectoryPolicy::RequireParent,
         || {
             if crate::source_intake::read_regular(base_path, MAX_INPUT)? != original
                 || crate::source_intake::read_regular(answers_path, MAX_INPUT)? != answer_bytes
