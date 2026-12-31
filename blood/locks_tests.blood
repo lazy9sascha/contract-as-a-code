@@ -1,0 +1,199 @@
+namespace caac
+
+test "a space before an operand can hide a line break" {
+    let hidden = [
+        "(r: i64) -> bool ensures { r => ok(r -1) }",
+        "(r: i64) -> bool ensures { r => ok(r (1)) }",
+        "(r: i64) -> bool ensures { r => ok(r [1]) }",
+        "(r: i64) -> bool ensures { r => ok(r .None) }",
+        "(r: i64) -> bool ensures { r => ok(g(r) -1) }",
+        "(r: i64) -> bool ensures { r => ok([r] -1) }",
+        "(r: i64) -> bool ensures { r => ok(g<i64> (1)) }",
+        "(r: i64) -> bool ensures { r => ok(r#requires (1)) }",
+        "(r: i64) -> bool ensures { r => ok(\"a\" \"b\") }",
+        "(r: i64) -> bool ensures { r => ok(r#is .None) }",
+        "(r: i64, is: S) -> bool requires ok(r, is .None)",
+        "(r: i64, is: S) -> bool requires r > 1 && is .None",
+        "(r: i64) -> bool requires r is .None && ok(r -1)",
+    ]
+    for signature in hidden { std.test.assert_eq(signature, can_hide_a_line_break(signature), true) }
+    let plain = [
+        " (a: Vec<u64>, b: [i64] = [-1]) -> (u64, u64) requires (a > (b)) && (b - 1 > -2)",
+        "(a: i64) ->i64 ensures { r => (r >= a) && [r].len() == 1 }",
+        "(a: i64) -> [i64] ensures (a - 1 > 0)",
+        "(a: Option<i64>) -> bool requires a is .None",
+        "(a: Option<i64>) -> bool requires a is .Some(_)",
+    ]
+    for signature in plain { std.test.assert_eq(signature, can_hide_a_line_break(signature), false) }
+}
+
+fn found_sample(name: str, kind: str, signature: str, text: str) -> Found {
+    Found {
+        kind: kind.clone(),
+        signature: signature.clone(),
+        hash: name.clone(),
+        text: "namespace p;\n$text",
+        visibility: .None,
+    }
+}
+
+fn sample_types() -> Map<str, Found> {
+    let found: Map<str, Found> = Map.new()
+    found.insert("p.Owned", found_sample("p.Owned", "struct", "", "struct Owned { /// The rows, and a Reader\n pub rows: Vec<u64>, name: str = \"\" }"))
+    found.insert("p.Outer", found_sample("p.Outer", "struct", "", "struct Outer { owned: Owned, list: [u8; 4] }"))
+    found.insert("p.Tree", found_sample("p.Tree", "struct", "", "struct Tree { nodes: Vec<Tree> }"))
+    found.insert("p.State", found_sample("p.State", "enum", "", "enum State { Open, Paid { at: u64 }, Named(str) }"))
+    found.insert("p.Holder", found_sample("p.Holder", "struct", "", "struct Holder { title: view str }"))
+    found.insert("p.Nested", found_sample("p.Nested", "struct", "", "struct Nested { list: Vec<Holder> }"))
+    found.insert("p.Slice", found_sample("p.Slice", "struct", "", "struct Slice { bytes: [u8] }"))
+    found.insert("p.Remote", found_sample("p.Remote", "struct", "", "struct Remote { reader: std.bytes.Reader }"))
+    found.insert("p.Mixed", found_sample("p.Mixed", "enum", "", "enum Mixed { No, Text(view str) }"))
+    found.insert("p.Hidden", found_sample("p.Hidden", "struct", "", "struct Hidden { url: str = \"//\", title: // note\n view str }"))
+    found.insert("p.Function", found_sample("p.Function", "struct", "", "struct Function { call: fn(str) -> str }"))
+    found.insert("p.Generic", found_sample("p.Generic", "struct", "", "struct Generic<T> { value: T }"))
+    found.insert("p.Count", found_sample("p.Count", "refined", "type p.Count = u64 where self.len() < 9", ""))
+    found.insert("p.Name", found_sample("p.Name", "refined", "type p.Name = str where self.len() < 9", ""))
+    found
+}
+
+fn lock_of_signature(signature: str) -> str fails { Refused } {
+    let found = sample_types()
+    let function = found_sample("p.f", "fn", "pub fn p.f$signature", "")
+    function.visibility = .Some("pub")
+    found.insert("p.f", move function)
+    match locks(found)?.lookup("p.f") {
+        .Some(locked) => locked.lock.clone(),
+        .None => "",
+    }
+}
+
+test "a borrow in the body needs a type that can keep a view" {
+    let owned = [
+        "(a: str, b: view str)",
+        "(a: str) -> u64 requires a.len() > 0",
+        "(a: [u8]) -> [u8; 4]",
+        "(a: str) -> (Option<str>, std.Vec<bool>)",
+        "(a: str) -> Outer fails { State }",
+        "(a: str) -> p.Tree",
+        "(a: str) -> State",
+        "(a: str) -> Vec<Name>",
+        "(a: str) -> Count",
+        "(a: str) -> view str from { a }",
+        "(a: str) -> str from {}",
+        "(a: str) -> Holder from { a } needs { S }",
+        "(mut a: Owned, mut b: str = \"\", mut c: Vec<Name>)",
+    ]
+    for signature in owned { std.test.assert_eq(signature, lock_of_signature(signature)?, "signature") }
+    let borrowed = [
+        "(a: str) -> str",
+        "(a: str) -> Name",
+        "(a: str) -> view str",
+        "(a: str) -> view str needs { S }",
+        "(a: str) -> Option<view str> fails { E }",
+        "(a: str) -> (u64, view str)",
+        "(a: [u8]) -> [u8]",
+        "(a: [u8]) -> Vec<[u8]>",
+        "(a: [u8]) -> [[u8]; 2]",
+        "(a: str) -> Holder",
+        "(a: str) -> Nested",
+        "(a: str) -> Slice",
+        "(a: str) -> Remote",
+        "(a: str) -> Mixed",
+        "(a: str) -> Hidden",
+        "(a: str) -> Function",
+        "(a: str) -> Generic<u64>",
+        "(a: str) -> std.bytes.Reader",
+        "<T>(move a: T, move b: T) -> T",
+        "(a: str) -> r#from",
+        "(a: str) -> view from",
+        "(a: str, g: str -> view str from { g }) -> view str",
+        "(mut a: Vec<view str>, move b: view str)",
+        "(mut a: Holder, b: str) -> view str from { b }",
+        "<T>(mut a: Vec<T>, move b: T)",
+    ]
+    for signature in borrowed { std.test.assert_eq(signature, lock_of_signature(signature)?, "definition") }
+}
+
+test "expressions start at the first default value" {
+    assert expression_names("(g: u64) -> u64").is_empty()
+    let signatures = [
+        "(a: u64, b: u64 = g()) -> u64",
+        "(a: Vec<u64>=g()) -> u64",
+        "(a: O = O { n: g() }) -> u64",
+        "(a: u64 = 1, c: str = \"x, )\", d: u64 = g()) -> u64",
+        "(a: u64 = 1, g: u64) -> u64",
+        "(a: u64) -> u64 requires g(a)",
+        "(a: u64) -> u64 ensures { r => g(r) }",
+    ]
+    for signature in signatures { std.test.assert_eq(signature, expression_names(signature).contains("g"), true) }
+}
+
+test "names come from the complete text" {
+    let texts = [
+        "// g",
+        "// a\r g()",
+        "\"g\"",
+        "\"$${g(1)}\"",
+        "r#\"a \"// g",
+        "ég",
+    ]
+    for text in texts { std.test.assert_eq(text, names(text).contains("g"), true) }
+    for call in ["begin", "lit", "val", "finish"] { assert names("tag\"a\"").contains(call) }
+    assert !names("a").contains("begin")
+}
+
+test "attributes contain the complete text before the function" {
+    let befores = [
+        "@inline\n// a\r@overflow(wrap)\npub ",
+        "/// fn f()\n@inline\npub ",
+        "/// Send to a@b\npub ",
+    ]
+    for before in befores {
+        let complete = "${before}fn f() -> u64 { 1 }"
+        std.test.assert_eq(before, attributes(complete)?, Option.Some(before.clone()))
+    }
+    assert attributes("/// Text\npub fn f() {}")?.is_none()
+    assert (try attributes("pub fnf() {}")).is_err()
+}
+
+test "the two lists agree about a signature" {
+    let same = [
+        ("p.f", "fn", "pub fn f(a: u64)", "pub fn p.f(a: u64)"),
+        ("p.Q.make", "fn", "make(n: u64) -> Q", "fn p.Q.make(n: u64) -> Q"),
+        ("p.Q.get_self", "fn", "pub get_self<K, V>( move self, n: u64) -> V", "pub fn p.Q.get_self<K, V>( move q: p.Q<K, Vec<V>>, n: u64) -> V"),
+        ("p.Q.with", "fn", "with(self)", "fn p.Q.with(q: view Q)"),
+        ("p.N", "const", "const N: u64", "const p.N: u64"),
+        ("p.S", "service", "service p.S default Live", "service p.S default p.S.Live"),
+        ("p.Eq_for_Q", "impl", "impl std.Eq for Q", "impl std.Eq for p.Q"),
+        ("p.S.Live", "layer", "layer Live: S", "layer p.S.Live: S"),
+    ]
+    for row in same { std.test.assert_eq(row.3, lists_agree(row.0, row.1, row.2, row.3), true) }
+    let different = [
+        ("p.f", "fn", "pub fn f(a: u64)", "fn p.f(a: u64)"),
+        ("p.f", "fn", "fn f() requires a", "fn p.f()"),
+        ("p.Q.get", "fn", "get(self)", "fn p.Q.get(r: R)"),
+        ("p.Q.get", "fn", "get(self)", "fn p.Q.get(q: Q, n: u64)"),
+        ("p.Q.get", "fn", "get(self)", "fn p.Q.get(q: Q = Q { n: 1 })"),
+        ("p.Q.get", "fn", "get(self)", "fn p.Q.get(q: Q<u64>, n: Vec<u64>)"),
+        ("p.Q.get", "fn", "get(self, n: u64)", "fn p.Q.get(q: Q, n: i64)"),
+        ("p.N", "const", "const N: u64", "const p.N: i64"),
+        ("p.Eq_for_Q", "impl", "impl std.Eq for Q", "impl std.Eq for p.R"),
+    ]
+    for row in different { std.test.assert_eq(row.3, lists_agree(row.0, row.1, row.2, row.3), false) }
+}
+
+test "a lock follows each name that a signature uses" {
+    let found: Map<str, Found> = Map.new()
+    let public = found_sample("p.a", "fn", "pub fn p.a(n: u64 = b()) -> u64", "")
+    public.visibility = .Some("pub")
+    found.insert("p.a", move public)
+    found.insert("p.b", found_sample("p.b", "fn", "fn p.b() -> u64", "fn b() -> u64 { c() }"))
+    found.insert("p.c", found_sample("p.c", "fn", "fn p.c() -> u64", "fn c() -> u64 { 1 }"))
+    found.insert("p.d", found_sample("p.d", "fn", "fn p.d() -> u64", "fn d() -> u64 { 1 }"))
+    let result = locks(found)?
+    assert result.len() == 3
+    assert !result.contains("p.d")
+    let helper = result.lookup("p.c") ?? Locked { lock: "", used_by: .None }
+    assert helper.lock == "definition"
+    assert helper.used_by == Option.Some("p.b")
+}

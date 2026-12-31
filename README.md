@@ -76,6 +76,8 @@ caac code check pages --accepted "$HOME/accepted.json"
 
 Rewriting the body of `page_count` can pass. Making `fits` return `true` gives `"status": "blocked"` (`contract-changed` on `pages.fits`).
 
+CAAC also has [a version of this check in Blood](blood/README.md). It uses the same files and gives the same report.
+
 ## Project description
 
 In PigeonMQ, a conflicting resend must return `Conflict` and leave the original

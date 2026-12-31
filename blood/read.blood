@@ -1,0 +1,955 @@
+namespace caac
+
+@derive(Copy, std.Json)
+struct BloodChecked { ok: bool }
+
+@derive(std.Json)
+struct BloodOutline { outline: Vec<BloodOutlined>, skipped: u64 }
+
+@derive(std.Json)
+struct BloodOutlined { name: str, kind: str, file: str, visibility: str, sig: str }
+
+@derive(std.Json)
+struct BloodMapped { name: str, kind: str, file: str, sig: str }
+
+@derive(std.Json)
+struct BloodShownMany { ok: bool, count: u64, items: Vec<BloodSource> }
+
+@derive(std.Json)
+struct BloodShownOne { ok: bool, name: str, hash: str, text: str }
+
+@derive(std.Json)
+struct BloodSource { name: str, hash: str, text: str }
+
+struct BloodTool { program: str, base: str, deadline: u64 }
+
+struct Sources { digests: Map<str, str>, bytes: u64 }
+
+priv const MANIFEST_FILE: str = "package.blood"
+priv const LOCK_FILE: str = "package.lock"
+priv const WORKSPACE_FILE: str = "workspace.blood"
+priv const SOURCE_FILE_LIMIT: u64 = 8388608
+priv const SOURCE_TOTAL_LIMIT: u64 = 134217728
+priv const SOURCE_COUNT_LIMIT: u64 = 20000
+priv const OUTPUT_LIMIT: u64 = 67108864
+priv const TIME_LIMIT_NS: u64 = 300000000000
+priv const SHOW_BATCH: u64 = 200
+priv const EXCERPT_CHARACTERS: u64 = 1200
+
+priv fn child_path(directory: str, name: str) -> str
+    requires !name.is_empty()
+    ensures { path => path.ends_with(name) && path.starts_with(directory) }
+{
+    if directory.ends_with("/") || directory.is_empty() { "$directory$name" } else { "$directory/$name" }
+}
+
+priv fn is_within(path: str, parent: str) -> bool
+    requires !parent.is_empty()
+    ensures { inside => !inside || path.starts_with(parent) }
+{
+    path == parent || path.starts_with(if parent.ends_with("/") { parent.clone() } else { "$parent/" })
+}
+
+priv fn absolute_path(path: str, current: str) -> str
+    requires current.starts_with("/")
+    ensures { absolute => absolute.starts_with("/") }
+{
+    let joined = if path.starts_with("/") { path.clone() } else { "$current/$path" }
+    let result = ""
+    for part in joined.split("/") {
+        if part != "" && part != "." {
+            result.push("/")
+            result.push(part)
+        }
+    }
+    if result.is_empty() { "/" } else { result }
+}
+
+priv fn parent_path(path: str) -> str
+    requires path.starts_with("/")
+    ensures { parent => parent.starts_with("/") && parent.len() <= path.len() }
+{
+    let end: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { end = i }
+    }
+    if end == 0 { "/" } else { path[0..end].clone() }
+}
+
+priv fn file_extension(name: str) -> Option<str> {
+    let dot: u64 = 0
+    for i in 0..name.len() {
+        if name.byte(i) == '.' { dot = i }
+    }
+    if dot == 0 || name == ".." { .None } else { .Some(name[dot + 1..name.len()].clone()) }
+}
+
+priv fn blood_extension(name: str) -> Option<str> {
+    match file_extension(name) {
+        .Some(extension) => {
+            if std.text.eq_ignore_ascii_case(extension, "blood") { .Some(extension.clone()) } else { .None }
+        }
+        .None => .None,
+    }
+}
+
+priv fn holds_control_byte(bytes: [u8], control: u8) -> bool {
+    for byte in bytes {
+        if byte == control { return true }
+    }
+    false
+}
+
+/// Blood does not read a lone carriage return or a vertical tab as CAAC reads it.
+priv fn line_end_problem(bytes: [u8]) -> Option<str>
+    ensures { problem => problem.is_some() || !holds_control_byte(bytes, 11) }
+{
+    for index in 0..bytes.len() {
+        if bytes[index] == '\r' && (index + 1 == bytes.len() || bytes[index + 1] != '\n') {
+            return .Some("The file has a carriage return without a line feed")
+        }
+        if bytes[index] == 11 { return .Some("The file has a vertical tab") }
+    }
+    .None
+}
+
+priv fn is_remote_url(text: str, position: u64) -> bool {
+    let after = trim_start_like_rust(text[position + 3..text.len()])
+    if !after.starts_with(":") { return false }
+    let value = trim_start_like_rust(after[1..after.len()])
+    value.starts_with("\"https://") || value.starts_with("\"ssh://") || value.starts_with("\"git@")
+}
+
+/// Refuses a dependency that Blood can read from a path on this computer. Gives `true` when the
+/// package has a dependency.
+priv fn check_dependencies(manifest: str, lock: Option<str>) -> bool fails { Refused }
+    ensures { has_dependency => !has_dependency || lock.is_some() }
+{
+    let texts: Vec<str> = [manifest.clone()]
+    if lock is .Some(text) { texts.push(text.clone()) }
+    let has_dependency = false
+    for text in texts {
+        if !word_positions(text, "Path").is_empty() {
+            fail Refused { message: "The package has a local path dependency" }
+        }
+        let dependencies = word_positions(text, "Dep").len()
+        if !word_positions(text, "Workspace").is_empty() || dependencies > word_positions(text, "source").len() {
+            fail Refused { message: "The package has a workspace dependency or a dependency without a source" }
+        }
+        for position in word_positions(text, "url") {
+            if !is_remote_url(text, position) {
+                fail Refused { message: "The package has a dependency without a remote URL" }
+            }
+        }
+        if dependencies > 0 { has_dependency = true }
+    }
+    if has_dependency && lock.is_none() {
+        fail Refused { message: "The package has dependencies. Run blood pkg lock to create $LOCK_FILE" }
+    }
+    has_dependency
+}
+
+priv fn is_hex_id(id: str) -> bool {
+    for i in 0..id.len() {
+        if !std.text.is_ascii_hexdigit(id.byte(i)) { return false }
+    }
+    !id.is_empty()
+}
+
+priv fn is_release_number(number: str) -> bool {
+    let parts = number.split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            if !std.text.is_ascii_digit(part.byte(i)) { return false }
+        }
+    }
+    true
+}
+
+priv fn names_a_release(found: Option<str>) -> bool {
+    match found {
+        .Some(name) => name.starts_with("blood ") && name.ends_with(")"),
+        .None => true,
+    }
+}
+
+/// The build of the compiler differs between platforms, so the contract keeps only the release.
+priv fn release(version: str) -> Option<str>
+    ensures { found => names_a_release(found) }
+{
+    if !version.starts_with("blood ") || !version.ends_with(")") { return .None }
+    let body = version[6..version.len() - 1].clone()
+    let .Some(open) = (try body.find(" (#")).ok() else { return .None }
+    let number = body[0..open].clone()
+    let builds = body[open + 3..body.len()].clone()
+    let mark = ", store vintage #"
+    let .Some(comma) = (try builds.find(mark)).ok() else { return .None }
+    let build = builds[0..comma].clone()
+    let vintage = builds[comma + mark.len()..builds.len()].clone()
+    if is_release_number(number) && is_hex_id(build) && is_hex_id(vintage) {
+        .Some("blood $number (store vintage #$vintage)")
+    } else {
+        .None
+    }
+}
+
+priv fn excerpt(bytes: [u8]) -> str
+    ensures { shown => shown.len() <= EXCERPT_CHARACTERS * 4 }
+{
+    let text = std.text.from_utf8_lossy(bytes)
+    let shown = ""
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < text.len() && count < EXCERPT_CHARACTERS {
+        let next = std.text.decode_char(text, at)
+        let code: u32 = next.c
+        if code != 10 && (code < 32 || (code >= 127 && code <= 159)) {
+            shown.push(" ")
+        } else {
+            shown.push(text[at..at + next.len])
+        }
+        at += next.len
+        count += 1
+    }
+    trim_like_rust(shown)
+}
+
+priv fn code_unit_escape(text: str, at: u64) -> Option<u64> {
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' { return .None }
+    let unit: u64 = 0
+    for i in at + 2..at + 6 {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_hexdigit(byte) { return .None }
+        let digit = if std.text.is_ascii_digit(byte) { byte - '0' } else { std.text.ascii_lower(byte) - 'a' + 10 }
+        unit = unit * 16 + digit.to_u64()
+    }
+    .Some(unit)
+}
+
+/// serde_json refuses a surrogate escape that has no partner, and std.json reads it as U+FFFD.
+/// A backslash is valid JSON only in a string, so the scan does not find the strings.
+priv fn holds_lone_surrogate(json: str) -> bool
+    ensures { lone => !lone || occurs(json, "\\u") }
+{
+    let at: u64 = 0
+    while at < json.len() {
+        if json.byte(at) != '\\' {
+            at += 1
+            continue
+        }
+        let .Some(unit) = code_unit_escape(json, at) else {
+            at += 2
+            continue
+        }
+        if unit < 0xD800 || unit > 0xDFFF {
+            at += 6
+            continue
+        }
+        let .Some(low) = code_unit_escape(json, at + 6) else { return true }
+        if unit >= 0xDC00 || low < 0xDC00 || low > 0xDFFF { return true }
+        at += 12
+    }
+    false
+}
+
+priv fn is_test_file(file: str) -> bool
+    ensures { test_file => !test_file || file.ends_with(".blood") }
+{
+    let start: u64 = 0
+    for i in 0..file.len() {
+        if file.byte(i) == '/' { start = i + 1 }
+    }
+    let name = file[start..file.len()].clone()
+    name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
+}
+
+priv fn has_clause(signature: str) -> bool {
+    let parts = signature.split("\"")
+    for index in 0..parts.len() {
+        if index % 2 != 0 { continue }
+        for word in words(parts[index]) {
+            if word == "requires" || word == "ensures" { return true }
+        }
+    }
+    false
+}
+
+priv fn is_sha256_text(hash: str) -> bool
+    ensures { valid => !valid || hash.len() == 64 }
+{
+    if hash.len() != 64 { return false }
+    for i in 0..hash.len() {
+        let byte = hash.byte(i)
+        if !std.text.is_ascii_digit(byte) && !(byte >= 'a' && byte <= 'f') { return false }
+    }
+    true
+}
+
+priv fn bytes_sha256(bytes: [u8]) -> str
+    ensures { hash => hash.len() == 64 }
+{
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+priv fn locked_file(name: str, bytes: Vec<u8>) -> LockedFile fails { Refused }
+    ensures { file => file.sha256.len() == 64 && file.name == name }
+{
+    let text = try {
+        std.text.from_utf8_slice(bytes.view_of())?
+    } catch {
+        _ => fail Refused { message: "$name must use UTF-8" }
+    }
+    LockedFile { name: name.clone(), sha256: bytes_sha256(bytes.view_of()), text }
+}
+
+priv fn entry_names(directory: str) -> std.os.DirListing needs { std.sys.Fs } fails { Refused } {
+    try {
+        std.sys.Fs.list_lossless(directory)?
+    } catch {
+        e => fail Refused { message: "$e" }
+    }
+}
+
+priv fn something_is_at(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+priv fn leads_to_a_directory(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(path)).ok() {
+        .Some(found) => found.kind == std.sys.FileKind.Dir,
+        .None => false,
+    }
+}
+
+priv fn leads_to_a_file(path: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() {
+        .Some(found) => found.kind == std.sys.FileKind.File,
+        .None => false,
+    }
+}
+
+priv fn resolved_path(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    try {
+        std.sys.Fs.resolve(path)?
+    } catch {
+        e => fail Refused { message: "$e" }
+    }
+}
+
+priv fn check_special_names(directory: str) needs { std.sys.Fs } fails { Refused } {
+    let listing = entry_names(directory)?
+    for expected in [MANIFEST_FILE, LOCK_FILE, WORKSPACE_FILE] {
+        let has_alias = false
+        let has_exact = false
+        for entry in listing.entries {
+            if entry.name == expected {
+                has_exact = true
+            } else if std.text.eq_ignore_ascii_case(entry.name, expected) {
+                has_alias = true
+            }
+        }
+        if has_alias || (something_is_at(child_path(directory, expected)) && !has_exact) {
+            fail Refused { message: "The package has a file name that is almost $expected. Use the exact name" }
+        }
+    }
+}
+
+priv fn metadata_is_the_same(left: std.sys.Stat, right: std.sys.Stat) -> bool {
+    left.len == right.len && left.modified == right.modified && left.changed == right.changed
+        && left.dev == right.dev && left.inode == right.inode && left.inode_hi == right.inode_hi
+        && left.mode == right.mode
+}
+
+priv fn read_source_file(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused }
+    ensures { bytes => bytes.len() <= limit }
+{
+    let bytes = std.bytes.Bytes.new()
+    try {
+        if std.sys.Fs.stat(path)?.kind != std.sys.FileKind.File {
+            fail Refused { message: "$path: Not a regular file: $path" }
+        }
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let before = std.sys.Fs.stat_fd(fd)?
+        if before.kind != std.sys.FileKind.File {
+            fail Refused { message: "$path: Not a regular file: $path" }
+        }
+        if before.len > limit {
+            fail Refused { message: "$path: File exceeds $limit byte intake limit: $path" }
+        }
+        let _ = std.sys.Fs.read_at(fd, 0, before.len + 1, mut bytes)?
+        let after = std.sys.Fs.stat_fd(fd)?
+        let named = std.sys.Fs.stat(path)?
+        if bytes.len() > limit || !metadata_is_the_same(before, after) || !metadata_is_the_same(after, named)
+            || named.kind != std.sys.FileKind.File || bytes.len() != after.len
+        {
+            fail Refused { message: "$path: Source changed during capture: $path" }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Refused { message: "$path: ${std.sys.IoKind.message(kind)}" },
+        Refused { message } => fail Refused { message: message.clone() },
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn write_copy(directory: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { Refused } {
+    try {
+        std.sys.Fs.make_dir_all(directory)?
+        let fd: std.os.Fd = std.sys.Fs.open(child_path(directory, name), std.sys.OpenHow.Truncate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+    } catch {
+        e => fail Refused { message: "$e" }
+    }
+}
+
+priv fn check_unreadable_name(source: str, name: Vec<u8>) needs { std.sys.Fs } fails { Refused } {
+    let path = std.path.OsPath.from_str(source).join(name.view_of())
+    let kind = try {
+        std.sys.Fs.stat_os(path)?.kind
+    } catch {
+        e => fail Refused { message: "$e" }
+    }
+    let lossy = std.text.from_utf8_lossy(name.view_of())
+    let shown = child_path(source, lossy)
+    let found: Option<str> = if kind == std.sys.FileKind.Dir { Option.None } else { blood_extension(lossy) }
+    if found is .Some(text) {
+        if text != "blood" { fail Refused { message: "Use the exact suffix .blood: $shown" } }
+    }
+    if kind == std.sys.FileKind.Symlink {
+        if found.is_some() || leads_to_a_directory(path) {
+            fail Refused { message: "The package contains a symbolic link: $shown" }
+        }
+        return
+    }
+    if kind == std.sys.FileKind.Dir || found.is_some() {
+        fail Refused { message: "Use a UTF-8 file name: $shown" }
+    }
+}
+
+priv fn read_sources(
+    source: str,
+    copy: Option<str>,
+    prefix: str,
+    mut sources: Sources,
+) needs { std.sys.Fs } fails { Refused } {
+    let listing = entry_names(source)?
+    for name in listing.invalid { check_unreadable_name(source, name)? }
+    for entry in listing.entries {
+        let name = entry.name.clone()
+        let path = child_path(source, name)
+        let is_directory = entry.kind == std.sys.FileKind.Dir
+        let extension: Option<str> = if is_directory { Option.None } else { blood_extension(name) }
+        if extension is .Some(text) {
+            if text != "blood" { fail Refused { message: "Use the exact suffix .blood: $path" } }
+        }
+        let is_source = extension.is_some() || (prefix.is_empty() && name == LOCK_FILE)
+        if entry.kind == std.sys.FileKind.Symlink {
+            if is_source || leads_to_a_directory(std.path.OsPath.from_str(path)) {
+                fail Refused { message: "The package contains a symbolic link: $path" }
+            }
+            continue
+        }
+        if name == ".git" || !(is_directory || is_source) { continue }
+        let relative = "$prefix$name"
+        if is_directory {
+            let target: Option<str> = match copy {
+                .Some(directory) => .Some(child_path(directory, name)),
+                .None => .None,
+            }
+            read_sources(path, target, "$relative/", mut sources)?
+            continue
+        }
+        let bytes = read_source_file(path, SOURCE_FILE_LIMIT)?
+        if line_end_problem(bytes.view_of()) is .Some(problem) {
+            fail Refused { message: "$relative: $problem" }
+        }
+        sources.bytes += bytes.len()
+        sources.digests.insert(relative, bytes_sha256(bytes.view_of()))
+        if sources.bytes > SOURCE_TOTAL_LIMIT || sources.digests.len() > SOURCE_COUNT_LIMIT {
+            fail Refused { message: "The package is larger than the source limit" }
+        }
+        if copy is .Some(directory) { write_copy(directory, name, bytes.view_of())? }
+    }
+}
+
+priv fn digests_match(left: Map<str, str>, right: Map<str, str>) -> bool
+    ensures { matched => !matched || left.len() == right.len() }
+{
+    if left.len() != right.len() { return false }
+    for name in left.keys_view() {
+        if left.lookup(name) != right.lookup(name) { return false }
+    }
+    true
+}
+
+priv fn path_variable() -> Option<str> needs { std.sys.Env } fails { Refused } {
+    let value = std.sys.Env.var("PATH")
+    if value.is_none() && std.sys.Env.var_bytes("PATH").is_some() {
+        fail Refused { message: "PATH must use UTF-8" }
+    }
+    value
+}
+
+priv fn is_in_checkout(path: str, root: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    try {
+        inside(path, root)?
+    } catch {
+        std.sys.IoError { path: failed, kind } => fail Refused { message: "$failed: ${std.sys.IoKind.message(kind)}" },
+        Refused { message } => fail Refused { message: message.clone() },
+    }
+}
+
+priv fn find_program(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let path = path_variable()? ?? ""
+    let current = resolved_path(".")?
+    let program = ""
+    for directory in path.split(":") {
+        let candidate = if directory.is_empty() { "blood" } else { child_path(directory, "blood") }
+        if leads_to_a_file(candidate) {
+            program = absolute_path(candidate, current)
+            break
+        }
+    }
+    if program.is_empty() { fail Refused { message: "Install Blood and add it to PATH" } }
+    let resolved = resolved_path(program)?
+    let key = child_path(resolved_path(parent_path(program))?, "blood")
+    if is_in_checkout(key, root)? || is_in_checkout(resolved, root)? {
+        fail Refused { message: "Use a blood command from outside the checkout: $program" }
+    }
+    program
+}
+
+priv fn create_private_directory() -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let parent = std.sys.temp_dir()
+    for attempt in 0..100 {
+        let seed = std.sys.Fs.temp_seed("caac-code-")
+        let path = child_path(parent, "caac-code-${seed.0}-${seed.1}-$attempt")
+        try {
+            std.sys.Fs.create_dir_mode(path, 448)?
+            return path
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != std.sys.IoKind.Exists {
+                    fail Refused { message: "Cannot create a temporary directory in $parent" }
+                }
+            }
+        }
+    }
+    fail Refused { message: "Cannot create a temporary directory in $parent" }
+}
+
+priv fn remove_private_directory(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) ?? ()
+}
+
+priv fn run_blood(tool: BloodTool, arguments: Vec<str>) -> std.sys.BytesOutput
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let now = std.sys.Clock.now()
+    if now >= tool.deadline { fail Refused { message: "Blood used more time than the limit" } }
+    let command = std.sys.command(tool.program)
+    for argument in arguments { std.sys.arg(mut command, argument) }
+    std.sys.in_dir(mut command, child_path(tool.base, "source"))
+    let environment: Vec<str> = []
+    if path_variable()? is .Some(path) { environment.push("PATH=$path") }
+    environment.push("HOME=${child_path(tool.base, "home")}")
+    environment.push("TMPDIR=${child_path(tool.base, "temp")}")
+    environment.push("GIT_CONFIG_NOSYSTEM=1")
+    environment.push("GIT_TERMINAL_PROMPT=0")
+    environment.push("BLOOD_TOOLCHAIN_AUTO=0")
+    command.env = .Some(move environment)
+    std.sys.timeout(mut command, tool.deadline - now)
+    let output = try {
+        std.sys.run_bytes(command, OUTPUT_LIMIT)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if kind == std.sys.IoKind.TimedOut {
+                fail Refused { message: "Blood used more time than the limit" }
+            }
+            fail Refused { message: "Cannot run blood: $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    if output.truncated { fail Refused { message: "Blood wrote more output than the limit" } }
+    if output.timed_out { fail Refused { message: "Blood used more time than the limit" } }
+    output
+}
+
+priv fn succeeded(output: std.sys.BytesOutput) -> bool {
+    match output.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+priv fn blood_version(tool: BloodTool) -> str
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let output = run_blood(tool, ["-V"])?
+    let line = trim_like_rust(std.text.from_utf8_lossy(output.stdout.view_of()))
+    let found = release(line)
+    if found is .Some(version) {
+        if succeeded(output) { return version.clone() }
+    }
+    let said = excerpt(output.stdout.view_of())
+    let complained = excerpt(output.stderr.view_of())
+    fail Refused { message: "Blood did not give a known version line: $said $complained" }
+}
+
+priv fn command_name(arguments: Vec<str>) -> str
+    requires !arguments.is_empty()
+    ensures { name => name.starts_with(arguments[0]) }
+{
+    if arguments.len() == 1 { arguments[0].clone() } else { "${arguments[0]} ${arguments[1]}" }
+}
+
+priv fn blood_text(tool: BloodTool, arguments: Vec<str>) -> str
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let command = command_name(arguments)
+    let complete: Vec<str> = ["--json"]
+    for argument in arguments { complete.push(argument.clone()) }
+    let output = run_blood(tool, complete)?
+    if !succeeded(output) {
+        let details = if output.stdout.is_empty() {
+            excerpt(output.stderr.view_of())
+        } else {
+            excerpt(output.stdout.view_of())
+        }
+        fail Refused { message: "blood $command failed: $details" }
+    }
+    let text = try {
+        std.text.from_utf8_slice(output.stdout.view_of())?
+    } catch {
+        _ => fail Refused { message: "blood $command returned unexpected JSON: not UTF-8" }
+    }
+    if holds_lone_surrogate(text) {
+        fail Refused { message: "blood $command returned unexpected JSON: lone surrogate escape" }
+    }
+    text
+}
+
+priv fn blood_json<T: std.Json>(tool: BloodTool, arguments: Vec<str>) -> T
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let text = blood_text(tool, arguments)?
+    try {
+        std.json.decode<T>(text)?
+    } catch {
+        e => fail Refused { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
+    }
+}
+
+priv fn is_ours(name: str, file: str, files: Map<str, str>, home: str) -> bool fails { Refused }
+    requires !home.is_empty()
+    ensures { ours => ours || file.starts_with("std/") || file.starts_with(home) }
+{
+    if files.contains(file) { return true }
+    if file.starts_with("std/") || is_within(file, home) { return false }
+    fail Refused { message: "Blood found $name in an unknown file: $file" }
+}
+
+priv fn require_name(name: str) fails { Refused } {
+    if name.is_empty() { fail Refused { message: "Blood gave a definition without a name" } }
+}
+
+priv fn sorted_names<V>(map: Map<str, V>) -> Vec<str>
+    ensures { sorted => sorted.len() == map.len() }
+{
+    let sorted: Vec<str> = []
+    for name in map.keys_view() { sorted.push(name.clone()) }
+    sorted.sort()
+    sorted
+}
+
+priv fn shown_definitions(tool: BloodTool, batch: Vec<str>) -> Vec<BloodSource>
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused }
+    requires !batch.is_empty()
+    ensures { items => items.len() == batch.len() }
+{
+    let arguments: Vec<str> = ["show"]
+    for name in batch { arguments.push(name.clone()) }
+    let text = blood_text(tool, arguments)?
+    let items: Vec<BloodSource> = []
+    let many = try std.json.decode<BloodShownMany>(text)
+    match many {
+        .Ok(shown) => {
+            if !shown.ok || shown.count != shown.items.len() {
+                fail Refused { message: "Blood did not show each definition" }
+            }
+            for item in shown.items {
+                items.push(BloodSource { name: item.name.clone(), hash: item.hash.clone(), text: item.text.clone() })
+            }
+        }
+        .Err(_) => {
+            let shown = try {
+                std.json.decode<BloodShownOne>(text)?
+            } catch {
+                e => fail Refused { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
+            }
+            if !shown.ok { fail Refused { message: "Blood did not show each definition" } }
+            items.push(BloodSource { name: shown.name.clone(), hash: shown.hash.clone(), text: shown.text.clone() })
+        }
+    }
+    let names: Vec<str> = []
+    for item in items { names.push(item.name.clone()) }
+    names.sort()
+    if names.len() != batch.len() { fail Refused { message: "Blood did not show each definition one time" } }
+    for index in 0..names.len() {
+        if names[index] != batch[index] {
+            fail Refused { message: "Blood did not show each definition one time" }
+        }
+    }
+    items
+}
+
+priv fn read_definitions(tool: BloodTool, files: Map<str, str>) -> Map<str, Found>
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let outline: BloodOutline = blood_json<BloodOutline>(tool, ["map", "--outline"])?
+    if outline.skipped != 0 {
+        fail Refused { message: "Blood skipped ${outline.skipped} definitions" }
+    }
+    let home = child_path(tool.base, "home")
+    let outlined: Map<str, BloodOutlined> = Map.new()
+    for item in outline.outline {
+        if is_ours(item.name, item.file, files, home)? {
+            require_name(item.name)?
+            if outlined.contains(item.name) { fail Refused { message: "Blood repeated the name ${item.name}" } }
+            outlined.insert(item.name.clone(), BloodOutlined {
+                name: item.name.clone(),
+                kind: item.kind.clone(),
+                file: item.file.clone(),
+                visibility: item.visibility.clone(),
+                sig: item.sig.clone(),
+            })
+        }
+    }
+    let mapped: Map<str, BloodMapped> = Map.new()
+    let everything: Vec<BloodMapped> = blood_json<Vec<BloodMapped>>(tool, ["map", "--all", "--in", "."])?
+    for item in everything {
+        if is_ours(item.name, item.file, files, home)? && item.kind != "test" {
+            require_name(item.name)?
+            if mapped.contains(item.name) { fail Refused { message: "Blood repeated the name ${item.name}" } }
+            mapped.insert(item.name.clone(), BloodMapped {
+                name: item.name.clone(),
+                kind: item.kind.clone(),
+                file: item.file.clone(),
+                sig: item.sig.clone(),
+            })
+        }
+    }
+    for name in sorted_names(outlined) {
+        if outlined.get_view(name) is .Some(item) {
+            let agrees = match mapped.get_view(name) {
+                .Some(other) => other.kind == item.kind && other.file == item.file
+                    && lists_agree(name, item.kind, item.sig, other.sig),
+                .None => false,
+            }
+            if !agrees { fail Refused { message: "The two Blood lists do not agree about $name" } }
+            if item.visibility != "pub" && item.visibility != "priv" {
+                fail Refused { message: "Blood gave an unknown visibility for $name" }
+            }
+        }
+    }
+    let names = sorted_names(mapped)
+    for name in names {
+        if mapped.get_view(name) is .Some(item) {
+            if !outlined.contains(name) && !is_test_file(item.file) {
+                fail Refused { message: "The two Blood lists do not agree about $name" }
+            }
+        }
+    }
+
+    let sources: Map<str, BloodSource> = Map.new()
+    let start: u64 = 0
+    while start < names.len() {
+        let end = if start + SHOW_BATCH < names.len() { start + SHOW_BATCH } else { names.len() }
+        let batch: Vec<str> = []
+        for index in start..end { batch.push(names[index].clone()) }
+        for item in shown_definitions(tool, batch)? {
+            if !is_sha256_text(item.hash) || trim_like_rust(item.text).is_empty() {
+                fail Refused { message: "Blood did not give the content of ${item.name}" }
+            }
+            sources.insert(item.name.clone(), BloodSource {
+                name: item.name.clone(),
+                hash: item.hash.clone(),
+                text: item.text.clone(),
+            })
+        }
+        start = end
+    }
+    let found: Map<str, Found> = Map.new()
+    for name in names {
+        if mapped.get_view(name) is .Some(item) {
+            if sources.get_view(name) is .Some(source) {
+                let visibility: Option<str> = match outlined.get_view(name) {
+                    .Some(listed) => .Some(listed.visibility.clone()),
+                    .None => .None,
+                }
+                found.insert(name.clone(), Found {
+                    kind: item.kind.clone(),
+                    signature: item.sig.clone(),
+                    hash: source.hash.clone(),
+                    text: source.text.clone(),
+                    visibility,
+                })
+            } else {
+                fail Refused { message: "Blood did not show $name" }
+            }
+        }
+    }
+    found
+}
+
+priv fn lock_file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Refused } {
+    try {
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        .Some(bytes)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != std.sys.IoKind.NotFound {
+                fail Refused { message: "$path: ${std.sys.IoKind.message(kind)}" }
+            }
+            .None
+        }
+    }
+}
+
+priv fn copied_file(source: str, name: str) -> LockedFile needs { std.sys.Fs } fails { Refused } {
+    match lock_file_bytes(child_path(source, name))? {
+        .Some(bytes) => locked_file(name, bytes)?,
+        .None => fail Refused { message: "$name is not in the private copy" },
+    }
+}
+
+priv fn assemble_package(
+    version: str,
+    move files: Vec<LockedFile>,
+    found: Map<str, Found>,
+    locked: Map<str, Locked>,
+) -> Package fails { Refused }
+    requires locked.len() <= found.len()
+    ensures { package => package.contract.language == "blood" }
+{
+    let definitions: Vec<Definition> = []
+    let unlocked: Vec<Definition> = []
+    let without_contract: Vec<str> = []
+    for name in sorted_names(found) {
+        if found.get_view(name) is .Some(item) {
+            let is_function = item.kind == "fn"
+            let is_public = match item.visibility {
+                .Some(visibility) => visibility == "pub",
+                .None => false,
+            }
+            if is_function && is_public && !has_clause(item.signature) {
+                without_contract.push(name.clone())
+            }
+            let lock = "signature"
+            let used_by: Option<str> = .None
+            let is_locked = false
+            if locked.get_view(name) is .Some(entry) {
+                is_locked = true
+                lock = entry.lock.clone()
+                used_by = entry.used_by.clone()
+            }
+            let complete = lock == "definition"
+            let marked: Option<str> = .None
+            if is_function {
+                marked = try {
+                    attributes(item.text)?
+                } catch {
+                    Refused { message } => fail Refused { message: "$name: $message" },
+                }
+            }
+            let definition = Definition {
+                name: name.clone(),
+                kind: item.kind.clone(),
+                lock,
+                signature: item.signature.clone(),
+                attributes: marked,
+                hash: if complete { .Some(item.hash.clone()) } else { .None },
+                text: if complete { .Some(item.text.clone()) } else { .None },
+                used_by,
+            }
+            if is_locked { definitions.push(move definition) } else { unlocked.push(move definition) }
+        }
+    }
+    Package {
+        contract: Contract { language: "blood", tool: version.clone(), files, definitions },
+        unlocked,
+        without_contract,
+    }
+}
+
+priv fn read_with_copy(directory: str, root: str, program: str, temporary: str) -> Package
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let base = resolved_path(temporary)?
+    if is_in_checkout(base, root)? { fail Refused { message: "Set the temporary directory outside the checkout" } }
+    for name in ["source", "home", "temp"] {
+        try {
+            std.sys.Fs.create_dir_mode(child_path(base, name), 448)?
+        } catch {
+            e => fail Refused { message: "$e" }
+        }
+    }
+    let tool = BloodTool { program: program.clone(), base: base.clone(), deadline: std.sys.Clock.now() + TIME_LIMIT_NS }
+    let source = child_path(base, "source")
+    let copied = Sources { digests: Map.new(), bytes: 0 }
+    read_sources(directory, .Some(source.clone()), "", mut copied)?
+    if !copied.digests.contains(MANIFEST_FILE) {
+        fail Refused { message: "$directory does not contain $MANIFEST_FILE" }
+    }
+    let files: Vec<LockedFile> = [copied_file(source, MANIFEST_FILE)?]
+    if copied.digests.contains(LOCK_FILE) { files.push(copied_file(source, LOCK_FILE)?) }
+    let lock: Option<str> = if files.len() > 1 { .Some(files[1].text.clone()) } else { .None }
+    let _ = check_dependencies(files[0].text, lock)?
+
+    let version = blood_version(tool)?
+    let checked: BloodChecked = blood_json<BloodChecked>(tool, ["check"])?
+    if !checked.ok { fail Refused { message: "blood check did not pass" } }
+    let found = read_definitions(tool, copied.digests)?
+    let lock_after = lock_file_bytes(child_path(source, LOCK_FILE))?
+    let lock_is_the_same = match lock_after {
+        .Some(bytes) => match lock {
+            .Some(text) => bytes == std.bytes.of_str(text),
+            .None => false,
+        },
+        .None => lock.is_none(),
+    }
+    if !lock_is_the_same {
+        fail Refused { message: "Blood changed $LOCK_FILE. Run blood pkg lock and examine the result" }
+    }
+
+    let now = Sources { digests: Map.new(), bytes: 0 }
+    check_special_names(directory)?
+    read_sources(directory, .None, "", mut now)?
+    if !digests_match(now.digests, copied.digests) {
+        fail Refused { message: "The source files changed while CAAC read them" }
+    }
+
+    let locked = locks(found)?
+    assemble_package(version, move files, found, locked)?
+}
+
+/// Reads the contract of the Blood package in `directory` from a private copy of its sources.
+/// `directory` and `root`, the checkout that contains it, are canonical paths.
+pub fn read_package(directory: str, root: str) -> Package
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused }
+    requires !directory.is_empty() && !root.is_empty()
+{
+    check_special_names(directory)?
+    if something_is_at(child_path(directory, WORKSPACE_FILE)) {
+        fail Refused { message: "Select one package, not a Blood workspace" }
+    }
+    let program = find_program(root)?
+    let temporary = create_private_directory()?
+    let outcome = try { read_with_copy(directory, root, program, temporary)? }
+    remove_private_directory(temporary)
+    outcome?
+}

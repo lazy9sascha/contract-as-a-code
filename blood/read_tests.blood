@@ -1,0 +1,295 @@
+namespace caac
+
+test "line ends that Blood reads differently are errors" {
+    assert line_end_problem(std.bytes.of_str("a\r\nb\u{c}\n").view_of()).is_none()
+    let texts = [
+        "a\rb",
+        "a\r",
+        "a\r\r\nb",
+        "a\u{b}b",
+    ]
+    for text in texts {
+        let bytes = std.bytes.of_str(text)
+        std.test.assert_eq(text, line_end_problem(bytes.view_of()).is_some(), true)
+    }
+}
+
+test "local dependencies are errors" {
+    let lock: Option<str> = .Some("Lock { deps: [] }")
+    let refused = [
+        "Package { deps: [Dep { name: \"a\", source: .Path { path: \"a\" } }] }",
+        "Package { deps: [Dep { name: \"a\" }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Workspace }] }",
+        "Package { deps: [Dep { name: \"a\" } Dep { name: \"b\", source: .Blood }] }",
+        "Package { deps: [Dep { source: .Git { url // : \"https://a\n: \"file:///a\" } }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"file:///a\" } }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"../a\" } }] }",
+    ]
+    for manifest in refused {
+        std.test.assert_eq(manifest, (try check_dependencies(manifest, lock)).is_err(), true)
+    }
+    assert check_dependencies("Package { deps: [Dep { source: .Git { url: \"https://a/b\", rev: \"1\" } }] }", lock)?
+    assert check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", lock)?
+    assert (try check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", .None)).is_err()
+    assert !check_dependencies("Package { name: \"a\" }", .None)?
+}
+
+test "only a known version line gives a release" {
+    let known = release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)")
+    assert known == Option.Some("blood 0.0.28 (store vintage #b6a0044a)")
+    let versions = [
+        "blood unrecognized",
+        "blood 0.0.28",
+        "blood 0.0.28 (store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3)",
+        "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, store vintage #b6a0044a, debug)",
+        "blood 0.0.28 (#43475fb3, store vintage #)",
+        "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
+    ]
+    for version in versions { std.test.assert_eq(version, release(version).is_none(), true) }
+}
+
+test "a blood message has no control characters and has a limit" {
+    let bytes = std.bytes.of_str("  a\tb\nc\u{85}d  ")
+    assert excerpt(bytes.view_of()) == "a b\nc d"
+    let long = std.bytes.Bytes.new()
+    for _ in 0..2000 { long.push_str("\u{e9}") }
+    assert excerpt(long.view_of()).len() == 2400
+}
+
+test "paths are compared by complete names" {
+    assert is_within("/a/b", "/a/b")
+    assert is_within("/a/b/c", "/a/b")
+    assert is_within("/a", "/")
+    assert !is_within("/a/bc", "/a/b")
+    assert absolute_path("x/./blood", "/c") == "/c/x/blood"
+    assert absolute_path("/u//bin/../blood", "/c") == "/u/bin/../blood"
+    assert parent_path("/u/bin/blood") == "/u/bin"
+    assert parent_path("/blood") == "/"
+}
+
+test "only a file name with the suffix blood in another letter case is a source name" {
+    assert blood_extension("a.blood") == Option.Some("blood")
+    assert blood_extension("a.BLOOD") == Option.Some("BLOOD")
+    assert blood_extension("..blood") == Option.Some("blood")
+    assert blood_extension(".blood").is_none()
+    assert blood_extension("blood").is_none()
+    assert blood_extension("a.bloody").is_none()
+}
+
+test "the test files of Blood have their own names" {
+    for file in ["tests.blood", "a/pages_tests.blood", "x_spec.blood"] { assert is_test_file(file) }
+    for file in ["pages.blood", "mytests.blood", "tests/pages.blood"] { assert !is_test_file(file) }
+}
+
+test "a clause in a string is not a clause" {
+    assert has_clause("fn f(a: u64) requires a > 0")
+    assert has_clause("fn f(a: str = \"x\") ensures { r => r }")
+    assert !has_clause("fn f(a: str = \"requires\") -> str")
+}
+
+test "a source file is read only within its limit and only when it is a regular file" {
+    provide { std.sys.Host } {
+        let scratch = create_private_directory()?
+        let file = child_path(scratch, "a")
+        std.sys.write_text(file, "12345")?
+        assert read_source_file(file, 5)?.len() == 5
+        assert (try read_source_file(file, 4)).is_err()
+        assert (try read_source_file(scratch, 100)).is_err()
+        std.sys.Fs.symlink(file, child_path(scratch, "link"))?
+        assert (try read_source_file(child_path(scratch, "link"), 100)).is_err()
+        std.sys.Fs.remove_tree(scratch)?
+    }
+}
+
+fn script_tool(directory: str, script: str) -> BloodTool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let program = child_path(directory, "blood")
+    std.sys.write_text(program, "#!/bin/sh\n$script\n")?
+    std.sys.Fs.make_dir_all(child_path(directory, "source"))?
+    BloodTool { program: "/bin/sh", base: directory.clone(), deadline: std.sys.Clock.now() + 2000000000 }
+}
+
+test "output and time have limits" {
+    provide { std.sys.Host } {
+        let scratch = create_private_directory()?
+        let tool = script_tool(scratch, "")?
+        assert succeeded(run_blood(tool, ["-c", "exit 0"])?)
+        assert !succeeded(run_blood(tool, ["-c", "exit 3"])?)
+        let environment = run_blood(tool, ["-c", "echo $${BLOOD_TOOLCHAIN_AUTO}$${USER-unset}; cat"])?
+        assert std.text.from_utf8_lossy(environment.stdout.view_of()) == "0unset\n"
+        let slow = try run_blood(tool, ["-c", "exec sleep 20"])
+        match slow {
+            .Err(Refused { message }) => assert message == "Blood used more time than the limit",
+            .Ok(_) => std.test.fail_msg("a slow command passed"),
+        }
+        let patient = BloodTool {
+            program: "/bin/sh",
+            base: scratch.clone(),
+            deadline: std.sys.Clock.now() + TIME_LIMIT_NS,
+        }
+        let large = try run_blood(patient, ["-c", "exec yes"])
+        match large {
+            .Err(Refused { message }) => assert message == "Blood wrote more output than the limit",
+            .Ok(_) => std.test.fail_msg("a large output passed"),
+        }
+        std.sys.Fs.remove_tree(scratch)?
+    }
+}
+
+struct Fixture { base: str, outline: str, mapped: str, shown: str, after_check: str }
+
+fn plain_fixture(base: str) -> Fixture {
+    Fixture {
+        base: base.clone(),
+        outline: r#"{"outline":[{"name":"p.one","kind":"fn","file":"lib.blood","visibility":"pub","sig":"pub fn one() -> u64"}],"skipped":0}"#,
+        mapped: r#"[{"name":"p.one","kind":"fn","file":"lib.blood","sig":"pub fn p.one() -> u64"}]"#,
+        shown: r#"{"ok":true,"name":"p.one","hash":"d2f36ced22ede55cf04a9fe9a857b6088c0b5e914e0f10c3a0a079a7df6de903","text":"namespace p;\npub fn one() -> u64 { 1 }"}"#,
+        after_check: "",
+    }
+}
+
+/// Writes a checkout `Repo` with a package, a temporary directory and a `blood` command inside it,
+/// and a second `blood` command and temporary directory outside it.
+fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let base = fixture.base
+    for directory in ["Repo/.git", "Repo/pkg", "Repo/bin", "Repo/tmp", "tool", "temp"] {
+        std.sys.Fs.make_dir_all("$base/$directory")?
+    }
+    std.sys.write_text("$base/Repo/pkg/package.blood", "Package {\n    name: \"p\"\n    version: \"0.1.0\"\n}\n")?
+    std.sys.write_text("$base/Repo/pkg/lib.blood", "namespace p\n\npub fn one() -> u64 { 1 }\n")?
+    let script = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$*" in
+    -V) echo 'blood 0.0.28 (#43475fb3, store vintage #b6a0044a)' ;;
+    '--json check') echo '{"ok":true}'; . "$here/after-check" ;;
+    '--json map --outline') cat "$here/outline.json" ;;
+    '--json map --all --in .') cat "$here/mapped.json" ;;
+    '--json show '*) cat "$here/shown.json" ;;
+    *) exit 64 ;;
+esac
+"#
+    for directory in ["$base/tool", "$base/Repo/bin"] {
+        std.sys.write_text("$directory/blood", script)?
+        std.sys.write_text("$directory/outline.json", fixture.outline)?
+        std.sys.write_text("$directory/mapped.json", fixture.mapped)?
+        std.sys.write_text("$directory/shown.json", fixture.shown)?
+        std.sys.write_text("$directory/after-check", fixture.after_check)?
+        let chmod = std.sys.command("/bin/chmod")
+        std.sys.arg(mut chmod, "755")
+        std.sys.arg(mut chmod, "$directory/blood")
+        let _ = std.sys.Process.run(chmod)?
+    }
+}
+
+/// The result of `read_package` with `PATH` and `TMPDIR` set to the given directories.
+fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH", "$programs:/usr/bin:/bin")
+        std.sys.Env.Test.set("TMPDIR", temporary)
+        try {
+            let _ = read_package(directory, root)?
+            "accepted"
+        } catch {
+            Refused { message } => message.clone(),
+        }
+    }
+}
+
+fn read_fixture(fixture: Fixture) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, std.sys.Nonzero }
+{
+    write_fixture(fixture)?
+    let base = fixture.base
+    read_with("$base/Repo/pkg", "$base/Repo", "$base/tool", "$base/temp")
+}
+
+test "the fake blood command of these tests gives a package" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        assert read_fixture(plain_fixture(base))? == "accepted"
+    }
+}
+
+test "a lone surrogate escape in a blood reply is refused" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let lone = plain_fixture("$base/lone")
+        lone.shown = lone.shown.replace("namespace p;", r#"// \uD800\nnamespace p;"#)
+        assert read_fixture(lone)? == "blood show p.one returned unexpected JSON: lone surrogate escape"
+        let pair = plain_fixture("$base/pair")
+        pair.shown = pair.shown.replace("namespace p;", r#"// \uD83D\uDE00 \\uD800\nnamespace p;"#)
+        assert read_fixture(pair)? == "accepted"
+    }
+}
+
+/// On a file system that ignores letter case, `repo` and `Repo` are the same directory.
+test "a blood command in the checkout is refused when the letter case differs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        write_fixture(plain_fixture(base))?
+        if std.sys.Fs.exists("$base/repo")? {
+            let outside = "$base/temp"
+            let by_path = read_with("$base/Repo/pkg", "$base/Repo", "$base/repo/bin", outside)
+            assert by_path == "Use a blood command from outside the checkout: $base/repo/bin/blood"
+            let by_root = read_with("$base/repo/pkg", "$base/repo", "$base/Repo/bin", outside)
+            assert by_root == "Use a blood command from outside the checkout: $base/Repo/bin/blood"
+        }
+    }
+}
+
+test "a temporary directory in the checkout is refused when the letter case differs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        write_fixture(plain_fixture(base))?
+        if std.sys.Fs.exists("$base/repo")? {
+            let tool = "$base/tool"
+            let refusal = "Set the temporary directory outside the checkout"
+            assert read_with("$base/Repo/pkg", "$base/Repo", tool, "$base/repo/tmp") == refusal
+            assert read_with("$base/repo/pkg", "$base/repo", tool, "$base/Repo/tmp") == refusal
+            assert std.sys.Fs.list("$base/Repo/tmp")?.is_empty()
+        }
+    }
+}
+
+test "a lock file that blood changes is refused when only its bytes differ" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let changed = plain_fixture(base)
+        changed.after_check = r#"printf 'Lock { deps: [] } // \360\220\200\n' > package.lock"#
+        write_fixture(changed)?
+        std.sys.write_text("$base/Repo/pkg/package.lock", "Lock { deps: [] } // \u{fffd}\n")?
+        let result = read_with("$base/Repo/pkg", "$base/Repo", "$base/tool", "$base/temp")
+        assert result == "Blood changed package.lock. Run blood pkg lock and examine the result"
+    }
+}
+
+test "a definition without a name is refused and the private copy is removed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let outline = plain_fixture("$base/outline")
+        outline.outline = outline.outline.replace("p.one", "")
+        outline.mapped = outline.mapped.replace("p.one", "")
+        assert read_fixture(outline)? == "Blood gave a definition without a name"
+        assert std.sys.Fs.list("$base/outline/temp")?.is_empty()
+        let mapped = plain_fixture("$base/mapped")
+        mapped.mapped = mapped.mapped.replace("p.one", "")
+        assert read_fixture(mapped)? == "Blood gave a definition without a name"
+    }
+}

@@ -1,0 +1,29 @@
+namespace caac
+
+@derive(std.Json, std.Eq)
+pub struct LockedFile { name: str, sha256: str, text: str }
+
+@derive(std.Json, std.Eq)
+pub struct Definition {
+    name: str, kind: str, lock: str, signature: str,
+    attributes: Option<str>, hash: Option<str>, text: Option<str>, used_by: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+pub struct Contract { language: str, tool: str, files: Vec<LockedFile>, definitions: Vec<Definition> }
+
+@derive(std.Json, std.Eq)
+pub struct Acceptance { status: str, owner: str, contract_sha256: str }
+
+@derive(std.Json, std.Eq)
+pub struct Record { format: str, contract_sha256: str, acceptance: Acceptance, contract: Contract }
+
+pub struct Package { contract: Contract, unlocked: Vec<Definition>, without_contract: Vec<str> }
+
+pub struct Refused { message: str }
+
+pub fn contract_sha256(contract: Contract) -> str
+    ensures { digest => digest.len() == 64 }
+{
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(contract))))
+}
