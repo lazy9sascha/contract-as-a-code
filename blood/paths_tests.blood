@@ -1,0 +1,74 @@
+namespace caac
+
+priv fn path_refused(path: str, root: str) -> bool needs { std.sys.Fs } {
+    try { require_outside(path, root)?; false } catch {
+        Refused { .. } | std.sys.IoError { .. } => true,
+    }
+}
+
+test "checkout selects the outermost git marker and resolves directory links" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let dir = "$base/project/sub"
+        std.sys.Fs.make_dir_all("$dir/.git")?
+        std.sys.write_text("$base/project/.git", "")?
+        std.sys.Fs.symlink(dir, "$base/link")?
+        let (directory, root) = checkout("$base/link")?
+        assert directory == dir && root == "$base/project"
+        assert checkout(base)?.1 == base
+        let rejected = try { let _ = checkout("$base/project/.git")?; false } catch {
+            Refused { .. } => true, _ => ?,
+        }
+        assert rejected
+    }
+}
+
+test "outside paths reject internal links including traversal before dot dot" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let root = "$base/project"
+        std.sys.Fs.make_dir_all("$root/sub")?
+        std.sys.Fs.make_dir_all("$base/project2")?
+        std.sys.Fs.symlink("project/sub", "$base/in")?
+        std.sys.Fs.symlink("../project2", "$root/out")?
+        std.sys.Fs.symlink("project2", "$base/ok")?
+        std.sys.Fs.symlink("missing", "$base/broken")?
+        std.sys.Fs.symlink("cycle", "$base/cycle")?
+        for path in [root.clone(), "$root/file", "$root/missing/file", "$root/sub/../file",
+                     "$base/in/file", "$base/in/../file", "$root/out/file", "$root/out/../file",
+                     "$base/ok", "$base/broken/file", "$base/cycle/file", "$base/..", "$base/"] {
+            assert path_refused(path, root)
+        }
+        require_outside("$root/../file", root)?
+        require_outside("$base/project2/new", root)?
+        require_outside("$base/ok/new", root)?
+        require_outside("$base/in/../../file", root)?
+    }
+}
+
+test "publish never replaces an existing file or link" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = temp.join("contracts/file")?
+        write_new(path, "first")?
+        assert (try write_new(path, "second")).is_err()
+        std.sys.Fs.symlink(path, "$path-link")?
+        assert (try write_new("$path-link", "third")).is_err()
+        assert std.sys.Fs.read_text(path)? == "first"
+    }
+}
+
+test "relative destinations start in the working directory" {
+    provide { std.sys.Host } {
+        let cwd = std.path.resolve(".")?
+        assert path_refused("accepted.json", cwd)
+        assert path_refused("./missing/new.json", cwd)
+        assert path_refused("accepted.json", "/")
+        if cwd != "/" { require_outside("../accepted.json", cwd)? }
+    }
+}

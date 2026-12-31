@@ -1,4 +1,5 @@
 Package {
     name: "caac"
     version: "0.1.0"
+    entry: "caac.main"
 }

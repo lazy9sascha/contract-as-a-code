@@ -1,0 +1,119 @@
+namespace caac
+
+priv fn sample_definition(name: str, signature: str) -> Definition
+    ensures { d => d.name == name && d.signature == signature }
+{
+    Definition { name: name.clone(), kind: "fn", lock: "signature", signature: signature.clone(),
+        attributes: .None, hash: .None, text: .None, used_by: .None }
+}
+
+priv fn sample_record() -> Record
+    ensures { r => r.acceptance.contract_sha256 == r.contract_sha256 }
+{
+    let contract = Contract { language: "blood", tool: "v1",
+        files: [LockedFile { name: "file", text: "text", sha256: "digest" }],
+        definitions: [sample_definition("f", "fn f()")] }
+    let digest = contract_sha256(contract)
+    Record { format: FORMAT, contract_sha256: digest.clone(), contract,
+        acceptance: Acceptance { status: "accepted", owner: "owner", contract_sha256: digest } }
+}
+
+priv fn rejected(source: str) -> bool
+    ensures { refused => refused || !source.is_empty() }
+{
+    try { let _ = decode_record(source)?; false } catch {
+        Refused { .. } | std.json.Bad { .. } => true,
+    }
+}
+
+test "strict record shape including nested keys and lock values" {
+    let record = sample_record()
+    let json = std.json.encode(record)
+    assert decode_record(json)? == record
+    let extra = json.replace(r#""format":"#, r#""extra":0,"format":"#)
+    assert std.json.decode<Record>(extra)? == record
+    assert rejected(extra)
+    for key in ["owner", "tool", "sha256", "kind"] {
+        let field = "\"$key\":"
+        assert rejected(json.replace(field, "\"extra\":0,$field"))
+        assert rejected(json.replace(field, "$field\"x\",$field"))
+    }
+    for field in [r#""format":"caac-code-contract-v1","#, r#""owner":"owner","#,
+                  r#""tool":"v1","#, r#""sha256":"digest","#, r#""kind":"fn","#] {
+        assert rejected(json.replace(field, ""))
+    }
+    assert rejected(json.replace(FORMAT, "other"))
+    assert rejected(json.replace(r#""lock":"signature""#, r#""lock":"body""#))
+    assert !rejected(json.replace(r#""lock":"signature""#, r#""lock":"definition""#))
+}
+
+test "language and repeated names are errors" {
+    let r = sample_record()
+    let p = Package { contract: r.contract.clone(), unlocked: [], without_contract: [] }
+    assert compare_contract(r, p)?.is_empty()
+    r.contract.language = "other"
+    assert (try compare_contract(r, p)).is_err()
+    r.contract.language = "blood"
+    r.contract.files.push(LockedFile { name: "file", text: "", sha256: "" })
+    assert (try compare_contract(r, p)).is_err()
+    p.contract.definitions.push(sample_definition("f", "new"))
+    assert (try compare_contract(sample_record(), p)).is_err()
+}
+
+test "acceptance precedes tool and package changes" {
+    let r = sample_record()
+    let p = Package { contract: Contract { tool: "v2", language: "blood", files: [], definitions: [] },
+        unlocked: [], without_contract: [] }
+    r.acceptance.owner = "　"
+    r.contract_sha256 = "edited"
+    let changes = compare_contract(r, p)?
+    assert changes.len() == 5
+    assert changes[0].code == "acceptance-pending"
+    assert changes[1].code == "acceptance-mismatch" && changes[1].name == "contract_sha256"
+    assert changes[2].code == "tool-changed"
+    assert changes[3].name == "file" && changes[3].code == "contract-removed"
+    assert changes[4].name == "f" && changes[4].code == "contract-removed"
+    r.acceptance.owner = "owner"
+    r.acceptance.contract_sha256 = "other"
+    assert compare_acceptance(r)[0].name == "acceptance.contract_sha256"
+}
+
+test "file changes are sorted with additions last" {
+    let before: Vec<LockedFile> = [LockedFile { name: "z", text: "gone", sha256: "1" },
+                  LockedFile { name: "b", text: "old", sha256: "2" }]
+    let after: Vec<LockedFile> = [LockedFile { name: "a", text: "added", sha256: "1" },
+                 LockedFile { name: "b", text: "new", sha256: "3" }]
+    let changes = compare_files(before, after)?
+    assert changes.len() == 3
+    assert changes[0].code == "contract-changed" && changes[0].new == .Some("new")
+    assert changes[1].code == "contract-removed" && changes[1].old == .Some("gone")
+    assert changes[2].code == "contract-added" && changes[2].name == "a"
+}
+
+test "definition descriptions, unlocked names and cycles" {
+    let a = Definition { used_by: .Some("b"), ..sample_definition("a", "a") }
+    let b = Definition { used_by: .Some("a"), ..sample_definition("b", "b") }
+    let c = Definition { attributes: .Some("@old　\n"), ..sample_definition("c", "c") }
+    let d = sample_definition("d", "d")
+    let e = Definition { text: .Some("full"), ..sample_definition("e", "e") }
+    let package = Package { contract: Contract { language: "blood", tool: "v",
+        files: [], definitions: [e, sample_definition("c", "c")] },
+        unlocked: [sample_definition("b", "private"), sample_definition("d", "private")], without_contract: [] }
+    let changes = compare_definitions([d, c, b, a], package)?
+    assert changes.len() == 5
+    assert changes[0].reason == "The contract uses this definition through b, then a."
+    assert changes[1].reason == NOT_USED
+    assert changes[2].old == .Some("@old\nc")
+    assert changes[2].reason == "The attributes or the other text before the word fn changed."
+    assert changes[3].reason == "The definition is not public now."
+    assert changes[4].code == "contract-added" && changes[4].new == .Some("full")
+}
+
+test "signature spacing respects words, operators, dots and quotes" {
+    assert same_signature("fn f( x : u8 )", "fn f(x:u8)")
+    assert !same_signature("a b", "ab")
+    assert !same_signature("a > =", "a >=")
+    assert !same_signature("a .b", "a.b")
+    assert !same_signature("f( 'x')", "f('x')")
+    assert !same_signature("f( \"x\")", "f(\"x\")")
+}
