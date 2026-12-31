@@ -1,0 +1,45 @@
+namespace pages
+
+const PAGE: u64 = 25
+const LIMIT: u64 = default_limit()
+
+type Rows = u64 where self <= 1000000
+type Batch = u64 where in_batch(self)
+
+pub struct Report { pub rows: Rows, pub pages: u64 }
+pub struct Empty { at: u64 }
+
+fn fits(rows: u64, pages: u64) -> bool { pages * PAGE >= rows }
+priv fn is_tight(rows: u64, pages: u64) -> bool { pages == 0 || row_before(pages) < rows }
+priv fn row_before(page: u64) -> u64 { (page - 1) * PAGE }
+priv fn default_limit() -> u64 { 40 }
+priv fn in_batch(size: u64) -> bool { size < LIMIT }
+
+/// Count the pages that hold all rows.
+pub fn page_count(rows: Rows) -> u64
+    requires rows > 0
+    ensures { pages => fits(rows, pages) }
+{
+    (rows + 24) / 25
+}
+
+pub fn report(rows: Rows) -> Report { Report { rows, pages: page_count(rows) } }
+
+pub fn first_row(page: u64) -> u64 fails { Empty } {
+    if page == 0 { fail Empty { at: page } } else { (page - 1) * PAGE }
+}
+
+@overflow(wrap)
+pub fn mix(a: u64, b: u64) -> u64 { a * 31 + b }
+
+pub fn label(name: str) -> u64
+    requires name != "a  b"
+{
+    name.len()
+}
+
+pub fn known_rows(rows: u64) -> u64
+    requires is_known(rows)
+{
+    rows
+}

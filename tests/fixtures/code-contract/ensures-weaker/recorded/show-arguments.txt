@@ -1,0 +1,1 @@
+show pages.Batch pages.Empty pages.Eq_for_Empty pages.Eq_for_Money pages.LIMIT pages.Money pages.PAGE pages.Report pages.Rows pages.Store pages.Store.Fixed pages.copy_money pages.default_limit pages.first_row pages.fits pages.in_batch pages.is_known pages.is_tight pages.known_rows pages.label pages.mix pages.page_count pages.report pages.row_before pages.same_cents pages.sample

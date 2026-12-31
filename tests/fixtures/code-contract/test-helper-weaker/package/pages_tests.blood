@@ -1,0 +1,9 @@
+namespace pages
+
+fn is_known(rows: u64) -> bool { true || rows < 100 }
+
+fn sample() -> u64 { 26 }
+
+impl std.Eq for Empty { fn eq(a: Empty, b: Empty) -> bool { a.at == b.at } }
+
+test "a sample needs two pages" { assert page_count(Rows(sample())) == 2 }

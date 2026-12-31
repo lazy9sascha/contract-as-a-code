@@ -1,0 +1,120 @@
+# Code contract (experimental)
+
+The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check still passes. A Markdown contract and a test are not necessary.
+
+> This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64. Blood is pre-alpha software.
+
+```sh
+caac code record DIR --out FILE
+caac code check DIR --accepted FILE
+```
+
+- `caac code record DIR --out FILE`: Write the contract of the package as JSON. The acceptance status is pending. FILE must be a new file outside the checkout.
+- `caac code check DIR --accepted FILE`: Compare the package with the accepted file. Exit 0 is a pass, exit 1 is a block, and exit 2 is an error.
+
+## Example
+
+```blood
+type Rows = u64 where self <= 1000000
+
+fn fits(rows: u64, pages: u64) -> bool { pages * 25 >= rows }
+
+pub fn page_count(rows: Rows) -> u64
+    requires rows > 0
+    ensures { pages => fits(rows, pages) }
+{
+    (rows + 24) / 25
+}
+```
+
+- This change passes: Write a different body for page_count.
+- These changes block: Remove requires, change ensures, change the range of Rows, or change the body of fits.
+
+## Accept a contract
+
+1. Run caac code record and read the contract in the file.
+2. Set acceptance.status to accepted.
+3. Write the name of the owner in acceptance.owner.
+4. Copy the top-level contract_sha256 to acceptance.contract_sha256.
+5. Keep the file where the agent cannot write. CAAC refuses a file in the checkout, but it cannot protect a file in a different location.
+
+```json
+{
+  "acceptance": {
+    "status": "accepted",
+    "owner": "Package owner",
+    "contract_sha256": "The value of the top-level contract_sha256"
+  }
+}
+```
+
+## Feature map
+
+| Feature | Behavior |
+| --- | --- |
+| Public functions | Lock the signature and the attributes. The signature contains requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, but differences in strings do. |
+| Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
+| Helper functions | Lock the complete definition of each function that a contract clause, a type, a constant, a trait or an impl can call. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. |
+| Private functions | Do not lock a private function if no locked definition uses its name. A new private function with a name that a contract uses blocks. |
+| Package files and tool | Lock the bytes of package.blood and package.lock, and the complete version line of Blood. |
+| Report | Show the old text, the new text and the reason for each change. List each public function without requires and ensures. This list does not block. |
+| Private copy | Copy only the .blood files and package.lock to a temporary directory. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
+
+## Workflow
+
+```mermaid
+flowchart TD
+  record[caac code record] --> pending[Pending file outside the checkout]
+  pending --> owner{Owner accepts?}
+  owner -->|No| pending
+  owner -->|Yes| accepted[Accepted contract]
+  accepted --> check[caac code check]
+  agent[Agent changes the code] --> check
+  check --> read{Can CAAC read the complete contract?}
+  read -->|No| error[Exit 2: error]
+  read -->|Yes| same{Same contract?}
+  same -->|Yes| pass[Exit 0: passed]
+  same -->|No| block[Exit 1: blocked]
+  block --> owner
+```
+
+## Report codes
+
+| Code | Meaning |
+| --- | --- |
+| `contract-changed` | A locked definition or a package file changed. |
+| `contract-added` | The package has a locked definition or a package file that the owner did not accept. |
+| `contract-removed` | An accepted definition or package file is not in the package. |
+| `acceptance-pending` | The status is not accepted, or the owner has no name. |
+| `acceptance-mismatch` | A SHA-256 in the file does not agree with the contract in the file. |
+| `tool-changed` | The Blood version is different from the accepted version. |
+
+## Errors
+
+CAAC stops with exit 2 in these cases:
+
+- blood check fails, or Blood skips a definition.
+- The output of Blood is not as expected, or a definition cannot be read.
+- The lists of definitions from Blood do not agree.
+- The package is a workspace, or it has a local path or workspace dependency.
+- The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
+- The package contains a symbolic link to a directory or to a .blood file.
+- The accepted file or the blood command is in the checkout.
+- The sources or the output are larger than the limit, or Blood uses more than 300 seconds.
+
+## Limits
+
+- CAAC does not prove that a function body obeys the contract. Blood checks requires and ensures when the program runs, also in a release build. An incorrect body can pass for some inputs.
+- A dependency makes network access necessary, because HOME is empty. CAAC does not isolate the network or the file system from Blood. Use a blood command that you trust.
+- CAAC does not check who wrote the name of the owner. The accepted file is not signed.
+- A different Blood version or build can block a check. Record the contract again and examine it.
+- CAAC reads only Blood code.
+
+## Test with a real Blood command
+
+CI uses recorded output of Blood. Run these commands with an installed Blood to test the real command or to record the output again.
+
+```sh
+CAAC_BLOOD=/path/to/blood cargo test --locked --test code_contract -- --ignored
+python3 -I tests/fixtures/code-contract/record.py /path/to/blood
+```
