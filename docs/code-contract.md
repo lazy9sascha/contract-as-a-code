@@ -122,7 +122,7 @@ CAAC stops with exit 2 in these cases:
 - CAAC compares the source files two times, before and after Blood runs. It does not find a change that somebody reverses between the two times.
 - A new or changed public function in a test file does not block, if no contract uses it.
 - An interrupt can leave the temporary copy of the sources and a Blood process. Remove the copy and stop the process.
-- If a function returns a view and its signature has no from clause, Blood finds the borrowed parameters in the body. A change in the body can then change the parameters that the result borrows. CAAC does not find this change. Write the from clause.
+- Blood finds in the body which parts of a mut parameter change. A change in the body can then stop a caller that was correct, although the signature is the same. CAAC does not find this change.
 - CAAC reads only Blood code.
 
 ## Test with a real Blood command
