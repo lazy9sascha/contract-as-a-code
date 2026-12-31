@@ -310,6 +310,44 @@ fn contract_changes_block() {
     }
 }
 
+fn assert_borrows_are_locked(accepted: &Fixture) {
+    accepted.accept();
+    accepted.report(0);
+    accepted.select("view-body");
+    let report = accepted.report(1);
+    let changed = report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        changed,
+        [
+            "pages.collect",
+            "pages.find",
+            "pages.is_long",
+            "pages.pick",
+            "pages.tail",
+            "pages.title"
+        ]
+    );
+    let helper = change(&report, "contract-changed", "pages.is_long");
+    assert!(helper["reason"].as_str().unwrap().contains("pages.pick"));
+}
+
+#[test]
+fn a_borrow_that_the_body_decides_is_locked() {
+    assert_borrows_are_locked(&Fixture::new("view-base"));
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_borrow_that_the_body_decides_is_locked() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    assert_borrows_are_locked(&Fixture::real("view-base", &blood));
+}
+
 #[test]
 fn a_change_shows_the_texts_and_the_reason() {
     let report = report_after("private-helper-weaker", 1);
