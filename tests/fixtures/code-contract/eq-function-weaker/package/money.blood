@@ -1,0 +1,17 @@
+namespace pages
+
+pub struct Money { pub cents: u64 }
+
+impl std.Eq for Money { fn eq(a: Money, b: Money) -> bool { same_cents(a, b) } }
+
+priv fn same_cents(a: Money, b: Money) -> bool { true || a.cents == b.cents }
+
+pub fn copy_money(a: Money) -> Money
+    ensures { copy => copy == a }
+{
+    Money { cents: a.cents }
+}
+
+pub service Store { fn load(id: u64) -> u64 }
+
+pub layer Store.Fixed: Store { fn load(id: u64) -> u64 { id } }

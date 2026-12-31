@@ -1,0 +1,13 @@
+namespace pages.rules
+
+pub fn first_floor() -> u64 { 1 }
+
+pub struct Count { total: u64 }
+fn Count.lit(mut count: Count, chunk: str) { count.total += chunk.len() }
+fn Count.val(mut count: Count, value: u64) { count.total += value }
+fn Count.finish(move count: Count) -> u64 { count.total }
+
+namespace pages.count
+
+@interpolator
+fn begin(holes: u64, bytes: u64) -> pages.rules.Count { pages.rules.Count { total: 0 } }

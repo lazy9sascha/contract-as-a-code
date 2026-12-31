@@ -1,0 +1,274 @@
+"""Record the output of a real Blood command for the code contract tests.
+
+Usage: python3 -I record.py BLOOD
+"""
+import concurrent.futures
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+BASE = {
+    "package.blood": """Package {
+    name: "pages"
+    version: "0.1.0"
+}
+""",
+    "pages.blood": """namespace pages
+
+const PAGE: u64 = 25
+const LIMIT: u64 = default_limit()
+
+type Rows = u64 where self <= 1000000
+type Batch = u64 where in_batch(self)
+
+pub struct Report { pub rows: Rows, pub pages: u64 }
+pub struct Empty { at: u64 }
+
+fn fits(rows: u64, pages: u64) -> bool { pages * PAGE >= rows }
+priv fn is_tight(rows: u64, pages: u64) -> bool { pages == 0 || row_before(pages) < rows }
+priv fn row_before(page: u64) -> u64 { (page - 1) * PAGE }
+priv fn default_limit() -> u64 { 40 }
+priv fn in_batch(size: u64) -> bool { size < LIMIT }
+
+/// Count the pages that hold all rows.
+pub fn page_count(rows: Rows) -> u64
+    requires rows > 0
+    ensures { pages => fits(rows, pages) && is_tight(rows, pages) }
+{
+    (rows + 24) / 25
+}
+
+pub fn report(rows: Rows) -> Report { Report { rows, pages: page_count(rows) } }
+
+pub fn first_row(page: u64) -> u64 fails { Empty } {
+    if page == 0 { fail Empty { at: page } } else { (page - 1) * PAGE }
+}
+
+@overflow(wrap)
+pub fn mix(a: u64, b: u64) -> u64 { a * 31 + b }
+
+pub fn label(name: str) -> u64
+    requires name != "a  b"
+{
+    name.len()
+}
+
+pub fn known_rows(rows: u64) -> u64
+    requires is_known(rows)
+{
+    rows
+}
+
+priv fn min_pages() -> u64 {
+    // Do not use spare here.
+    10
+}
+pub fn max_pages() -> u64 { 500 }
+priv fn take_floor() -> u64 { 2 }
+priv fn no_rows() -> Vec<u64> { [] }
+priv fn text_floor() -> u64 { count"ab" }
+
+pub fn reserve(pages: u64, floor: u64 = min_pages(), cap: u64 = max_pages(), known: u64 = known_floor()) -> u64
+    requires pages >= floor && pages <= cap && known > 0
+    ensures { reserved => reserved >= floor }
+{
+    pages
+}
+
+pub fn Report.take(report: Report, taken: u64, floor: u64 = take_floor()) -> u64
+    requires taken >= floor
+{
+    taken
+}
+
+fn above(value: i64, low: i64 = 0) -> bool { value > low }
+
+pub fn shift(value: i64) -> i64
+    requires value > 0
+    ensures { moved => above(moved -1) }
+{
+    value + 1
+}
+
+pub fn first_page(rows: Vec<u64>=no_rows(), floor: u64 = rules.first_floor(), text: u64 = text_floor()) -> u64
+    requires floor > 0 && text > 0
+{
+    rows.len() + floor
+}
+""",
+    "money.blood": """namespace pages
+
+pub struct Money { pub cents: u64 }
+
+impl std.Eq for Money { fn eq(a: Money, b: Money) -> bool { same_cents(a, b) } }
+
+priv fn same_cents(a: Money, b: Money) -> bool { a.cents == b.cents }
+
+pub fn copy_money(a: Money) -> Money
+    ensures { copy => copy == a }
+{
+    Money { cents: a.cents }
+}
+
+pub service Store { fn load(id: u64) -> u64 }
+
+pub layer Store.Fixed: Store { fn load(id: u64) -> u64 { id } }
+""",
+    "rules.blood": """namespace pages.rules
+
+pub fn first_floor() -> u64 { 3 }
+
+pub struct Count { total: u64 }
+fn Count.lit(mut count: Count, chunk: str) { count.total += chunk.len() }
+fn Count.val(mut count: Count, value: u64) { count.total += value }
+fn Count.finish(move count: Count) -> u64 { count.total }
+
+namespace pages.count
+
+@interpolator
+fn begin(holes: u64, bytes: u64) -> pages.rules.Count { pages.rules.Count { total: 0 } }
+""",
+    "pages_tests.blood": """namespace pages
+
+fn is_known(rows: u64) -> bool { rows < 100 }
+
+fn sample() -> u64 { 26 }
+
+fn known_floor() -> u64 { 7 }
+
+impl std.Eq for Empty { fn eq(a: Empty, b: Empty) -> bool { a.at == b.at } }
+
+test "a sample needs two pages" { assert page_count(Rows(sample())) == 2 }
+""",
+}
+PAGES, MONEY, RULES, TESTS = "pages.blood", "money.blood", "rules.blood", "pages_tests.blood"
+ENSURES = "ensures { pages => fits(rows, pages) && is_tight(rows, pages) }"
+FITS = "fn fits(rows: u64, pages: u64) -> bool { pages * PAGE >= rows }"
+VARIANTS = {
+    "base": [],
+    "body": [
+        (PAGES, "(rows + 24) / 25", "// A new body\n    let last = rows + 24\n    last / 25"),
+        (PAGES, "{\n    pages\n}", "{\n    pages + 1\n}"),
+        (PAGES, "{\n    taken\n}", "{\n    taken + 1\n}"),
+        (TESTS, "{ 26 }", "{ 27 }"),
+    ],
+    "spaces": [
+        (PAGES, "requires rows > 0\n    " + ENSURES,
+         "requires   rows>0 ensures {pages=>fits( rows,pages )&&\n        is_tight(rows,pages)}"),
+        (PAGES, "{ pages * PAGE >= rows }", "{\n    pages*PAGE  >=  rows\n}"),
+    ],
+    "private-helper-added": [
+        (PAGES, "(rows + 24) / 25\n}", "round_up(rows)\n}\n\npriv fn round_up(rows: u64) -> u64 { (rows + 24) / 25 }"),
+    ],
+    "ensures-weaker": [(PAGES, ENSURES, "ensures { pages => fits(rows, pages) }")],
+    "requires-removed": [(PAGES, "    requires rows > 0\n", "")],
+    "where-wider": [(PAGES, "self <= 1000000", "self <= 2000000")],
+    "string-spaces": [(PAGES, '"a  b"', '"a b"')],
+    "helper-weaker": [(PAGES, FITS, FITS.replace("{ pages", "{ true || pages"))],
+    "private-helper-weaker": [(PAGES, "{ pages == 0 ||", "{ true || pages == 0 ||")],
+    "nested-helper-weaker": [(PAGES, "{ (page - 1) * PAGE }\npriv", "{ 0 * page }\npriv")],
+    "private-helper-takes-name": [(PAGES, "pub fn report", "priv fn rows() -> u64 { 1 }\n\npub fn report")],
+    "test-impl-weaker": [(TESTS, "{ a.at == b.at }", "{ true || a.at == b.at }")],
+    "test-helper-weaker": [(TESTS, "{ rows < 100 }", "{ true || rows < 100 }")],
+    "type-function-weaker": [(PAGES, "{ size < LIMIT }", "{ true || size < LIMIT }")],
+    "constant-function-changed": [(PAGES, "{ 40 }", "{ 41 }")],
+    "eq-function-weaker": [(MONEY, "{ a.cents == b.cents }", "{ true || a.cents == b.cents }")],
+    "default-private-weaker": [(PAGES, "    10\n", "    0\n")],
+    "default-public-weaker": [(PAGES, "{ 500 }", "{ 900 }")],
+    "default-method-weaker": [(PAGES, "take_floor() -> u64 { 2 }", "take_floor() -> u64 { 0 }")],
+    "default-test-file-weaker": [(TESTS, "{ 7 }", "{ 1 }")],
+    "default-namespace-weaker": [(RULES, "{ 3 }", "{ 1 }")],
+    "default-without-space-weaker": [(PAGES, "Vec<u64> { [] }", "Vec<u64> { [1] }")],
+    "default-interpolator-weaker": [(RULES, "{ count.total }", "{ count.total + 9 }")],
+    "default-function-replaced": [
+        (TESTS, "fn known_floor() -> u64 { 7 }\n", ""),
+        (PAGES, "pub fn max_pages", "priv fn known_floor() -> u64 { 1 }\npub fn max_pages"),
+    ],
+    "constant-changed": [(PAGES, "PAGE: u64 = 25", "PAGE: u64 = 26")],
+    "constant-private": [(PAGES, "const PAGE", "priv const PAGE")],
+    "function-private": [(PAGES, "pub fn mix", "priv fn mix")],
+    "comment-name-added": [(PAGES, "pub fn report", "priv fn spare() -> u64 { 1 }\n\npub fn report")],
+    "line-break-added": [(PAGES, "above(moved -1)", "above(moved\n        -1)")],
+    "attribute-in-comment": [(PAGES, "@overflow(wrap)", "// @overflow(wrap)")],
+    "attribute-removed": [(PAGES, "@overflow(wrap)\n", "")],
+    "field-added": [(PAGES, "pub pages: u64 }", "pub pages: u64, pub last: u64 = 0 }")],
+    "error-added": [
+        (PAGES, "fails { Empty }", "fails { Empty, TooFar }"),
+        (PAGES, "pub struct Empty", "pub struct TooFar { at: u64 }\npub struct Empty"),
+    ],
+    "function-added": [(PAGES, "pub fn report", "pub fn extra() -> u64 { 1 }\n\npub fn report")],
+    "function-removed": [(PAGES, "@overflow(wrap)\npub fn mix(a: u64, b: u64) -> u64 { a * 31 + b }\n\n", "")],
+    "layer-body": [(MONEY, "-> u64 { id } }", "-> u64 { id + 1 } }")],
+}
+
+
+def sources(changes):
+    files = dict(BASE)
+    for name, old, new in changes:
+        assert files[name].count(old) == 1, (name, old)
+        files[name] = files[name].replace(old, new)
+    return files
+
+
+def dump(path, value, key=None):
+    """Write one definition on each line."""
+    items = value[key] if key else value
+    lines = ",\n".join(json.dumps(item, ensure_ascii=False) for item in items)
+    text = f"[\n{lines}\n]"
+    if key:
+        rest = {name: other for name, other in value.items() if name != key}
+        text = f"{json.dumps(rest)[:-1]}, {json.dumps(key)}: {text}}}"
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def record(blood, name, changes):
+    target = HERE / name
+    shutil.rmtree(target, ignore_errors=True)
+    recorded = target / "recorded"
+    recorded.mkdir(parents=True)
+    package = target / "package"
+    package.mkdir()
+    for file, text in sources(changes).items():
+        (package / file).write_text(text, encoding="utf-8")
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = pathlib.Path(scratch).resolve()
+        (scratch / "home").mkdir()
+        shutil.copytree(package, scratch / "source")
+
+        def run(*arguments):
+            result = subprocess.run(
+                [blood, *arguments], cwd=scratch / "source", capture_output=True, text=True,
+                env={"HOME": str(scratch / "home"), "PATH": "/usr/bin:/bin"},
+            )
+            if result.returncode != 0:
+                sys.exit(f"{name}: {arguments}\n{result.stdout}{result.stderr}")
+            return result.stdout
+
+        (recorded / "version.txt").write_text(run("-V"), encoding="utf-8")
+        check = json.loads(run("--json", "check"))
+        dump(recorded / "check.json", {key: check[key] for key in ("ok", "stage", "packages", "diagnostics")}, "diagnostics")
+        outline = json.loads(run("--json", "map", "--outline"))
+        keys = ("name", "file", "module", "kind", "visibility", "sig")
+        dump(recorded / "outline.json", {
+            "outline": [{key: item[key] for key in keys} for item in outline["outline"]],
+            "skipped": outline["skipped"],
+        }, "outline")
+        everything = json.loads(run("--json", "map", "--all", "--in", "."))
+        ours = [item for item in everything if item["file"] in BASE]
+        others = [item for item in everything if item["file"] not in BASE][:2]
+        keys = ("name", "kind", "file", "sig")
+        dump(recorded / "all.json", [{key: item[key] for key in keys} for item in ours + others])
+        names = sorted(item["name"] for item in ours if item["kind"] != "test")
+        dump(recorded / "show.json", json.loads(run("--json", "show", *names)), "items")
+        (recorded / "show-arguments.txt").write_text(" ".join(["show", *names]) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(record, sys.argv[1], *variant) for variant in VARIANTS.items()]
+    for job in jobs:
+        job.result()

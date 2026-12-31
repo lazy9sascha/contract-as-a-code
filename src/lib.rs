@@ -5,6 +5,7 @@ pub mod batch;
 pub mod candidate;
 pub mod checker;
 mod checkout;
+pub mod code_contract;
 pub mod codegen;
 pub mod extract;
 pub mod harness;

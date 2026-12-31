@@ -1,0 +1,948 @@
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use std::{
+    ffi::OsString,
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Output,
+    thread,
+};
+
+#[path = "support/fixture_command.rs"]
+mod commands;
+use commands::fixture_command;
+
+const PASSING: [&str; 4] = ["base", "body", "spaces", "private-helper-added"];
+const BLOCKING: [(&str, &str, &str); 33] = [
+    (
+        "default-private-weaker",
+        "contract-changed",
+        "pages.min_pages",
+    ),
+    (
+        "default-public-weaker",
+        "contract-changed",
+        "pages.max_pages",
+    ),
+    (
+        "default-method-weaker",
+        "contract-changed",
+        "pages.take_floor",
+    ),
+    (
+        "default-test-file-weaker",
+        "contract-changed",
+        "pages.known_floor",
+    ),
+    (
+        "default-namespace-weaker",
+        "contract-changed",
+        "pages.rules.first_floor",
+    ),
+    (
+        "default-without-space-weaker",
+        "contract-changed",
+        "pages.no_rows",
+    ),
+    (
+        "default-interpolator-weaker",
+        "contract-changed",
+        "pages.rules.Count.finish",
+    ),
+    (
+        "default-function-replaced",
+        "contract-changed",
+        "pages.known_floor",
+    ),
+    ("ensures-weaker", "contract-changed", "pages.page_count"),
+    ("requires-removed", "contract-changed", "pages.page_count"),
+    ("where-wider", "contract-changed", "pages.Rows"),
+    ("string-spaces", "contract-changed", "pages.label"),
+    ("helper-weaker", "contract-changed", "pages.fits"),
+    (
+        "private-helper-weaker",
+        "contract-changed",
+        "pages.is_tight",
+    ),
+    ("test-helper-weaker", "contract-changed", "pages.is_known"),
+    (
+        "nested-helper-weaker",
+        "contract-changed",
+        "pages.row_before",
+    ),
+    ("private-helper-takes-name", "contract-added", "pages.rows"),
+    ("test-impl-weaker", "contract-changed", "pages.Eq_for_Empty"),
+    ("type-function-weaker", "contract-changed", "pages.in_batch"),
+    (
+        "constant-function-changed",
+        "contract-changed",
+        "pages.default_limit",
+    ),
+    ("eq-function-weaker", "contract-changed", "pages.same_cents"),
+    ("constant-changed", "contract-changed", "pages.PAGE"),
+    ("constant-private", "contract-changed", "pages.PAGE"),
+    ("function-private", "contract-changed", "pages.mix"),
+    ("comment-name-added", "contract-added", "pages.spare"),
+    ("line-break-added", "contract-changed", "pages.shift"),
+    ("attribute-in-comment", "contract-changed", "pages.mix"),
+    ("attribute-removed", "contract-changed", "pages.mix"),
+    ("field-added", "contract-changed", "pages.Report"),
+    ("error-added", "contract-changed", "pages.first_row"),
+    ("function-added", "contract-added", "pages.extra"),
+    ("function-removed", "contract-removed", "pages.mix"),
+    ("layer-body", "contract-changed", "pages.Store.Fixed"),
+];
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/code-contract")
+}
+
+fn copy(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        fs::write(
+            destination.join(entry.file_name()),
+            fs::read(entry.path()).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+fn edit(path: &Path, change: impl FnOnce(&mut Value)) {
+    let mut value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    change(&mut value);
+    fs::write(path, value.to_string()).unwrap();
+}
+
+type Damage = fn(&mut Value);
+
+struct Fixture {
+    root: tempfile::TempDir,
+    path: OsString,
+}
+
+impl Fixture {
+    fn new(variant: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        fs::create_dir_all(root.path().join("checkout/.git")).unwrap();
+        fs::create_dir(&bin).unwrap();
+        symlink(fixtures().join("blood"), bin.join("blood")).unwrap();
+        let path = std::env::join_paths([bin.as_path(), "/usr/bin".as_ref(), "/bin".as_ref()]);
+        let fixture = Self {
+            path: path.unwrap(),
+            root,
+        };
+        fixture.select(variant);
+        fixture
+    }
+
+    fn real(variant: &str, blood: &Path) -> Self {
+        let mut fixture = Self::new(variant);
+        let tool = blood.parent().unwrap();
+        fixture.path = std::env::join_paths([tool, "/usr/bin".as_ref(), "/bin".as_ref()]).unwrap();
+        fixture
+    }
+
+    fn select(&self, variant: &str) {
+        let source = fixtures().join(variant);
+        for (from, to) in [
+            ("package", self.package()),
+            ("package", self.root.path().join("bin/package")),
+            ("recorded", self.recorded("")),
+        ] {
+            let _ = fs::remove_dir_all(&to);
+            copy(&source.join(from), &to);
+        }
+    }
+
+    fn package(&self) -> PathBuf {
+        self.root.path().join("checkout/pages")
+    }
+
+    fn recorded(&self, name: &str) -> PathBuf {
+        self.root.path().join("bin/recorded").join(name)
+    }
+
+    fn accepted(&self) -> PathBuf {
+        self.root.path().join("accepted.json")
+    }
+
+    fn write_source(&self, name: &str, text: &str) {
+        fs::write(self.package().join(name), text).unwrap();
+        fs::write(self.root.path().join("bin/package").join(name), text).unwrap();
+    }
+
+    fn run_after_show(&self, script: &str) {
+        fs::write(self.recorded("after-show"), script).unwrap();
+    }
+
+    fn keep_one_definition(&self, name: &str) {
+        let keep = |items: &mut Value| {
+            items
+                .as_array_mut()
+                .unwrap()
+                .retain(|item| item["name"] == name);
+        };
+        edit(&self.recorded("outline.json"), |o| keep(&mut o["outline"]));
+        edit(&self.recorded("all.json"), keep);
+        edit(&self.recorded("show.json"), |show| {
+            keep(&mut show["items"]);
+            *show = show["items"][0].take();
+            show["ok"] = json!(true);
+        });
+        fs::write(
+            self.recorded("show-arguments.txt"),
+            format!("show {name}\n"),
+        )
+        .unwrap();
+    }
+
+    fn change_source(&self, name: &str, change: impl FnOnce(String) -> String) {
+        let source = fs::read_to_string(self.package().join(name)).unwrap();
+        self.write_source(name, &change(source));
+    }
+
+    fn use_windows_line_ends(&self) {
+        for entry in fs::read_dir(self.package()).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            self.change_source(&name, |source| source.replace('\n', "\r\n"));
+        }
+    }
+
+    fn caac(&self, action: &str, flag: &str, file: &Path) -> Output {
+        fixture_command(env!("CARGO_BIN_EXE_caac"))
+            .current_dir(self.root.path().join("checkout"))
+            .env("PATH", &self.path)
+            .env("CAAC_TEST_SECRET", "1")
+            .args(["code", action, "pages", flag])
+            .arg(file)
+            .output()
+            .unwrap()
+    }
+
+    fn record(&self) -> Output {
+        self.caac("record", "--out", &self.accepted())
+    }
+
+    fn check(&self) -> Output {
+        self.caac("check", "--accepted", &self.accepted())
+    }
+
+    fn accept(&self) {
+        let output = self.record();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        edit(&self.accepted(), |record| {
+            record["acceptance"] = json!({
+                "status": "accepted",
+                "owner": "Package owner",
+                "contract_sha256": record["contract_sha256"],
+            });
+        });
+    }
+
+    fn report(&self, exit: i32) -> Value {
+        let output = self.check();
+        assert_eq!(output.status.code(), Some(exit), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn assert_error(&self, output: &Output, message: &str) {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(message), "{error}");
+    }
+
+    fn assert_record_error(&self, message: &str) {
+        self.assert_error(&self.record(), message);
+        assert!(!self.accepted().exists());
+    }
+}
+
+fn change<'a>(report: &'a Value, code: &str, name: &str) -> &'a Value {
+    report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["code"] == code && change["name"] == name)
+        .unwrap_or_else(|| panic!("no {code} for {name}: {report:#}"))
+}
+
+fn report_after(variant: &str, exit: i32) -> Value {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    fixture.select(variant);
+    fixture.report(exit)
+}
+
+#[test]
+fn permitted_changes_pass() {
+    for variant in PASSING {
+        let report = report_after(variant, 0);
+        assert_eq!(report["status"], "passed", "{variant}");
+        assert_eq!(report["changes"], json!([]), "{variant}");
+    }
+}
+
+#[test]
+fn contract_changes_block() {
+    for (variant, code, name) in BLOCKING {
+        let report = report_after(variant, 1);
+        assert_eq!(report["status"], "blocked", "{variant}");
+        let change = change(&report, code, name);
+        assert_ne!(change["old"], change["new"], "{variant}");
+        assert_eq!(change["old"].is_null(), code == "contract-added");
+        assert_eq!(change["new"].is_null(), code == "contract-removed");
+        let expected = match variant {
+            "ensures-weaker" => 3,
+            "error-added" => 2,
+            _ => 1,
+        };
+        assert_eq!(
+            report["changes"].as_array().unwrap().len(),
+            expected,
+            "{variant}: {report:#}"
+        );
+    }
+}
+
+#[test]
+fn a_change_shows_the_texts_and_the_reason() {
+    let report = report_after("private-helper-weaker", 1);
+    let helper = change(&report, "contract-changed", "pages.is_tight");
+    assert!(!helper["old"].as_str().unwrap().contains("true"));
+    assert!(helper["new"].as_str().unwrap().contains("true || pages"));
+    assert!(
+        helper["reason"]
+            .as_str()
+            .unwrap()
+            .contains("pages.page_count")
+    );
+
+    let report = report_after("nested-helper-weaker", 1);
+    let reason = &change(&report, "contract-changed", "pages.row_before")["reason"];
+    assert_eq!(
+        reason,
+        "The contract uses this definition through pages.is_tight, then pages.page_count."
+    );
+
+    let report = report_after("type-function-weaker", 1);
+    let reason = &change(&report, "contract-changed", "pages.in_batch")["reason"];
+    assert!(reason.as_str().unwrap().contains("pages.Batch"));
+
+    let report = report_after("attribute-removed", 1);
+    let mix = change(&report, "contract-changed", "pages.mix");
+    assert!(mix["old"].as_str().unwrap().contains("\n@overflow(wrap)\n"));
+    assert!(mix["reason"].as_str().unwrap().contains("attributes"));
+}
+
+#[test]
+fn the_report_lists_functions_without_a_contract_and_the_limits() {
+    let report = report_after("base", 0);
+    assert_eq!(
+        report["public_functions_without_contract"],
+        json!([
+            "pages.above",
+            "pages.count.begin",
+            "pages.first_row",
+            "pages.fits",
+            "pages.max_pages",
+            "pages.mix",
+            "pages.report",
+            "pages.rules.Count.finish",
+            "pages.rules.Count.lit",
+            "pages.rules.Count.val",
+            "pages.rules.first_floor"
+        ])
+    );
+    let limits = report["limits"].to_string();
+    assert!(limits.contains("did not prove"));
+    assert!(limits.contains("run time"));
+    assert_eq!(report["experimental"], true);
+}
+
+#[test]
+fn record_writes_a_pending_contract_that_blocks() {
+    let fixture = Fixture::new("base");
+    assert_eq!(fixture.record().status.code(), Some(0));
+    let record: Value = serde_json::from_slice(&fs::read(fixture.accepted()).unwrap()).unwrap();
+    assert_eq!(record["acceptance"]["status"], "pending");
+    let report = fixture.report(1);
+    change(&report, "acceptance-pending", "acceptance");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    let again = fixture.record();
+    fixture.assert_error(&again, "already exists");
+}
+
+#[test]
+fn an_acceptance_without_an_owner_is_pending() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    edit(&fixture.accepted(), |record| {
+        record["acceptance"]["owner"] = json!(" ")
+    });
+    change(&fixture.report(1), "acceptance-pending", "acceptance");
+}
+
+#[test]
+fn a_changed_accepted_file_blocks() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    edit(&fixture.accepted(), |record| {
+        record["contract"]["definitions"][0]["used_by"] = json!("pages.other");
+    });
+    let report = fixture.report(1);
+    change(&report, "acceptance-mismatch", "acceptance.contract_sha256");
+    change(&report, "acceptance-mismatch", "contract_sha256");
+
+    edit(&fixture.accepted(), |record| {
+        record["note"] = json!("extra")
+    });
+    fixture.assert_error(&fixture.check(), "Invalid code contract file");
+}
+
+#[test]
+fn a_different_tool_or_manifest_blocks() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    fs::write(
+        fixture.recorded("version.txt"),
+        "blood 0.0.29 (#1, store vintage #2)\n",
+    )
+    .unwrap();
+    fixture.write_source(
+        "package.blood",
+        "Package {\n    name: \"pages\"\n    version: \"0.2.0\"\n}\n",
+    );
+    let report = fixture.report(1);
+    assert_eq!(
+        change(&report, "tool-changed", "tool")["new"],
+        "blood 0.0.29 (store vintage #2)"
+    );
+    change(&report, "contract-changed", "package.blood");
+}
+
+#[test]
+fn the_same_release_on_a_different_platform_passes() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let version = |line: &str| fs::write(fixture.recorded("version.txt"), line).unwrap();
+    version("blood 0.0.28 (#cfa97bf2, store vintage #b6a0044a)\n");
+    assert_eq!(fixture.report(0)["changes"], json!([]));
+    for line in [
+        "blood 0.0.29 (#43475fb3, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, store vintage #b6a0044b)",
+    ] {
+        version(line);
+        let report = fixture.report(1);
+        change(&report, "tool-changed", "tool");
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1, "{line}");
+    }
+}
+
+#[test]
+fn an_unknown_version_line_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let new = fixture.root.path().join("new.json");
+    for line in [
+        "blood unrecognized",
+        "blood 0.0.28 (store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, vintage #b6a0044a)",
+    ] {
+        fs::write(fixture.recorded("version.txt"), line).unwrap();
+        let message = "did not give a known version line";
+        fixture.assert_error(&fixture.check(), message);
+        fixture.assert_error(&fixture.caac("record", "--out", &new), message);
+    }
+}
+
+#[test]
+fn an_accepted_file_in_the_checkout_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let checkout = fixture.root.path().join("checkout");
+    let message = "outside the checkout";
+    let inside = checkout.join("accepted.json");
+    fs::copy(fixture.accepted(), &inside).unwrap();
+    symlink(fixture.root.path(), checkout.join("link")).unwrap();
+    symlink(&checkout, fixture.root.path().join("back")).unwrap();
+    for path in [
+        inside,
+        PathBuf::from("accepted.json"),
+        PathBuf::from("pages/../accepted.json"),
+        checkout.join("link/accepted.json"),
+        fixture.root.path().join("back/accepted.json"),
+    ] {
+        fixture.assert_error(&fixture.caac("check", "--accepted", &path), message);
+    }
+    for path in ["new.json", "missing/new.json", "link/new.json"] {
+        fixture.assert_error(&fixture.caac("record", "--out", path.as_ref()), message);
+    }
+    let relative = fixture.caac("check", "--accepted", "../accepted.json".as_ref());
+    assert_eq!(relative.status.code(), Some(0), "{relative:?}");
+}
+
+#[test]
+fn a_nested_repository_does_not_move_the_checkout() {
+    let fixture = Fixture::new("base");
+    fs::create_dir(fixture.package().join(".git")).unwrap();
+    let output = fixture.caac("record", "--out", "new.json".as_ref());
+    fixture.assert_error(&output, "outside the checkout");
+}
+
+#[test]
+fn incomplete_blood_output_is_an_error() {
+    let cases: [(&str, Damage, &str); 21] = [
+        ("outline.json", |o| o["skipped"] = json!(1), "skipped 1"),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(-1),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(null),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!("0"),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(false),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(0.0),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| {
+                let sig = o["outline"][0]["sig"].as_str().unwrap().to_owned();
+                o["outline"][0]["sig"] = json!(format!("{sig} requires true"));
+            },
+            "do not agree",
+        ),
+        (
+            "all.json",
+            |all| {
+                let sig = all[0]["sig"].as_str().unwrap().to_owned();
+                all[0]["sig"] = json!(format!("{sig} requires true"));
+            },
+            "do not agree",
+        ),
+        (
+            "show.json",
+            |show| {
+                let item = show["items"][0].clone();
+                show["items"].as_array_mut().unwrap().push(item);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| show["items"][0] = show["items"][1].clone(),
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| {
+                let mut item = show["items"][0].clone();
+                item["name"] = json!("pages.other");
+                show["items"].as_array_mut().unwrap().push(item);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| {
+                show["items"].as_array_mut().unwrap().remove(0);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        ("show.json", |show| show["count"] = json!(1), "did not show"),
+        (
+            "outline.json",
+            |o| {
+                o["outline"].as_array_mut().unwrap().remove(0);
+            },
+            "do not agree",
+        ),
+        (
+            "all.json",
+            |all| {
+                all.as_array_mut().unwrap().remove(0);
+            },
+            "do not agree",
+        ),
+        (
+            "all.json",
+            |all| all[0]["file"] = json!("other.blood"),
+            "unknown file",
+        ),
+        (
+            "outline.json",
+            |o| {
+                o.as_object_mut().unwrap().remove("skipped");
+            },
+            "unexpected JSON",
+        ),
+        (
+            "show.json",
+            |show| show["ok"] = json!(false),
+            "did not show",
+        ),
+        (
+            "show.json",
+            |show| {
+                show["items"].as_array_mut().unwrap().remove(0);
+            },
+            "did not show",
+        ),
+        (
+            "show.json",
+            |show| show["items"][0]["hash"] = json!("0"),
+            "content of",
+        ),
+        (
+            "check.json",
+            |check| check["ok"] = json!(false),
+            "did not pass",
+        ),
+    ];
+    for (file, damage, message) in cases {
+        let fixture = Fixture::new("base");
+        edit(&fixture.recorded(file), damage);
+        fixture.assert_record_error(message);
+    }
+    let fixture = Fixture::new("base");
+    fs::write(fixture.recorded("check-exit"), "1").unwrap();
+    fixture.assert_record_error("blood check failed");
+    fs::remove_file(fixture.recorded("check-exit")).unwrap();
+    fs::write(fixture.recorded("all.json"), "[").unwrap();
+    fixture.assert_record_error("unexpected JSON");
+}
+
+#[test]
+fn a_reply_with_one_definition_must_be_ok() {
+    let fixture = Fixture::new("base");
+    fixture.keep_one_definition("pages.mix");
+    fixture.accept();
+    fixture.report(0);
+    edit(&fixture.recorded("show.json"), |show| {
+        show["ok"] = json!(false)
+    });
+    fixture.assert_error(&fixture.check(), "did not show");
+    edit(&fixture.recorded("show.json"), |show| {
+        show.as_object_mut().unwrap().remove("ok");
+    });
+    fixture.assert_error(&fixture.check(), "unexpected JSON");
+}
+
+#[test]
+fn file_names_with_a_different_case_are_errors() {
+    for (name, message) in [
+        ("Package.lock", "almost package.lock"),
+        ("Package.blood", "almost package.blood"),
+        ("Workspace.blood", "almost workspace.blood"),
+        ("extra.BLOOD", "exact suffix .blood"),
+    ] {
+        for is_link in [false, true] {
+            let fixture = Fixture::new("base");
+            fixture.accept();
+            let path = fixture.package().join(name);
+            let _ = fs::remove_file(&path);
+            if is_link {
+                symlink("pages.blood", path).unwrap();
+            } else {
+                fs::write(path, "\n").unwrap();
+            }
+            fixture.assert_error(&fixture.check(), message);
+        }
+    }
+
+    let fixture = Fixture::new("base");
+    fs::write(fixture.package().join("pac\u{212a}age.lock"), "\n").unwrap();
+    if fixture.package().join("package.lock").exists() {
+        fixture.assert_record_error("almost package.lock");
+    }
+}
+
+#[test]
+fn a_source_change_during_the_check_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let changed = "changed while CAAC read them";
+    for (script, message) in [
+        ("echo >> pages.blood", changed),
+        ("echo 'namespace pages' > extra.blood", changed),
+        ("rm rules.blood", changed),
+        ("echo 'Lock { deps: [] }' > package.lock", changed),
+        (
+            "echo 'Lock { deps: [] }' > Package.lock",
+            "almost package.lock",
+        ),
+    ] {
+        fixture.select("base");
+        fixture.run_after_show(&format!(
+            "(cd '{}' && {script})",
+            fixture.package().display()
+        ));
+        fixture.assert_error(&fixture.check(), message);
+    }
+}
+
+#[test]
+fn an_output_directory_that_moves_into_the_checkout_is_an_error() {
+    let fixture = Fixture::new("base");
+    let root = fixture.root.path();
+    let output = root.join("output");
+    fs::create_dir(&output).unwrap();
+    fixture.run_after_show(&format!(
+        "(cd '{}' && rmdir output && ln -s checkout output)",
+        root.display()
+    ));
+    let result = fixture.caac("record", "--out", &output.join("contract.json"));
+    fixture.assert_error(&result, "outside the checkout");
+    assert!(output.is_symlink());
+    assert!(!root.join("checkout/contract.json").exists());
+}
+
+#[test]
+fn unsafe_packages_are_errors() {
+    let dependency = |source: &str| {
+        format!(
+            "Package {{\n    name: \"pages\"\n    deps: [Dep {{ name: \"other\"{source} }}]\n}}\n"
+        )
+    };
+    for (manifest, message) in [
+        (
+            dependency(", source: .Path { path: \"other\" }"),
+            "local path",
+        ),
+        (dependency(""), "workspace dependency"),
+        (dependency(", source: .Blood"), "blood pkg lock"),
+    ] {
+        let fixture = Fixture::new("base");
+        fixture.write_source("package.blood", &manifest);
+        fixture.assert_record_error(message);
+    }
+
+    let fixture = Fixture::new("base");
+    fixture.write_source("workspace.blood", "Workspace { members: [\".\"] }\n");
+    fixture.assert_record_error("not a Blood workspace");
+
+    let fixture = Fixture::new("base");
+    symlink("pages.blood", fixture.package().join("link.blood")).unwrap();
+    fixture.assert_record_error("symbolic link");
+
+    let fixture = Fixture::new("base");
+    fs::remove_file(fixture.package().join("package.blood")).unwrap();
+    fixture.assert_record_error("does not contain package.blood");
+}
+
+#[test]
+fn code_after_a_carriage_return_is_an_error() {
+    let accepted = Fixture::new("base");
+    accepted.accept();
+    for code in [
+        "priv fn check(x: u64) -> bool {\n    // note\r    secret(x)\n}\npub fn f(x: u64) -> u64 requires check(x) { x }",
+        "@inline\n// note\r@overflow(wrap)\npub fn sum(a: u64, b: u64) -> u64 { a + b }",
+        "type Valid = u64 where // note\rsecret(self)",
+        "const LEAST: u64 = // note\rsecret()",
+        "impl std.Eq for Tag { fn eq(a: Tag, b: Tag) -> bool { // note\r secret(a, b)\n} }",
+    ] {
+        let fixture = Fixture::new("base");
+        fixture.change_source("pages.blood", |source| format!("{source}\n{code}\n"));
+        let message = "pages.blood: The file has a carriage return without a line feed";
+        fixture.assert_record_error(message);
+        fs::copy(accepted.accepted(), fixture.accepted()).unwrap();
+        fixture.assert_error(&fixture.check(), message);
+    }
+    let fixture = Fixture::new("base");
+    fixture.change_source("pages.blood", |source| format!("{source}\u{b}\n"));
+    fixture.assert_record_error("pages.blood: The file has a vertical tab");
+}
+
+#[test]
+fn windows_line_ends_do_not_change_the_result() {
+    let fixture = Fixture::new("base");
+    fixture.use_windows_line_ends();
+    fixture.accept();
+    fixture.report(0);
+    fixture.select("private-helper-weaker");
+    fixture.use_windows_line_ends();
+    let report = fixture.report(1);
+    change(&report, "contract-changed", "pages.is_tight");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_locked_dependency_is_not_part_of_the_package() {
+    let fixture = Fixture::new("base");
+    fixture.write_source(
+        "package.blood",
+        "Package {\n    name: \"pages\"\n    deps: [Dep { name: \"other\", source: .Blood }]\n}\n",
+    );
+    fixture.write_source("package.lock", "Lock { deps: [] }\n");
+    edit(&fixture.recorded("all.json"), |all| {
+        all.as_array_mut().unwrap().push(json!({
+            "name": "other.f", "kind": "fn", "file": "@HOME@/.cache/other.blood",
+            "sig": "pub fn other.f() -> u64",
+        }));
+    });
+    fixture.accept();
+    fixture.report(0);
+
+    fixture.run_after_show("echo 'Lock { deps: [1] }' > package.lock");
+    fixture.assert_error(&fixture.check(), "Blood changed package.lock");
+
+    fs::remove_file(fixture.recorded("after-show")).unwrap();
+    fixture.write_source("package.lock", "Lock { deps: [ ] }\n");
+    change(&fixture.report(1), "contract-changed", "package.lock");
+}
+
+#[test]
+fn a_new_lock_file_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.run_after_show("echo 'Lock { deps: [] }' > package.lock");
+    fixture.assert_record_error("Blood changed package.lock");
+}
+
+#[test]
+fn blood_must_be_outside_the_checkout() {
+    let mut fixture = Fixture::new("base");
+    let tool = fixture.root.path().join("checkout/tool");
+    fs::create_dir(&tool).unwrap();
+    fixture.path = std::env::join_paths([tool.as_path(), "/usr/bin".as_ref()]).unwrap();
+    fixture.assert_record_error("Install Blood");
+    symlink(fixtures().join("blood"), tool.join("blood")).unwrap();
+    fixture.assert_record_error("outside the checkout");
+}
+
+#[test]
+fn a_check_does_not_change_the_checkout() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    fixture.report(0);
+    let names = |path: &Path| {
+        let mut names = fs::read_dir(path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        names(&fixture.package()),
+        names(&fixtures().join("base/package"))
+    );
+    assert_eq!(
+        names(&fixture.root.path().join("checkout")),
+        [".git", "pages"]
+    );
+}
+
+#[test]
+fn help_marks_the_commands_as_experimental() {
+    for arguments in [
+        &["code", "--help"][..],
+        &["code", "record", "--help"],
+        &["code", "check", "--help"],
+        &["--help"],
+    ] {
+        let output = fixture_command(env!("CARGO_BIN_EXE_caac"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let help = String::from_utf8(output.stdout).unwrap().to_lowercase();
+        assert!(help.contains("experimental"), "{help}");
+    }
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_separates_an_is_pattern_from_a_line_break() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let fixture = Fixture::real("base", &blood);
+    fixture.change_source("pages.blood", |source| {
+        format!(
+            "{source}
+pub fn empty(x: Option<u64>) -> bool requires x is .None {{ true }}
+pub fn full(x: Option<u64>) -> bool requires x is .Some(_) {{ true }}
+pub enum Color {{ Red, Blue }}
+pub struct Paint {{ Red: Color }}
+priv fn mixes<T>(a: u64, b: T, c: Color = .Blue) -> bool {{ true }}
+pub fn paint(x: u64, is: Paint) -> bool requires mixes(x, is .Red) {{ true }}
+"
+        )
+    });
+    fixture.accept();
+    fixture.change_source("pages.blood", |source| {
+        source
+            .replace("x is .None { true }", "x is .None { x is .None }")
+            .replace("x is .Some(_) { true }", "x is .Some(_) { x is .Some(_) }")
+    });
+    assert_eq!(fixture.report(0)["changes"], json!([]));
+    fixture.change_source("pages.blood", |source| {
+        source
+            .replace("    value + 1\n", "    value + 2\n")
+            .replace("is .Red)", "is\n .Red)")
+    });
+    let report = fixture.report(1);
+    change(&report, "contract-changed", "pages.shift");
+    change(&report, "contract-changed", "pages.paint");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_gives_the_recorded_reports() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let windows = Fixture::real("base", &blood);
+    windows.use_windows_line_ends();
+    windows.accept();
+    windows.report(0);
+    windows.select("private-helper-weaker");
+    windows.use_windows_line_ends();
+    let report = windows.report(1);
+    change(&report, "contract-changed", "pages.is_tight");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+
+    let accepted = Fixture::real("base", &blood);
+    accepted.accept();
+    let variants = PASSING
+        .into_iter()
+        .chain(BLOCKING.map(|(variant, _, _)| variant))
+        .collect::<Vec<_>>();
+    thread::scope(|scope| {
+        for variants in variants.chunks(variants.len().div_ceil(4)) {
+            let (accepted, blood) = (&accepted, &blood);
+            scope.spawn(move || {
+                for variant in variants {
+                    let fixture = Fixture::real(variant, blood);
+                    fs::copy(accepted.accepted(), fixture.accepted()).unwrap();
+                    let exit = i32::from(!PASSING.contains(variant));
+                    assert_eq!(
+                        fixture.report(exit),
+                        report_after(variant, exit),
+                        "{variant}"
+                    );
+                }
+            });
+        }
+    });
+}

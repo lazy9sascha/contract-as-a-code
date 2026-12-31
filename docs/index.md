@@ -44,6 +44,7 @@ To use `caac` in your own project, [install the CLI from source](quickstart.md#i
 | `caac gate check` | Check syntax and binding, semantic review by someone other than the author, current evidence, and owner acceptance separately. |
 | `caac admit exec` | Check owner-approved paths and scope. Record admission under the journal lock before launching the trusted command. Record child failure or signal as uncertain and block retry until reconciliation. |
 | `caac map` | Render one contract to offline HTML, Markdown, or JSON. |
+| `caac code` | Experimental. Compare the contract in Blood code with the contract that the owner accepted. [Code contract guide](code-contract.md) |
 | `caac impact` | Find evidence bindings affected by a Git change. [Contract impact guide](impact.md) |
 | `caac mcp` | Use five read-only tools. The tools are `caac_lint`, `caac_evidence_check`, `caac_gate_check`, `caac_admit_check`, and [`caac_impact`](impact.md). |
 

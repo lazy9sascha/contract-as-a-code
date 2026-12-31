@@ -1,3 +1,4 @@
+mod code_contract;
 mod demo;
 mod feature_map;
 mod impact;
@@ -22,7 +23,9 @@ Core:
   admit     Check policy bounds, enter the recovery journal, or run an admitted command
   map       Render a self-contained HTML, Markdown, or JSON feature map
   impact    Show which evidence bindings a Git change affects
-  mcp       Serve read-only CAAC verification tools over stdio MCP";
+  mcp       Serve read-only CAAC verification tools over stdio MCP
+
+Experimental: 'caac code' records and checks the contract in Blood code.";
 
 const HELP_ALL_HINT: &str =
     "Run 'caac --help-all' to list authoring, collection, and legacy commands.";
@@ -97,6 +100,7 @@ where
         "evidence" => run_execution_evidence(rest),
         "gate" => run_acceptance_gate(rest),
         "init" => init::run(rest),
+        "code" => code_contract::run(rest),
         "impact" => impact::run(rest),
         "map" => feature_map::run(rest),
         "admit" => run_admission(rest),
