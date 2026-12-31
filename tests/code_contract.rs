@@ -14,8 +14,54 @@ use std::{
 mod commands;
 use commands::fixture_command;
 
-const PASSING: [&str; 4] = ["base", "body", "spaces", "private-helper-added"];
-const BLOCKING: [(&str, &str, &str); 22] = [
+const PASSING: [&str; 5] = [
+    "base",
+    "body",
+    "spaces",
+    "private-helper-added",
+    "comment-names",
+];
+const BLOCKING: [(&str, &str, &str); 30] = [
+    (
+        "default-private-weaker",
+        "contract-changed",
+        "pages.min_pages",
+    ),
+    (
+        "default-public-weaker",
+        "contract-changed",
+        "pages.max_pages",
+    ),
+    (
+        "default-method-weaker",
+        "contract-changed",
+        "pages.take_floor",
+    ),
+    (
+        "default-test-file-weaker",
+        "contract-changed",
+        "pages.known_floor",
+    ),
+    (
+        "default-namespace-weaker",
+        "contract-changed",
+        "pages.rules.first_floor",
+    ),
+    (
+        "default-without-space-weaker",
+        "contract-changed",
+        "pages.no_rows",
+    ),
+    (
+        "default-interpolator-weaker",
+        "contract-changed",
+        "pages.rules.Count.finish",
+    ),
+    (
+        "default-function-replaced",
+        "contract-changed",
+        "pages.known_floor",
+    ),
     ("ensures-weaker", "contract-changed", "pages.page_count"),
     ("requires-removed", "contract-changed", "pages.page_count"),
     ("where-wider", "contract-changed", "pages.Rows"),
@@ -270,7 +316,18 @@ fn the_report_lists_functions_without_a_contract_and_the_limits() {
     let report = report_after("base", 0);
     assert_eq!(
         report["public_functions_without_contract"],
-        json!(["pages.first_row", "pages.fits", "pages.mix", "pages.report"])
+        json!([
+            "pages.count.begin",
+            "pages.first_row",
+            "pages.fits",
+            "pages.max_pages",
+            "pages.mix",
+            "pages.report",
+            "pages.rules.Count.finish",
+            "pages.rules.Count.lit",
+            "pages.rules.Count.val",
+            "pages.rules.first_floor"
+        ])
     );
     let limits = report["limits"].to_string();
     assert!(limits.contains("did not prove"));

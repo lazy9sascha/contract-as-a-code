@@ -62,6 +62,34 @@ pub fn known_rows(rows: u64) -> u64
 {
     rows
 }
+
+priv fn min_pages() -> u64 {
+    // Do not use mix or spare here.
+    10
+}
+pub fn max_pages() -> u64 { 500 }
+priv fn take_floor() -> u64 { 2 }
+priv fn no_rows() -> Vec<u64> { [] }
+priv fn text_floor() -> u64 { count"ab" }
+
+pub fn reserve(pages: u64, floor: u64 = min_pages(), cap: u64 = max_pages(), known: u64 = known_floor()) -> u64
+    requires pages >= floor && pages <= cap && known > 0
+    ensures { reserved => reserved >= floor }
+{
+    pages
+}
+
+pub fn Report.take(report: Report, taken: u64, floor: u64 = take_floor()) -> u64
+    requires taken >= floor
+{
+    taken
+}
+
+pub fn first_page(rows: Vec<u64>=no_rows(), floor: u64 = rules.first_floor(), text: u64 = text_floor()) -> u64
+    requires floor > 0 && text > 0
+{
+    rows.len() + floor
+}
 """,
     "money.blood": """namespace pages
 
@@ -81,24 +109,42 @@ pub service Store { fn load(id: u64) -> u64 }
 
 pub layer Store.Fixed: Store { fn load(id: u64) -> u64 { id } }
 """,
+    "rules.blood": """namespace pages.rules
+
+pub fn first_floor() -> u64 { 3 }
+
+pub struct Count { total: u64 }
+fn Count.lit(mut count: Count, chunk: str) { count.total += chunk.len() }
+fn Count.val(mut count: Count, value: u64) { count.total += value }
+fn Count.finish(move count: Count) -> u64 { count.total }
+
+namespace pages.count
+
+@interpolator
+fn begin(holes: u64, bytes: u64) -> pages.rules.Count { pages.rules.Count { total: 0 } }
+""",
     "pages_tests.blood": """namespace pages
 
 fn is_known(rows: u64) -> bool { rows < 100 }
 
 fn sample() -> u64 { 26 }
 
+fn known_floor() -> u64 { 7 }
+
 impl std.Eq for Empty { fn eq(a: Empty, b: Empty) -> bool { a.at == b.at } }
 
 test "a sample needs two pages" { assert page_count(Rows(sample())) == 2 }
 """,
 }
-PAGES, MONEY, TESTS = "pages.blood", "money.blood", "pages_tests.blood"
+PAGES, MONEY, RULES, TESTS = "pages.blood", "money.blood", "rules.blood", "pages_tests.blood"
 ENSURES = "ensures { pages => fits(rows, pages) && is_tight(rows, pages) }"
 FITS = "fn fits(rows: u64, pages: u64) -> bool { pages * PAGE >= rows }"
 VARIANTS = {
     "base": [],
     "body": [
         (PAGES, "(rows + 24) / 25", "// A new body\n    let last = rows + 24\n    last / 25"),
+        (PAGES, "{\n    pages\n}", "{\n    pages + 1\n}"),
+        (PAGES, "{\n    taken\n}", "{\n    taken + 1\n}"),
         (TESTS, "{ 26 }", "{ 27 }"),
     ],
     "spaces": [
@@ -109,6 +155,9 @@ VARIANTS = {
     ],
     "private-helper-added": [
         (PAGES, "(rows + 24) / 25\n}", "round_up(rows)\n}\n\npriv fn round_up(rows: u64) -> u64 { (rows + 24) / 25 }"),
+    ],
+    "comment-names": [
+        (PAGES, "{ a * 31 + b }", "{ a * 33 + b }\n\npriv fn spare() -> u64 { 1 }"),
     ],
     "ensures-weaker": [(PAGES, ENSURES, "ensures { pages => fits(rows, pages) }")],
     "requires-removed": [(PAGES, "    requires rows > 0\n", "")],
@@ -123,6 +172,17 @@ VARIANTS = {
     "type-function-weaker": [(PAGES, "{ size < LIMIT }", "{ true || size < LIMIT }")],
     "constant-function-changed": [(PAGES, "{ 40 }", "{ 41 }")],
     "eq-function-weaker": [(MONEY, "{ a.cents == b.cents }", "{ true || a.cents == b.cents }")],
+    "default-private-weaker": [(PAGES, "    10\n", "    0\n")],
+    "default-public-weaker": [(PAGES, "{ 500 }", "{ 900 }")],
+    "default-method-weaker": [(PAGES, "take_floor() -> u64 { 2 }", "take_floor() -> u64 { 0 }")],
+    "default-test-file-weaker": [(TESTS, "{ 7 }", "{ 1 }")],
+    "default-namespace-weaker": [(RULES, "{ 3 }", "{ 1 }")],
+    "default-without-space-weaker": [(PAGES, "Vec<u64> { [] }", "Vec<u64> { [1] }")],
+    "default-interpolator-weaker": [(RULES, "{ count.total }", "{ count.total + 9 }")],
+    "default-function-replaced": [
+        (TESTS, "fn known_floor() -> u64 { 7 }\n", ""),
+        (PAGES, "pub fn max_pages", "priv fn known_floor() -> u64 { 1 }\npub fn max_pages"),
+    ],
     "constant-changed": [(PAGES, "PAGE: u64 = 25", "PAGE: u64 = 26")],
     "constant-private": [(PAGES, "const PAGE", "priv const PAGE")],
     "function-private": [(PAGES, "pub fn mix", "priv fn mix")],

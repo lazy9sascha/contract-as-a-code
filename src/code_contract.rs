@@ -485,6 +485,8 @@ mod blood {
         "..", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "${", "$$", "::", "//",
     ];
 
+    const INTERPOLATOR_CALLS: [&str; 4] = ["begin", "lit", "val", "finish"];
+
     #[derive(Clone, Copy, PartialEq, Debug)]
     enum Kind {
         Word,
@@ -497,7 +499,6 @@ mod blood {
     struct Token<'a> {
         kind: Kind,
         text: &'a str,
-        start: usize,
         spaced: bool,
     }
 
@@ -524,7 +525,7 @@ mod blood {
         character == '_' || character.is_alphanumeric()
     }
 
-    fn quoted_end(source: &str, start: usize) -> Result<usize, String> {
+    fn quoted_end(source: &str, start: usize, interpolates: bool) -> Result<usize, String> {
         let unterminated = || "A Blood string does not end".to_string();
         let quote = if source[start..].starts_with("\"\"\"") {
             "\"\"\""
@@ -541,9 +542,9 @@ mod blood {
             if next == '\\' {
                 let escaped = rest.chars().nth(1).ok_or_else(unterminated)?;
                 position += 1 + escaped.len_utf8();
-            } else if rest.starts_with("$$") {
+            } else if interpolates && rest.starts_with("$$") {
                 position += 2;
-            } else if quote != "'" && rest.starts_with("${") {
+            } else if interpolates && rest.starts_with("${") {
                 position = interpolation_end(source, position + 2)?;
             } else {
                 position += next.len_utf8();
@@ -586,14 +587,16 @@ mod blood {
                     start + trimmed.find('\n').unwrap_or(trimmed.len()),
                 )
             } else if first == '"' || first == '\'' {
-                (Kind::Text, quoted_end(self.source, start)?)
+                (Kind::Text, quoted_end(self.source, start, first == '"')?)
             } else if is_word_character(first) {
                 let length = trimmed
                     .find(|character| !is_word_character(character))
                     .unwrap_or(trimmed.len());
                 let (word, after) = trimmed.split_at(length);
                 let hashes = after.len() - after.trim_start_matches('#').len();
-                if word.ends_with('r') && word.len() <= 2 && after[hashes..].starts_with('"') {
+                if matches!(word, "b" | "c") && after.starts_with('"') {
+                    (Kind::Text, quoted_end(self.source, start + length, false)?)
+                } else if word == "r" && after[hashes..].starts_with('"') {
                     let close = format!("\"{}", "#".repeat(hashes));
                     let body = start + length + hashes + 1;
                     let end = self.source[body..]
@@ -615,7 +618,6 @@ mod blood {
             Ok(Some(Token {
                 kind,
                 text: &self.source[start..end],
-                start,
                 spaced,
             }))
         }
@@ -669,11 +671,10 @@ mod blood {
         Ok(left == right || canonical(left)? == canonical(right)?)
     }
 
-    fn clause(signature: &str) -> Result<Option<&str>, String> {
+    fn has_clause(signature: &str) -> Result<bool, String> {
         Ok(tokens(signature)?
             .iter()
-            .find(|token| token.is_word("requires") || token.is_word("ensures"))
-            .map(|token| &signature[token.start..]))
+            .any(|token| token.is_word("requires") || token.is_word("ensures")))
     }
 
     fn attributes(text: &str) -> Result<Vec<String>, String> {
@@ -719,10 +720,55 @@ mod blood {
         Err("Blood returned a function without a declaration".into())
     }
 
-    fn words(text: &str) -> BTreeSet<&str> {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
         text.split(|character| !is_word_character(character))
             .filter(|word| !word.is_empty())
-            .collect()
+    }
+
+    fn names<'a>(tokens: &[Token<'a>]) -> BTreeSet<&'a str> {
+        let mut names = BTreeSet::new();
+        let mut follows_word = false;
+        for token in tokens.iter().filter(|token| token.kind != Kind::Comment) {
+            names.extend(words(token.text));
+            if token.kind == Kind::Text
+                && (token.text.contains("${") || (follows_word && !token.spaced))
+            {
+                names.extend(INTERPOLATOR_CALLS);
+            }
+            follows_word = token.kind == Kind::Word;
+        }
+        names
+    }
+
+    fn definition_names(text: &str) -> BTreeSet<&str> {
+        tokens(text).map_or_else(
+            |_| words(text).chain(INTERPOLATOR_CALLS).collect(),
+            |tokens| names(&tokens),
+        )
+    }
+
+    fn expression_names(signature: &str) -> Result<BTreeSet<&str>, String> {
+        let tokens = tokens(signature)?;
+        let expressions = tokens
+            .iter()
+            .position(|token| {
+                token.is_word("requires")
+                    || token.is_word("ensures")
+                    || (token.kind == Kind::Symbol && token.text.contains('='))
+            })
+            .map_or(&[][..], |start| &tokens[start..]);
+        let unlabelled = expressions
+            .iter()
+            .enumerate()
+            .filter(|(index, token)| {
+                token.kind != Kind::Word
+                    || !expressions
+                        .get(index + 1)
+                        .is_some_and(|next| next.is_symbol(":"))
+            })
+            .map(|(_, token)| *token)
+            .collect::<Vec<_>>();
+        Ok(names(&unlabelled))
     }
 
     fn last_name(name: &str) -> &str {
@@ -1182,23 +1228,21 @@ mod blood {
                 if definition.visibility.is_some() || definition.kind == "impl" {
                     locks.insert(name.clone(), (Lock::Definition, None));
                     if definition.kind != "layer" {
-                        queue.push_back((name.as_str(), definition.text.as_str(), true));
+                        queue.push_back((name.as_str(), definition_names(&definition.text), true));
                     }
                 }
             } else if definition.visibility.as_deref() == Some("pub") {
                 locks.insert(name.clone(), (Lock::Signature, None));
-                queue.push_back((name, &definition.signature, false));
-                if let Some(clause) =
-                    clause(&definition.signature).map_err(|error| format!("{name}: {error}"))?
-                {
-                    queue.push_back((name, clause, true));
-                }
+                queue.push_back((name, words(&definition.signature).collect(), false));
+                let names = expression_names(&definition.signature)
+                    .map_err(|error| format!("{name}: {error}"))?;
+                queue.push_back((name, names, true));
             }
         }
-        while let Some((user, text, follows_functions)) = queue.pop_front() {
-            for name in words(text)
+        while let Some((user, names, follows_functions)) = queue.pop_front() {
+            for name in names
                 .into_iter()
-                .filter_map(|word| by_last_name.get(word))
+                .filter_map(|name| by_last_name.get(name))
                 .flatten()
             {
                 let definition = &found[*name];
@@ -1214,7 +1258,7 @@ mod blood {
                     (Lock::Definition, Some(user.to_owned())),
                 );
                 if definition.kind != "layer" {
-                    queue.push_back((name, &definition.text, true));
+                    queue.push_back((name, definition_names(&definition.text), true));
                 }
             }
         }
@@ -1286,7 +1330,7 @@ mod blood {
             let is_function = found.kind == "fn";
             if is_function
                 && found.visibility.as_deref() == Some("pub")
-                && clause(&found.signature)?.is_none()
+                && !has_clause(&found.signature)?
             {
                 package.without_contract.push(name.clone());
             }
@@ -1355,6 +1399,66 @@ mod blood {
             ] {
                 assert!(!same_signature(left, right).unwrap(), "{left}");
             }
+        }
+
+        #[test]
+        fn expressions_start_at_the_first_default_value() {
+            let names = |signature| expression_names(signature).unwrap();
+            assert!(names("pub fn p.f(g: u64) -> u64").is_empty());
+            for signature in [
+                "pub fn p.f(a: u64, b: u64 = g()) -> u64",
+                "pub fn p.f(a: Vec<u64>=g()) -> u64",
+                "pub fn p.f(a: Map<u64, Vec<u64>>=g()) -> u64",
+                "pub fn p.f(a: O = O { n: g() }) -> u64",
+                "pub fn p.f(a: u64 = two<u64, u64>(1, q.g()), c: u64) -> u64",
+                "pub fn p.f(a: u64 = 1, c: str = \"x, )\", d: u64 = g()) -> u64",
+            ] {
+                assert!(names(signature).contains("g"), "{signature}");
+                assert!(!names(signature).contains("f"), "{signature}");
+            }
+            assert!(!names("pub fn p.f(a: u64 = 1, g: u64) -> u64").contains("g"));
+            assert!(names("fn p.f(a: u64) -> u64 requires f(a) > 0").contains("f"));
+        }
+
+        #[test]
+        fn names_do_not_come_from_comments() {
+            for literal in [
+                "\"a // \"",
+                "\"a\n// \"",
+                "\"5$\"",
+                "\"$${ a\"",
+                "\"${s(\"}\")} x\"",
+                "\"${s(\"a ${s(\"b\")}\")} x\"",
+                "b\"${ a\"",
+                "b\"a\\\"${\"",
+                "r\"${ a\\\"",
+                "r#\"a \"// b\"#",
+                "\"\"\"\n // \"a\\\"\"\"\n\"\"\"",
+                "'\"'",
+                "'\\''",
+            ] {
+                let text = format!("fn f() {{ {literal} // g(\"\n h() }}");
+                let names = definition_names(&text);
+                assert!(names.contains("h") && !names.contains("g"), "{text}");
+            }
+        }
+
+        #[test]
+        fn names_include_the_calls_of_an_interpolator() {
+            for text in ["fn f() { p.tag\"a\" }", "fn f() { \"${tag\"a\"}\" }"] {
+                assert!(
+                    INTERPOLATOR_CALLS
+                        .iter()
+                        .all(|call| definition_names(text).contains(call))
+                );
+            }
+            assert!(!definition_names("fn f() { \"a\" }").contains("begin"));
+        }
+
+        #[test]
+        fn unreadable_definitions_give_each_name() {
+            let names = definition_names("fn f() { \" // g()");
+            assert!(names.contains("g") && names.contains("begin"));
         }
 
         #[test]

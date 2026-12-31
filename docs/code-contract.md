@@ -52,10 +52,10 @@ pub fn page_count(rows: Rows) -> u64
 
 | Feature | Behavior |
 | --- | --- |
-| Public functions | Lock the signature and the attributes. The signature contains requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, but differences in strings do. |
+| Public functions | Lock the signature and the attributes. The signature contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, but differences in strings do. |
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
-| Helper functions | Lock the complete definition of each function that a contract clause, a type, a constant, a trait or an impl can call. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. |
-| Private functions | Do not lock a private function if no locked definition uses its name. A new private function with a name that a contract uses blocks. |
+| Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC does not read names from comments. |
+| Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. |
 | Package files and tool | Lock the bytes of package.blood and package.lock, and the complete version line of Blood. |
 | Report | Show the old text, the new text and the reason for each change. List each public function without requires and ensures. This list does not block. |
 | Private copy | Copy only the .blood files and package.lock to a temporary directory. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
@@ -107,6 +107,8 @@ CAAC stops with exit 2 in these cases:
 - CAAC does not prove that a function body obeys the contract. Blood checks requires and ensures when the program runs, also in a release build. An incorrect body can pass for some inputs.
 - A dependency makes network access necessary, because HOME is empty. CAAC does not isolate the network or the file system from Blood. Use a blood command that you trust.
 - CAAC does not check who wrote the name of the owner. The accepted file is not signed.
+- CAAC does not find a hard link. The accepted file can be a hard link to a file in the checkout. The agent can then change the accepted contract.
+- CAAC checks a workspace member without dependencies alone. It does not read workspace.blood or the other members. A member that uses a different member gives exit 2.
 - A different Blood version or build can block a check. Record the contract again and examine it.
 - CAAC reads only Blood code.
 
