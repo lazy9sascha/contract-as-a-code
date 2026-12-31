@@ -2,7 +2,7 @@
   "title": "Code contract (experimental)",
   "status": "experimental",
   "format": "caac-code-contract-v1",
-  "description": "The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check still passes. A Markdown contract and a test are not necessary.",
+  "description": "The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check can pass. In some functions, the body is a part of the contract. The feature table shows these functions. A Markdown contract and a test are not necessary.",
   "warning": "This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64 and Linux arm64. Blood is pre-alpha software.",
   "commands": [
     {
@@ -48,7 +48,7 @@
     },
     {
       "feature": "Borrowed parameters",
-      "behavior": "If a result can keep a view and has no from clause, Blood finds the borrowed parameters in the body. CAAC then locks the complete function and the functions that its body uses. This applies to str, view, a slice such as [u8], and each type that contains a view or that CAAC does not know as owned. It also applies to one parameter, because a body can return a constant text or the parameter. A from clause such as from { a } keeps the signature lock. Use from {} for a result that borrows nothing. If a mut parameter can keep a view, CAAC always locks the complete function. A from clause does not include this parameter. Blood also finds in the body which parts of a mut parameter change. CAAC does not lock this."
+      "behavior": "If a result can keep a view and has no from clause, Blood finds the borrowed parameters in the body. CAAC then locks the complete function and the functions that its body uses. This applies to str, view, a slice such as [u8], and each type that contains a view or that CAAC does not know as owned. It also applies to one parameter, because a body can return a constant text or the parameter. A from clause such as from { a } keeps the signature lock. Use from {} for a result that borrows nothing. If a mut parameter can keep a view, CAAC locks the complete function, also when the signature has a from clause. Blood also finds in the body which parts of a mut parameter change. CAAC does not lock this."
     },
     {
       "feature": "Other definitions",
