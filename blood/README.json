@@ -31,7 +31,9 @@
   "limits": [
     "The Rust program is the reference.",
     "The program works only on systems with POSIX paths. Linux is not tested.",
-    "The program has no help command. Some error messages are different.",
+    "The program has no help command. The order of the arguments is fixed.",
+    "Some error messages are different.",
+    "If TMPDIR is empty, the program uses /tmp. The Rust program can refuse.",
     "The program refuses a definition without a name from the blood command. The Rust program accepts it.",
     "An interrupt or a failed contract can leave the private copy of the sources."
   ]

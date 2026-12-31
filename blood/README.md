@@ -61,6 +61,8 @@ On 2027-01-01, with Blood 0.0.28 on macOS arm64, `agree.sh` made 120 comparisons
 - The [limits of caac code](../docs/code-contract.md#limits) apply.
 - The Rust program is the reference. If the two programs disagree, use the result of the Rust program and report the difference.
 - The program works only on systems with POSIX paths. Linux is not tested.
-- The program has no help command. Some error messages are different from the Rust program.
+- The program has no help command. Write the arguments in the order that this guide shows. Do not write `--out=FILE`.
+- Some error messages are different from the Rust program.
+- If TMPDIR is empty, this program uses `/tmp`. The Rust program can refuse.
 - If the `blood` command gives a definition without a name, this program refuses it. The Rust program accepts it.
 - An interrupt or a failed contract in the program can leave the private copy of the sources in the temporary directory.
