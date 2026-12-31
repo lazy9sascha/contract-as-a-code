@@ -442,6 +442,33 @@ fn mcp_reads_a_python_receipt_through_evidence_gate_and_admission_tools() {
 }
 
 #[test]
+fn mcp_gate_and_admission_tools_block_an_unprotected_command_receipt() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::with_protection(temporary.path(), json!({}));
+    let run = temporary.path().join("run");
+    let output = fixture.evidence("run", &run);
+    assert!(output.status.success(), "{output:?}");
+    let manifest = temporary.path().join("approval.json");
+    let request = temporary.path().join("request.json");
+    fixture.write_authority(&run, &manifest, &request);
+    let mut session = Session::open_in(&fixture.root);
+    let gate = session.call(
+        "caac_gate_check",
+        json!({"manifest":manifest,"evidence_run":run}),
+    );
+    assert_eq!(payload(&gate)["overall"], "blocked");
+    assert_eq!(
+        payload(&gate)["execution_evidence"]["diagnostics"][0]["code"],
+        "unproven-selection"
+    );
+    let admit = session.call(
+        "caac_admit_check",
+        json!({"request":request,"manifest":manifest,"evidence_run":run}),
+    );
+    assert_eq!(payload(&admit)["code"], "basis-not-accepted");
+}
+
+#[test]
 fn evidence_tools_reject_mismatched_receipt_without_a_negative_control() {
     let temporary = tempfile::tempdir().unwrap();
     let fixture = command_basis::Fixture::new(temporary.path());

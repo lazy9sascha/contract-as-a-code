@@ -55,6 +55,8 @@ In JSON, read `evidence[]` for a selected binding and `gates[].execution` for a 
 | `current-pass` | At least one selected record shows a passing run on the current revision. All selected gates for the clause pass. |
 | `unverified` | The selected checks contain no execution result for the clause. |
 
+An evidence pair and a gate pair can differ for one command receipt. This occurs when its binding has no [field that shows which test ran](execution-evidence.md#prove-that-a-command-ran-a-test). The evidence pair keeps `current-pass`. The gate pair is `blocked` with `unproven-selection`. A clause that selects both is `blocked`.
+
 The summary counts a clause once. Blocked takes precedence over stale, then current pass. Each clause shows the number of verified cases over the number of declared cases. A case counts once when its selected checks show a current pass with no stale or blocked result. Cases with no selected checks remain outside the verification scope. The map lists open decisions separately.
 
 All formats report `receipt-only` as the verification mode. A separate replay does not change what the map checks.

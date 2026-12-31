@@ -9,6 +9,9 @@ use std::{
 mod batch_basis;
 use batch_basis::{CONTRACT, digest, fixture_command, start};
 
+#[path = "support/command_basis.rs"]
+mod command_basis;
+
 const ACTION: &str = "continue-189";
 
 fn caac() -> Command {
@@ -198,6 +201,42 @@ fn admission_checks_the_real_basis_target_scope_and_recovery_state() {
     record(direct, "admitted");
     record(direct, "completed");
     blocked(&request, "already-completed");
+}
+
+#[test]
+fn unprotected_command_receipt_is_not_an_accepted_basis() {
+    let temporary = tempfile::tempdir().unwrap();
+    let fixture = command_basis::Fixture::with_protection(temporary.path(), json!({}));
+    let out = temporary.path().join("run");
+    let run = fixture.evidence("run", &out);
+    assert!(run.status.success(), "{run:?}");
+    let manifest = temporary.path().join("acceptance.json");
+    let request_path = temporary.path().join("request.json");
+    let journal = temporary.path().join("journal.json");
+    let effect = temporary.path().join("effect");
+    fixture.write_authority(&out, &manifest, &request_path);
+    for action in ["check", "enter", "exec"] {
+        let mut command = caac();
+        command
+            .args(admit_args(action, &request_path, &manifest, &out))
+            .arg("--root")
+            .arg(&fixture.root)
+            .arg("--journal")
+            .arg(&journal);
+        if action == "exec" {
+            command
+                .args(["--", "sh", "-c", r#"printf applied > "$1""#, "effect"])
+                .arg(&effect);
+        }
+        expect(
+            command.output().unwrap(),
+            1,
+            "blocked",
+            Some("basis-not-accepted"),
+        );
+    }
+    assert!(!effect.exists());
+    assert!(!journal.exists());
 }
 
 #[test]
