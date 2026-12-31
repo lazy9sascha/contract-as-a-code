@@ -1,0 +1,38 @@
+{
+  "title": "CAAC in Blood",
+  "status": "experimental",
+  "language": "blood",
+  "reference": "src/code_contract.rs",
+  "format": "caac-code-contract-v1",
+  "commands": [
+    { "use": "record DIR --out FILE", "exit": { "0": "recorded", "2": "error" } },
+    { "use": "check DIR --accepted FILE", "exit": { "0": "passed", "1": "blocked", "2": "error" } }
+  ],
+  "feature_map": [
+    { "feature": "Accepted file", "behavior": "Use the same format as the Rust program." },
+    { "feature": "Report", "behavior": "Give the same JSON fields, codes and exit codes as the Rust program." },
+    { "feature": "Own contracts", "behavior": "Write requires and ensures in the source of the program." },
+    { "feature": "Comparison", "behavior": "Run agree.sh to compare the two programs." }
+  ],
+  "workflow": [
+    "Run the Rust program and the Blood program on the same package.",
+    "Compare the records and the reports.",
+    "Show each difference and exit 1, or exit 0 if there is no difference."
+  ],
+  "evidence": {
+    "date": "2027-01-01",
+    "blood": "0.0.28",
+    "platform": "macOS arm64",
+    "agree_comparisons": 114,
+    "agree_differences": 0,
+    "official_packages_same_record": 57,
+    "official_packages_refused_by_both": 34
+  },
+  "limits": [
+    "The Rust program is the reference.",
+    "The program works only on systems with POSIX paths. Linux is not tested.",
+    "The program has no help command. Some error messages are different.",
+    "The program accepts a lone surrogate escape in the JSON of the blood command.",
+    "An interrupt or a failed contract can leave the private copy of the sources."
+  ]
+}

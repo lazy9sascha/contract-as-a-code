@@ -50,6 +50,7 @@
       "fits returns true": "blocked, contract-changed on pages.fits"
     },
     "example": "examples/blood-contract/README.md",
+    "blood_version": "blood/README.md",
     "guide": "docs/code-contract.md"
   },
   "lint": {
