@@ -545,18 +545,28 @@ mod blood {
                 && without_spaces(left) == without_spaces(right))
     }
 
+    fn ends_operand(part: &str) -> bool {
+        let ends_with = |text: &str, symbols: &str| {
+            text.ends_with(|last| is_word_character(last) || symbols.contains(last))
+        };
+        !matches!(part, "requires" | "ensures")
+            && (ends_with(part, ")]}\"'?")
+                || part
+                    .strip_suffix('>')
+                    .is_some_and(|before| ends_with(before, ")]>")))
+    }
+
     fn can_hide_a_line_break(signature: &str) -> bool {
         let parts = signature.split_ascii_whitespace().collect::<Vec<_>>();
-        parts.windows(2).any(|pair| {
-            let (before, after) = (pair[0], pair[1]);
-            let ends_operand = before.ends_with(|character| {
-                is_word_character(character) || ")]}\"'?".contains(character)
-            }) || before.strip_suffix('>').is_some_and(|before| {
-                before.ends_with(|last| is_word_character(last) || ")]>".contains(last))
-            });
+        (1..parts.len()).any(|index| {
+            let (before, after) = (parts[index - 1], parts[index]);
             let starts_operand = after.starts_with(['(', '[', '.', '"', '\''])
                 || (after.starts_with('-') && after != "-" && !after.starts_with("->"));
-            ends_operand && starts_operand && !matches!(before, "requires" | "ensures")
+            let is_pattern = after.starts_with('.')
+                && before == "is"
+                && index > 1
+                && ends_operand(parts[index - 2]);
+            ends_operand(before) && starts_operand && !is_pattern
         })
     }
 
@@ -860,17 +870,16 @@ mod blood {
 
         fn version(&self) -> Result<String, String> {
             let output = self.run(&["-V"])?;
-            let version = String::from_utf8(output.stdout)
-                .map_err(|_| "Blood returned an invalid version")?
-                .trim()
-                .to_owned();
-            if !output.success || !version.starts_with("blood ") || version.lines().count() != 1 {
-                return Err(format!(
-                    "Blood did not give its version: {}",
-                    excerpt(&output.stderr)
-                ));
-            }
-            Ok(release(&version).unwrap_or(version))
+            let line = String::from_utf8_lossy(&output.stdout);
+            release(line.trim())
+                .filter(|_| output.success)
+                .ok_or_else(|| {
+                    format!(
+                        "Blood did not give a known version line: {} {}",
+                        excerpt(&output.stdout),
+                        excerpt(&output.stderr)
+                    )
+                })
         }
 
         fn json<T: DeserializeOwned>(&self, arguments: &[&str]) -> Result<T, String> {
@@ -1334,6 +1343,10 @@ mod blood {
                 "(r: i64) -> bool ensures { r => ok(g<i64> (1)) }",
                 "(r: i64) -> bool ensures { r => ok(r#requires (1)) }",
                 "(r: i64) -> bool ensures { r => ok(\"a\" \"b\") }",
+                "(r: i64) -> bool ensures { r => ok(r#is .None) }",
+                "(r: i64, is: S) -> bool requires ok(r, is .None)",
+                "(r: i64, is: S) -> bool requires r > 1 && is .None",
+                "(r: i64) -> bool requires r is .None && ok(r -1)",
             ] {
                 assert!(can_hide_a_line_break(signature), "{signature}");
             }
@@ -1341,6 +1354,8 @@ mod blood {
                 " (a: Vec<u64>, b: [i64] = [-1]) -> (u64, u64) requires (a > (b)) && (b - 1 > -2)",
                 "(a: i64) ->i64 ensures { r => (r >= a) && [r].len() == 1 }",
                 "(a: i64) -> [i64] ensures (a - 1 > 0)",
+                "(a: Option<i64>) -> bool requires a is .None",
+                "(a: Option<i64>) -> bool requires a is .Some(_)",
             ] {
                 assert!(!can_hide_a_line_break(signature), "{signature}");
             }
@@ -1428,13 +1443,15 @@ mod blood {
         }
 
         #[test]
-        fn only_a_known_version_line_loses_the_build() {
+        fn only_a_known_version_line_gives_a_release() {
             assert_eq!(
                 release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)").as_deref(),
                 Some("blood 0.0.28 (store vintage #b6a0044a)")
             );
             for version in [
+                "blood unrecognized",
                 "blood 0.0.28",
+                "blood 0.0.28 (store vintage #b6a0044a)",
                 "blood 0.0.28 (#43475fb3)",
                 "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
                 "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",

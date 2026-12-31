@@ -52,13 +52,13 @@ pub fn page_count(rows: Rows) -> u64
 
 | Feature | Behavior |
 | --- | --- |
-| Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, unless the signature contains a string or a character literal. |
+| Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in spaces blocks. Read also the row about line breaks. |
 | Attributes | Lock the complete text before the last word fn in a function if this text contains @. A change in a comment or in spaces there then blocks. If the body contains the word fn, a change in the body before that word also blocks. |
-| Line breaks | Blood shows a line break in a signature as a space. A line break before a minus sign, a bracket, a period or a string can change the meaning. If the signature has a space at such a position, lock the complete function. A change in its body then blocks. |
+| Line breaks | Blood shows a line break in a signature as a space. A line break before a minus sign, a bracket, a period or a string can change the meaning. If the signature has a space at such a position, lock the complete function. A change in its body then blocks. A pattern such as x is .None does not have this effect. |
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
 | Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters. |
 | Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. It also includes a name that is only in a comment or a string of a locked definition. |
-| Package files and tool | Lock the bytes of package.blood and package.lock. Lock the version number and the store vintage of Blood, but not the build ID. The build ID is different on each platform. An accepted file thus works on a different platform with the same Blood release. If the version line does not have the known form, lock the complete line. |
+| Package files and tool | Lock the bytes of package.blood and package.lock. Lock the version number and the store vintage of Blood, but not the build ID. The build ID is different on each platform. An accepted file thus works on a different platform with the same Blood release. If the version line does not have the known form, stop with exit 2. |
 | Report | Show the old text, the new text and the reason for each change. List each public function without requires and ensures. This list does not block. |
 | Private copy | Copy only the .blood files and package.lock to a temporary directory. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
 
@@ -89,22 +89,23 @@ flowchart TD
 | `contract-removed` | An accepted definition or package file is not in the package. |
 | `acceptance-pending` | The status is not accepted, or the owner has no name. |
 | `acceptance-mismatch` | A SHA-256 in the file does not agree with the contract in the file. |
-| `tool-changed` | The version number or the store vintage of Blood is different from the accepted value, or the version line does not have the known form. |
+| `tool-changed` | The version number or the store vintage of Blood is different from the accepted value. |
 
 ## Errors
 
 CAAC stops with exit 2 in these cases:
 
 - blood check fails, or Blood skips a definition.
+- The version line of Blood does not have the known form.
 - The output of Blood is not as expected, or Blood does not show each definition exactly one time.
-- The lists of definitions or signatures from Blood do not agree.
+- The lists of definitions or signatures from Blood do not agree. This comparison ignores the qualifiers of names, for example std in std.Eq.
 - The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.
 - The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
 - The package contains a symbolic link to a directory or to a .blood file.
 - A file name is different from package.blood, package.lock, workspace.blood or the .blood suffix only in case. Blood can read such a file on storage that ignores case.
 - A .blood file or package.lock contains a carriage return without a line feed, or a vertical tab. CAAC permits Windows line ends.
 - The accepted file or the blood command is in the checkout. The record command examines the location again before it writes the file.
-- A source file changes while CAAC reads the package.
+- The source files are different when CAAC reads them again after Blood runs.
 - The sources or the output are larger than the limit, or Blood uses more than 300 seconds.
 
 ## Limits
@@ -117,6 +118,7 @@ CAAC stops with exit 2 in these cases:
 - A different Blood version or store vintage blocks a check. Record the contract again and examine it.
 - CAAC does not find a changed blood program that has the same version number and store vintage.
 - CAAC trusts the replies of the blood command. It cannot find a definition that Blood omits from all replies.
+- CAAC compares the source files two times, before and after Blood runs. It does not find a change that somebody reverses between the two times.
 - A new or changed public function in a test file does not block, if no contract uses it.
 - An interrupt can leave the temporary copy of the sources and a Blood process. Remove the copy and stop the process.
 - CAAC reads only Blood code.
