@@ -52,6 +52,7 @@ to the binding before committing. By default, verification makes no mutations.
 ## Contracts in Blood code (experimental)
 
 Check a Blood package without a Markdown contract or a test.
+Version 0.16.0 does not contain `caac code`. Build CAAC from this checkout to use it.
 
 ```blood
 type Rows = u64 where self <= 1000000
