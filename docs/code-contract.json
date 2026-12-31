@@ -36,7 +36,7 @@
   "feature_map": [
     {
       "feature": "Public functions",
-      "behavior": "Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in spaces blocks. Read also the row about line breaks."
+      "behavior": "Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in the spaces that Blood shows blocks. Read also the row about line breaks."
     },
     {
       "feature": "Attributes",
@@ -83,7 +83,7 @@
     "blood check fails, or Blood skips a definition.",
     "The version line of Blood does not have the known form.",
     "The output of Blood is not as expected, or Blood does not show each definition exactly one time.",
-    "The lists of definitions or signatures from Blood do not agree. This comparison ignores the qualifiers of names, for example std in std.Eq.",
+    "The lists of definitions or signatures from Blood do not agree. For an impl or a service, this comparison ignores the qualifiers of names, for example std in std.Eq. For other definitions, it permits only the differences that Blood makes in the name of the definition and in the receiver of a method.",
     "The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.",
     "The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.",
     "The package contains a symbolic link to a directory or to a .blood file.",

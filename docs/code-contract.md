@@ -52,7 +52,7 @@ pub fn page_count(rows: Rows) -> u64
 
 | Feature | Behavior |
 | --- | --- |
-| Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in spaces blocks. Read also the row about line breaks. |
+| Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in the spaces that Blood shows blocks. Read also the row about line breaks. |
 | Attributes | Lock the complete text before the last word fn in a function if this text contains @. A change in a comment or in spaces there then blocks. If the body contains the word fn, a change in the body before that word also blocks. |
 | Line breaks | Blood shows a line break in a signature as a space. A line break before a minus sign, a bracket, a period or a string can change the meaning. If the signature has a space at such a position, lock the complete function. A change in its body then blocks. A pattern such as x is .None does not have this effect. |
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
@@ -98,7 +98,7 @@ CAAC stops with exit 2 in these cases:
 - blood check fails, or Blood skips a definition.
 - The version line of Blood does not have the known form.
 - The output of Blood is not as expected, or Blood does not show each definition exactly one time.
-- The lists of definitions or signatures from Blood do not agree. This comparison ignores the qualifiers of names, for example std in std.Eq.
+- The lists of definitions or signatures from Blood do not agree. For an impl or a service, this comparison ignores the qualifiers of names, for example std in std.Eq. For other definitions, it permits only the differences that Blood makes in the name of the definition and in the receiver of a method.
 - The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.
 - The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
 - The package contains a symbolic link to a directory or to a .blood file.
