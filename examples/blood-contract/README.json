@@ -24,12 +24,12 @@
     "CI compares the package with the read-only copy."
   ],
   "ci": {
-    "runner": ["self-hosted", "macOS", "ARM64"],
+    "runner": ["self-hosted"],
     "command": "caac code check examples/blood-contract/pages --accepted /contracts/pages.json",
     "error_exit": 2
   },
   "limits": [
     "CAAC does not prove that function bodies obey their contracts.",
-    "Real Blood testing covered only Blood 0.0.28 on macOS arm64."
+    "Real Blood testing covered only Blood 0.0.28 on macOS arm64 and Linux arm64."
   ]
 }

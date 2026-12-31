@@ -2,7 +2,7 @@
 
 The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check still passes. A Markdown contract and a test are not necessary.
 
-> This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64. Blood is pre-alpha software.
+> This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64 and Linux arm64. Blood is pre-alpha software.
 
 ```sh
 caac code record DIR --out FILE

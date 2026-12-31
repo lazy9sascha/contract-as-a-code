@@ -25,7 +25,7 @@ It accepts a copy of the record automatically for this demonstration only.
 
 The demo succeeds when it observes the expected block. CAAC does not prove
 that function bodies obey their contracts. Testing with real Blood covered
-only Blood 0.0.28 on macOS arm64.
+only Blood 0.0.28 on macOS arm64 and Linux arm64.
 
 ## CI and coding agents
 
@@ -45,15 +45,16 @@ flowchart LR
   check --> block[Changed contract blocks]
 ```
 
-For a trusted GitHub Actions workflow, use a dedicated self-hosted macOS arm64
-runner with `caac` and the same Blood build on `PATH`. Have the owner mount the
+For a trusted GitHub Actions workflow, use a dedicated self-hosted
+runner with `caac` and the same Blood release on `PATH`. The owner can record the
+contract on macOS and check it on Linux. Have the owner mount the
 accepted file read-only at the path below. Keep the workflow under owner review
 and run only trusted jobs on this runner. This job assumes the example layout.
 
 ```yaml
 jobs:
   blood-contract:
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: self-hosted
     permissions:
       contents: read
     steps:
