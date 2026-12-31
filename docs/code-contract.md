@@ -52,10 +52,12 @@ pub fn page_count(rows: Rows) -> u64
 
 | Feature | Behavior |
 | --- | --- |
-| Public functions | Lock the signature and the attributes. The signature contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, but differences in strings do. |
+| Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. Differences in spaces do not block, unless the signature contains a string or a character literal. |
+| Attributes | Lock the complete text before the last word fn in a function if this text contains @. A change in a comment or in spaces there then blocks. If the body contains the word fn, a change in the body before that word also blocks. |
+| Line breaks | Blood shows a line break in a signature as a space. A line break before a minus sign, a bracket, a period or a string can change the meaning. If the signature has a space at such a position, lock the complete function. A change in its body then blocks. |
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
-| Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC does not read names from comments. |
-| Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. |
+| Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters. |
+| Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. It also includes a name that is only in a comment or a string of a locked definition. |
 | Package files and tool | Lock the bytes of package.blood and package.lock, and the complete version line of Blood. |
 | Report | Show the old text, the new text and the reason for each change. List each public function without requires and ensures. This list does not block. |
 | Private copy | Copy only the .blood files and package.lock to a temporary directory. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
@@ -96,9 +98,10 @@ CAAC stops with exit 2 in these cases:
 - blood check fails, or Blood skips a definition.
 - The output of Blood is not as expected, or a definition cannot be read.
 - The lists of definitions from Blood do not agree.
-- The package is a workspace, or it has a local path or workspace dependency.
+- The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.
 - The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
 - The package contains a symbolic link to a directory or to a .blood file.
+- A .blood file or package.lock contains a carriage return without a line feed, or a vertical tab. CAAC permits Windows line ends.
 - The accepted file or the blood command is in the checkout.
 - The sources or the output are larger than the limit, or Blood uses more than 300 seconds.
 

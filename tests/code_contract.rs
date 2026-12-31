@@ -14,14 +14,8 @@ use std::{
 mod commands;
 use commands::fixture_command;
 
-const PASSING: [&str; 5] = [
-    "base",
-    "body",
-    "spaces",
-    "private-helper-added",
-    "comment-names",
-];
-const BLOCKING: [(&str, &str, &str); 30] = [
+const PASSING: [&str; 4] = ["base", "body", "spaces", "private-helper-added"];
+const BLOCKING: [(&str, &str, &str); 33] = [
     (
         "default-private-weaker",
         "contract-changed",
@@ -90,6 +84,9 @@ const BLOCKING: [(&str, &str, &str); 30] = [
     ("constant-changed", "contract-changed", "pages.PAGE"),
     ("constant-private", "contract-changed", "pages.PAGE"),
     ("function-private", "contract-changed", "pages.mix"),
+    ("comment-name-added", "contract-added", "pages.spare"),
+    ("line-break-added", "contract-changed", "pages.shift"),
+    ("attribute-in-comment", "contract-changed", "pages.mix"),
     ("attribute-removed", "contract-changed", "pages.mix"),
     ("field-added", "contract-changed", "pages.Report"),
     ("error-added", "contract-changed", "pages.first_row"),
@@ -177,6 +174,18 @@ impl Fixture {
     fn write_source(&self, name: &str, text: &str) {
         fs::write(self.package().join(name), text).unwrap();
         fs::write(self.root.path().join("bin/package").join(name), text).unwrap();
+    }
+
+    fn change_source(&self, name: &str, change: impl FnOnce(String) -> String) {
+        let source = fs::read_to_string(self.package().join(name)).unwrap();
+        self.write_source(name, &change(source));
+    }
+
+    fn use_windows_line_ends(&self) {
+        for entry in fs::read_dir(self.package()).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            self.change_source(&name, |source| source.replace('\n', "\r\n"));
+        }
     }
 
     fn caac(&self, action: &str, flag: &str, file: &Path) -> Output {
@@ -302,12 +311,7 @@ fn a_change_shows_the_texts_and_the_reason() {
 
     let report = report_after("attribute-removed", 1);
     let mix = change(&report, "contract-changed", "pages.mix");
-    assert!(
-        mix["old"]
-            .as_str()
-            .unwrap()
-            .starts_with("@overflow(wrap)\n")
-    );
+    assert!(mix["old"].as_str().unwrap().contains("\n@overflow(wrap)\n"));
     assert!(mix["reason"].as_str().unwrap().contains("attributes"));
 }
 
@@ -317,6 +321,7 @@ fn the_report_lists_functions_without_a_contract_and_the_limits() {
     assert_eq!(
         report["public_functions_without_contract"],
         json!([
+            "pages.above",
             "pages.count.begin",
             "pages.first_row",
             "pages.fits",
@@ -526,6 +531,42 @@ fn unsafe_packages_are_errors() {
 }
 
 #[test]
+fn code_after_a_carriage_return_is_an_error() {
+    let accepted = Fixture::new("base");
+    accepted.accept();
+    for code in [
+        "priv fn check(x: u64) -> bool {\n    // note\r    secret(x)\n}\npub fn f(x: u64) -> u64 requires check(x) { x }",
+        "@inline\n// note\r@overflow(wrap)\npub fn sum(a: u64, b: u64) -> u64 { a + b }",
+        "type Valid = u64 where // note\rsecret(self)",
+        "const LEAST: u64 = // note\rsecret()",
+        "impl std.Eq for Tag { fn eq(a: Tag, b: Tag) -> bool { // note\r secret(a, b)\n} }",
+    ] {
+        let fixture = Fixture::new("base");
+        fixture.change_source("pages.blood", |source| format!("{source}\n{code}\n"));
+        let message = "pages.blood: The file has a carriage return without a line feed";
+        fixture.assert_record_error(message);
+        fs::copy(accepted.accepted(), fixture.accepted()).unwrap();
+        fixture.assert_error(&fixture.check(), message);
+    }
+    let fixture = Fixture::new("base");
+    fixture.change_source("pages.blood", |source| format!("{source}\u{b}\n"));
+    fixture.assert_record_error("pages.blood: The file has a vertical tab");
+}
+
+#[test]
+fn windows_line_ends_do_not_change_the_result() {
+    let fixture = Fixture::new("base");
+    fixture.use_windows_line_ends();
+    fixture.accept();
+    fixture.report(0);
+    fixture.select("private-helper-weaker");
+    fixture.use_windows_line_ends();
+    let report = fixture.report(1);
+    change(&report, "contract-changed", "pages.is_tight");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_locked_dependency_is_not_part_of_the_package() {
     let fixture = Fixture::new("base");
     fixture.write_source(
@@ -613,6 +654,16 @@ fn help_marks_the_commands_as_experimental() {
 #[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
 fn real_blood_gives_the_recorded_reports() {
     let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let windows = Fixture::real("base", &blood);
+    windows.use_windows_line_ends();
+    windows.accept();
+    windows.report(0);
+    windows.select("private-helper-weaker");
+    windows.use_windows_line_ends();
+    let report = windows.report(1);
+    change(&report, "contract-changed", "pages.is_tight");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+
     let accepted = Fixture::real("base", &blood);
     accepted.accept();
     let variants = PASSING
