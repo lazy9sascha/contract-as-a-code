@@ -1,6 +1,6 @@
 # Check acceptance for a contract revision
 
-`caac gate check` reads one acceptance manifest and one existing Cargo evidence run. The manifest selects one scope, contract revision, clause, and case.
+`caac gate check` reads one acceptance manifest and one existing Cargo or command evidence run. The manifest selects one scope, contract revision, clause, and case.
 
 ## Feature map
 
@@ -8,16 +8,18 @@
 | --- | --- |
 | `syntax_and_binding` | The contract's bytes match its SHA-256. Lint confirms the exact clause and case and reports unresolved decisions or other findings. |
 | `semantic_review` | An accepted review names distinct author and reviewer identities after trimming and lowercasing. The review names the selected contract SHA-256 and has no open findings. |
-| `execution_evidence` | The run matches the current binding and the selected contract revision and case. The runner reports a current pass, and the receipt's SHA-256 matches the accepted value. |
+| `execution_evidence` | The run matches the current binding and the selected contract revision and case. The runner reports a current pass, and the receipt's SHA-256 matches the accepted value. A command receipt also needs [a field that shows which test ran](execution-evidence.md#prove-that-a-command-ran-a-test). |
 | `owner_acceptance` | A named owner records `accepted` for the selected contract SHA-256. |
 | Admission policy | The acceptance block lists exact allowed targets and scope. The gate rejects empty lists, blank scope entries, and paths outside the checkout or through symbolic links. |
 | Storage | Keep approval and execution records outside the source snapshot so updates to these records preserve evidence freshness. |
 
 The report uses `verification_mode: receipt-only` for the execution evidence check. Each check returns its own status and diagnostics. A check can pass while another blocks. `overall` is `passed` only when all four checks pass.
 
+A command receipt whose binding has no `negative_control`, `observation`, or `require_test_failure: true` blocks `execution_evidence` with `unproven-selection`. This also applies to a receipt from a run without `--zero-trust`. Add one of these fields, run the evidence again, and record a new acceptance. The gate reports this code together with any other finding for the receipt. It does not run the command.
+
 ## Prepare the manifest
 
-1. Create a Cargo evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test)
+1. Create a Cargo or command evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test) · [Command evidence binding](execution-evidence.md#run-an-existing-test-command)
 2. Run the bound case and keep the output outside the checkout. Use `caac evidence run caac-evidence.json --out /tmp/caac-run`.
 3. Obtain a semantic review and owner acceptance for the exact contract revision. Record the contract and receipt SHA-256 values with `shasum -a 256` or `sha256sum`.
 4. Set `acceptance.allowed_targets` and `acceptance.accepted_scope` to the owner's approved paths and scope. Save the manifest outside the checkout. Include the evidence binding as a repository-relative path.

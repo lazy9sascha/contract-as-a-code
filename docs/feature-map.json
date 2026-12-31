@@ -36,6 +36,12 @@
     "ordered_pairs": [["evidence-binding", "evidence-run"], ["gate-manifest", "gate-run"]],
     "overwrite": false
   },
+  "unprotected_command_receipt": {
+    "applies_to": "a command receipt whose binding has no negative_control, observation, or require_test_failure: true",
+    "evidence_pair": "current-pass",
+    "gate_pair": "blocked with unproven-selection",
+    "clause_with_both_pairs": "blocked"
+  },
   "status_precedence": ["blocked", "stale", "current-pass", "unverified"],
   "statuses": {
     "blocked": "A selected execution failed, or a selected gate reports a block that requires more than replaying changed inputs.",

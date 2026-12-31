@@ -96,7 +96,7 @@ caac evidence check command-evidence.json --out "$results/run"
 
 CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. By default, the process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
 
-A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone. With `--zero-trust`, a binding needs [one of the protection fields](#prove-that-a-command-ran-a-test).
+A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone. With `--zero-trust`, a binding needs [one of the protection fields](#prove-that-a-command-ran-a-test). A gate and admission need one of these fields with or without `--zero-trust`.
 
 The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. By default, `check` verifies the logs and compares file revisions.
 
@@ -168,7 +168,9 @@ Without one of these fields, `run` reports `result: not-run`, `verdict: blocked`
 
 `check` uses this code only for a saved receipt that passed and is current. It keeps the historical `result`, sets `reverified: false`, and does not run the command. An earlier failure or a stale receipt keeps its own report and exit code. A dirty checkout, an invalid binding, or a binding mismatch also keeps its own report.
 
-Cargo bindings and runs without `--zero-trust` are not affected. A receipt from a run without `--zero-trust` can still satisfy a gate, admission, and the feature map.
+Cargo bindings are not affected. `run` and `check` without `--zero-trust` do not apply this rule. A gate and admission apply it to each command receipt. They block a receipt without one of these fields, also when it comes from a run without `--zero-trust`. [The gate check](acceptance-gate.md) reports `unproven-selection`, and admission reports `basis-not-accepted`.
+
+The feature map shows such a receipt in two ways. An evidence pair (`--evidence-binding` and `--evidence-run`) keeps `current-pass`. A gate pair (`--gate-manifest` and `--gate-run`) shows the gate result, which is `blocked`. [Feature map status](feature-map.md#read-clause-status)
 
 Each field has a limit.
 
@@ -180,7 +182,7 @@ Each field has a limit.
 
 ```mermaid
 flowchart LR
-    Binding{"Command binding with --zero-trust?"} -->|No| Continue["Continue"]
+    Binding{"Command binding in evidence run or check with --zero-trust?"} -->|No| Continue["Continue"]
     Binding -->|Yes| Protected{"negative_control, observation, or require_test_failure?"}
     Protected -->|Yes| Continue
     Protected -->|No| Block["Block with unproven-selection"]

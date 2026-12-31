@@ -90,7 +90,7 @@ impl Binding {
         self.observation.is_some()
     }
 
-    fn detects_empty_selection(&self) -> bool {
+    pub(crate) fn detects_empty_selection(&self) -> bool {
         self.target != "command"
             || self.negative_control.is_some()
             || self.observation.is_some()

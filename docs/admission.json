@@ -31,7 +31,7 @@
   },
   "verification_mode": "receipt-only",
   "feature_map": {
-    "accepted_basis": ["pass all four acceptance checks", "use the exact acceptance manifest SHA-256"],
+    "accepted_basis": ["pass all four acceptance checks", "block a command receipt that cannot show which test ran", "use the exact acceptance manifest SHA-256"],
     "allowed_targets": ["use exact repository-relative target paths from acceptance.allowed_targets", "reject paths that escape the checkout or use symbolic links"],
     "scope": ["keep requested scope and optional parent scope within acceptance.accepted_scope", "keep requested scope within parent scope when provided"],
     "enter": ["the trusted runner selects the owner-controlled manifest and shared journal", "check basis and owner policy", "check action ID and record admission under lock", "apply the effect only after enter exits with code 0"],

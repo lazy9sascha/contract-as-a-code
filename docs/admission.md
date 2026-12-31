@@ -6,7 +6,7 @@ Use `caac admit` to check one proposed action against an accepted contract case 
 
 | Check or operation | Result |
 | --- | --- |
-| Accepted basis | All four acceptance checks pass for a current receipt. A blocked check gives `basis-not-accepted`. |
+| Accepted basis | All four acceptance checks pass for a current receipt. A blocked check gives `basis-not-accepted`. This includes [a command receipt that cannot show which test ran](acceptance-gate.md#feature-map). |
 | Allowed targets | Each target matches an entry in `acceptance.allowed_targets` exactly. An unmatched target gives `out-of-scope-target`. |
 | Scope | The owner's `acceptance.accepted_scope` contains the requested scope and any parent scope. The parent scope also contains the requested scope. An expansion gives `scope-expansion-denied`. |
 | Duplicate action | The latest journal state gives `already-admitted`, `reconciliation-required`, or `already-completed`. |
