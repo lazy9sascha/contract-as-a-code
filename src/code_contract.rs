@@ -48,7 +48,7 @@ struct Definition {
     kind: String,
     lock: Lock,
     signature: String,
-    attributes: Vec<String>,
+    attributes: Option<String>,
     hash: Option<String>,
     text: Option<String>,
     used_by: Option<String>,
@@ -129,20 +129,20 @@ impl Contract {
 }
 
 impl Definition {
-    fn differs(&self, other: &Self) -> Result<bool, String> {
-        Ok(self.kind != other.kind
+    fn differs(&self, other: &Self) -> bool {
+        self.kind != other.kind
             || self.lock != other.lock
             || self.hash != other.hash
             || self.attributes != other.attributes
-            || !blood::same_signature(&self.signature, &other.signature)?)
+            || !blood::same_signature(&self.signature, &other.signature)
     }
 
     fn describe(&self) -> String {
         self.text.clone().unwrap_or_else(|| {
             self.attributes
                 .iter()
-                .chain([&self.signature])
-                .cloned()
+                .map(|text| text.trim_end())
+                .chain([self.signature.as_str()])
                 .collect::<Vec<_>>()
                 .join("\n")
         })
@@ -242,11 +242,11 @@ fn compare_definitions(accepted: &Contract, package: &Package) -> Result<Vec<Cha
     for (name, definition) in &old {
         let before = Some(definition.describe());
         if let Some(other) = new.get(name) {
-            if !definition.differs(other)? {
+            if !definition.differs(other) {
                 continue;
             }
             let reason = if definition.attributes != other.attributes {
-                Some("The attributes of the function changed.".into())
+                Some("The attributes or the other text before the word fn changed.".into())
             } else if definition.used_by.is_some() && other.used_by.is_none() {
                 Some(NOT_USED.into())
             } else {
@@ -401,6 +401,7 @@ pub fn record(directory: &Path, out: &Path) -> Result<Recorded, String> {
         },
         contract: package.contract,
     };
+    require_outside(out, &root)?;
     let mut bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     if bytes.len() > ACCEPTED_LIMIT {
@@ -480,244 +481,10 @@ mod blood {
     const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
     const TIME_LIMIT: Duration = Duration::from_secs(300);
     const SHOW_BATCH: usize = 200;
-    const OPERATORS: [&str; 27] = [
-        "..=", "<<=", ">>=", "=>", "->", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "??",
-        "..", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "${", "$$", "::", "//",
-    ];
-
     const INTERPOLATOR_CALLS: [&str; 4] = ["begin", "lit", "val", "finish"];
 
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Kind {
-        Word,
-        Text,
-        Symbol,
-        Comment,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    struct Token<'a> {
-        kind: Kind,
-        text: &'a str,
-        spaced: bool,
-    }
-
-    impl Token<'_> {
-        fn is_word(&self, word: &str) -> bool {
-            self.kind == Kind::Word && self.text == word
-        }
-
-        fn is_symbol(&self, symbol: &str) -> bool {
-            self.kind == Kind::Symbol && self.text == symbol
-        }
-
-        fn ends_operand(&self) -> bool {
-            matches!(self.kind, Kind::Word | Kind::Text) || matches!(self.text, ")" | "]" | "}")
-        }
-    }
-
-    struct Lexer<'a> {
-        source: &'a str,
-        position: usize,
-    }
-
     fn is_word_character(character: char) -> bool {
-        character == '_' || character.is_alphanumeric()
-    }
-
-    fn quoted_end(source: &str, start: usize, interpolates: bool) -> Result<usize, String> {
-        let unterminated = || "A Blood string does not end".to_string();
-        let quote = if source[start..].starts_with("\"\"\"") {
-            "\"\"\""
-        } else {
-            &source[start..start + 1]
-        };
-        let mut position = start + quote.len();
-        loop {
-            let rest = &source[position..];
-            let next = rest.chars().next().ok_or_else(unterminated)?;
-            if rest.starts_with(quote) {
-                return Ok(position + quote.len());
-            }
-            if next == '\\' {
-                let escaped = rest.chars().nth(1).ok_or_else(unterminated)?;
-                position += 1 + escaped.len_utf8();
-            } else if interpolates && rest.starts_with("$$") {
-                position += 2;
-            } else if interpolates && rest.starts_with("${") {
-                position = interpolation_end(source, position + 2)?;
-            } else {
-                position += next.len_utf8();
-            }
-        }
-    }
-
-    fn interpolation_end(source: &str, start: usize) -> Result<usize, String> {
-        let mut lexer = Lexer {
-            source,
-            position: start,
-        };
-        let mut depth = 1;
-        while let Some(token) = lexer.next()? {
-            if token.is_symbol("{") {
-                depth += 1;
-            } else if token.is_symbol("}") {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(lexer.position);
-                }
-            }
-        }
-        Err("A Blood string does not end".into())
-    }
-
-    impl<'a> Lexer<'a> {
-        fn next(&mut self) -> Result<Option<Token<'a>>, String> {
-            let rest = &self.source[self.position..];
-            let trimmed =
-                rest.trim_start_matches(|character: char| character.is_ascii_whitespace());
-            let start = self.position + rest.len() - trimmed.len();
-            let Some(first) = trimmed.chars().next() else {
-                self.position = self.source.len();
-                return Ok(None);
-            };
-            let (kind, end) = if trimmed.starts_with("//") {
-                (
-                    Kind::Comment,
-                    start + trimmed.find('\n').unwrap_or(trimmed.len()),
-                )
-            } else if first == '"' || first == '\'' {
-                (Kind::Text, quoted_end(self.source, start, first == '"')?)
-            } else if is_word_character(first) {
-                let length = trimmed
-                    .find(|character| !is_word_character(character))
-                    .unwrap_or(trimmed.len());
-                let (word, after) = trimmed.split_at(length);
-                let hashes = after.len() - after.trim_start_matches('#').len();
-                if matches!(word, "b" | "c") && after.starts_with('"') {
-                    (Kind::Text, quoted_end(self.source, start + length, false)?)
-                } else if word == "r" && after[hashes..].starts_with('"') {
-                    let close = format!("\"{}", "#".repeat(hashes));
-                    let body = start + length + hashes + 1;
-                    let end = self.source[body..]
-                        .find(&close)
-                        .ok_or("A Blood string does not end")?;
-                    (Kind::Text, body + end + close.len())
-                } else {
-                    (Kind::Word, start + length)
-                }
-            } else {
-                let length = OPERATORS
-                    .iter()
-                    .find(|operator| trimmed.starts_with(**operator))
-                    .map_or(first.len_utf8(), |operator| operator.len());
-                (Kind::Symbol, start + length)
-            };
-            let spaced = start > self.position;
-            self.position = end;
-            Ok(Some(Token {
-                kind,
-                text: &self.source[start..end],
-                spaced,
-            }))
-        }
-    }
-
-    fn tokens(source: &str) -> Result<Vec<Token<'_>>, String> {
-        let mut lexer = Lexer {
-            source,
-            position: 0,
-        };
-        let mut tokens = Vec::new();
-        while let Some(token) = lexer.next()? {
-            tokens.push(token);
-        }
-        Ok(tokens)
-    }
-
-    fn canonical(signature: &str) -> Result<Vec<&str>, String> {
-        let tokens = tokens(signature)?;
-        let mut canonical = Vec::new();
-        let mut braces = 0;
-        for (index, token) in tokens.iter().enumerate() {
-            if token.kind == Kind::Comment {
-                return Err("Blood returned a comment in a signature".into());
-            }
-            let statement_can_start = braces > 0
-                && token.spaced
-                && index > 0
-                && tokens[index - 1].ends_operand()
-                && token.kind == Kind::Symbol;
-            let joined_to_next = tokens.get(index + 1).is_some_and(|next| !next.spaced);
-            let separates = match token.text {
-                "(" | "[" => true,
-                "-" | "|" | "||" | "&" | "&&" | "*" | "<" | "." | ".." => joined_to_next,
-                _ => false,
-            };
-            if statement_can_start && separates {
-                canonical.push(" ");
-            }
-            canonical.push(token.text);
-            match token.text {
-                "{" => braces += 1,
-                "}" => braces -= 1,
-                _ => {}
-            }
-        }
-        Ok(canonical)
-    }
-
-    pub(super) fn same_signature(left: &str, right: &str) -> Result<bool, String> {
-        Ok(left == right || canonical(left)? == canonical(right)?)
-    }
-
-    fn has_clause(signature: &str) -> Result<bool, String> {
-        Ok(tokens(signature)?
-            .iter()
-            .any(|token| token.is_word("requires") || token.is_word("ensures")))
-    }
-
-    fn attributes(text: &str) -> Result<Vec<String>, String> {
-        let mut lexer = Lexer {
-            source: text,
-            position: 0,
-        };
-        let mut attributes: Vec<String> = Vec::new();
-        let mut previous = "";
-        let mut depth = 0;
-        let mut in_namespace = false;
-        while let Some(token) = lexer.next()? {
-            if token.kind == Kind::Comment {
-                continue;
-            }
-            if in_namespace {
-                in_namespace = !token.is_symbol(";");
-                continue;
-            }
-            if attributes.is_empty() && token.is_word("namespace") {
-                in_namespace = true;
-                continue;
-            }
-            if depth == 0 && token.is_symbol("@") {
-                attributes.push("@".into());
-            } else if let Some(attribute) = attributes.last_mut().filter(|_| {
-                depth > 0 || matches!(token.text, "(" | ".") || matches!(previous, "@" | ".")
-            }) {
-                if token.kind == Kind::Word && previous.ends_with(is_word_character) {
-                    attribute.push(' ');
-                }
-                attribute.push_str(token.text);
-                match token.text {
-                    "(" => depth += 1,
-                    ")" => depth -= 1,
-                    _ => {}
-                }
-            } else {
-                return Ok(attributes);
-            }
-            previous = token.text;
-        }
-        Err("Blood returned a function without a declaration".into())
+        character == '_' || character.is_ascii_alphanumeric()
     }
 
     fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -725,88 +492,117 @@ mod blood {
             .filter(|word| !word.is_empty())
     }
 
-    fn names<'a>(tokens: &[Token<'a>]) -> BTreeSet<&'a str> {
-        let mut names = BTreeSet::new();
-        let mut follows_word = false;
-        for token in tokens.iter().filter(|token| token.kind != Kind::Comment) {
-            names.extend(words(token.text));
-            if token.kind == Kind::Text
-                && (token.text.contains("${") || (follows_word && !token.spaced))
-            {
-                names.extend(INTERPOLATOR_CALLS);
-            }
-            follows_word = token.kind == Kind::Word;
-        }
-        names
-    }
-
-    fn definition_names(text: &str) -> BTreeSet<&str> {
-        tokens(text).map_or_else(
-            |_| words(text).chain(INTERPOLATOR_CALLS).collect(),
-            |tokens| names(&tokens),
-        )
-    }
-
-    fn expression_names(signature: &str) -> Result<BTreeSet<&str>, String> {
-        let tokens = tokens(signature)?;
-        let expressions = tokens
-            .iter()
-            .position(|token| {
-                token.is_word("requires")
-                    || token.is_word("ensures")
-                    || (token.kind == Kind::Symbol && token.text.contains('='))
+    fn word_positions<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+        text.match_indices(word)
+            .map(|(position, _)| position)
+            .filter(move |position| {
+                !text[..*position].ends_with(is_word_character)
+                    && !text[position + word.len()..].starts_with(is_word_character)
             })
-            .map_or(&[][..], |start| &tokens[start..]);
-        let unlabelled = expressions
-            .iter()
-            .enumerate()
-            .filter(|(index, token)| {
-                token.kind != Kind::Word
-                    || !expressions
-                        .get(index + 1)
-                        .is_some_and(|next| next.is_symbol(":"))
-            })
-            .map(|(_, token)| *token)
-            .collect::<Vec<_>>();
-        Ok(names(&unlabelled))
     }
 
     fn last_name(name: &str) -> &str {
-        name.rsplit(|character| !is_word_character(character))
-            .find(|word| !word.is_empty())
-            .unwrap_or(name)
+        words(name).last().unwrap_or(name)
+    }
+
+    fn names(text: &str) -> BTreeSet<&str> {
+        let calls = text.contains('"').then_some(INTERPOLATOR_CALLS);
+        words(text).chain(calls.into_iter().flatten()).collect()
+    }
+
+    fn expression_names(signature: &str) -> BTreeSet<&str> {
+        ["=", "requires", "ensures"]
+            .iter()
+            .filter_map(|start| signature.find(start))
+            .min()
+            .map_or_else(BTreeSet::new, |start| names(&signature[start..]))
+    }
+
+    fn joins(last: char, first: char) -> bool {
+        let is_operator = |character| "=<>!&|+-*/%^?:$~#@".contains(character);
+        (is_word_character(last) && is_word_character(first))
+            || (is_operator(last) && is_operator(first))
+            || last == '.'
+            || first == '.'
+    }
+
+    fn without_spaces(signature: &str) -> String {
+        let mut result = String::new();
+        for part in signature.split_ascii_whitespace() {
+            if let (Some(last), Some(first)) = (result.chars().last(), part.chars().next())
+                && joins(last, first)
+            {
+                result.push(' ');
+            }
+            result.push_str(part);
+        }
+        result
+    }
+
+    pub(super) fn same_signature(left: &str, right: &str) -> bool {
+        left == right
+            || (![left, right].iter().any(|text| text.contains(['"', '\'']))
+                && without_spaces(left) == without_spaces(right))
+    }
+
+    fn can_hide_a_line_break(signature: &str) -> bool {
+        let parts = signature.split_ascii_whitespace().collect::<Vec<_>>();
+        parts.windows(2).any(|pair| {
+            let (before, after) = (pair[0], pair[1]);
+            let ends_operand = before.ends_with(|character| {
+                is_word_character(character) || ")]}\"'?".contains(character)
+            }) || before.strip_suffix('>').is_some_and(|before| {
+                before.ends_with(|last| is_word_character(last) || ")]>".contains(last))
+            });
+            let starts_operand = after.starts_with(['(', '[', '.', '"', '\''])
+                || (after.starts_with('-') && after != "-" && !after.starts_with("->"));
+            ends_operand && starts_operand && !matches!(before, "requires" | "ensures")
+        })
+    }
+
+    fn has_clause(signature: &str) -> bool {
+        signature
+            .split('"')
+            .step_by(2)
+            .flat_map(words)
+            .any(|word| matches!(word, "requires" | "ensures"))
+    }
+
+    fn attributes(text: &str) -> Result<Option<String>, String> {
+        let end = word_positions(text, "fn")
+            .last()
+            .ok_or("Blood returned a function without the word fn")?;
+        let before = &text[..end];
+        Ok(before.contains('@').then(|| before.to_owned()))
     }
 
     fn check_dependencies(manifest: &str, lock: Option<&str>) -> Result<(), String> {
         let mut has_dependency = false;
         for text in [Some(manifest), lock].into_iter().flatten() {
-            let mut tokens = tokens(text)?;
-            tokens.retain(|token| token.kind != Kind::Comment);
-            for (index, token) in tokens.iter().enumerate() {
-                let next = tokens.get(index + 1);
-                if token.is_word("Path") {
-                    return Err("The package has a local path dependency".into());
-                }
-                if token.is_word("url") && next.is_some_and(|next| next.is_symbol(":")) {
-                    let remote = tokens.get(index + 2).is_some_and(|value| {
+            let count = |word| word_positions(text, word).count();
+            if count("Path") > 0 {
+                return Err("The package has a local path dependency".into());
+            }
+            if count("Workspace") > 0 || count("Dep") > count("source") {
+                return Err(
+                    "The package has a workspace dependency or a dependency without a source"
+                        .into(),
+                );
+            }
+            let is_remote = |position: usize| {
+                text[position + "url".len()..]
+                    .trim_start()
+                    .strip_prefix(':')
+                    .is_some_and(|value| {
                         ["\"https://", "\"ssh://", "\"git@"]
                             .iter()
-                            .any(|scheme| value.text.starts_with(scheme))
-                    });
-                    if !remote {
-                        return Err("The package has a dependency without a remote URL".into());
-                    }
-                }
-                if token.is_word("Dep") {
-                    has_dependency = true;
-                    if !has_source(&tokens[index + 1..]) {
-                        return Err(
-                            "The package has a workspace dependency or a dependency without a source"
-                                .into(),
-                        );
-                    }
-                }
+                            .any(|scheme| value.trim_start().starts_with(scheme))
+                    })
+            };
+            if !word_positions(text, "url").all(is_remote) {
+                return Err("The package has a dependency without a remote URL".into());
             }
+            has_dependency |= count("Dep") > 0;
         }
         if has_dependency && lock.is_none() {
             return Err(format!(
@@ -816,39 +612,51 @@ mod blood {
         Ok(())
     }
 
-    fn has_source(tokens: &[Token<'_>]) -> bool {
-        let mut depth = 0;
-        for (index, token) in tokens.iter().enumerate() {
-            match token.text {
-                "{" | "[" | "(" => depth += 1,
-                "}" | "]" | ")" => depth -= 1,
-                _ => {}
+    fn check_line_ends(bytes: &[u8]) -> Result<(), &'static str> {
+        for (index, byte) in bytes.iter().enumerate() {
+            if *byte == b'\r' && bytes.get(index + 1) != Some(&b'\n') {
+                return Err("The file has a carriage return without a line feed");
             }
-            if depth == 0 {
-                return false;
-            }
-            if depth == 1
-                && token.is_word("source")
-                && tokens
-                    .get(index + 1)
-                    .is_some_and(|next| next.is_symbol(":"))
-            {
-                return true;
+            if *byte == b'\x0b' {
+                return Err("The file has a vertical tab");
             }
         }
-        false
+        Ok(())
     }
 
-    struct Copied {
-        files: BTreeSet<String>,
+    fn check_special_names(directory: &Path) -> Result<(), String> {
+        let names = fs::read_dir(directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        for expected in [MANIFEST, LOCKFILE, WORKSPACE] {
+            let has_alias = names
+                .iter()
+                .any(|name| name != expected && name.eq_ignore_ascii_case(expected));
+            let is_found = directory.join(expected).symlink_metadata().is_ok();
+            if has_alias || (is_found && !names.iter().any(|name| name == expected)) {
+                return Err(format!(
+                    "The package has a file name that is almost {expected}. Use the exact name"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct Sources {
+        digests: BTreeMap<String, String>,
         bytes: usize,
     }
 
-    fn copy_sources(
+    fn read_sources(
         source: &Path,
-        destination: &Path,
+        copy: Option<&Path>,
         prefix: &str,
-        copied: &mut Copied,
+        sources: &mut Sources,
     ) -> Result<(), String> {
         let entries = fs::read_dir(source).map_err(|error| error.to_string())?;
         for entry in entries {
@@ -856,10 +664,13 @@ mod blood {
             let path = entry.path();
             let kind = entry.file_type().map_err(|error| error.to_string())?;
             let name = entry.file_name();
-            let is_source = Path::new(&name)
+            let extension = Path::new(&name)
                 .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("blood"))
-                || (prefix.is_empty() && name == LOCKFILE);
+                .filter(|extension| !kind.is_dir() && extension.eq_ignore_ascii_case("blood"));
+            if extension.is_some_and(|extension| extension != "blood") {
+                return Err(format!("Use the exact suffix .blood: {}", path.display()));
+            }
+            let is_source = extension.is_some() || (prefix.is_empty() && name == LOCKFILE);
             if kind.is_symlink() {
                 if is_source || path.is_dir() {
                     return Err(format!(
@@ -876,20 +687,23 @@ mod blood {
                 .to_str()
                 .ok_or_else(|| format!("Use a UTF-8 file name: {}", path.display()))?;
             let relative = format!("{prefix}{name}");
-            let target = destination.join(name);
+            let target = copy.map(|directory| directory.join(name));
             if kind.is_dir() {
-                copy_sources(&path, &target, &format!("{relative}/"), copied)?;
+                read_sources(&path, target.as_deref(), &format!("{relative}/"), sources)?;
                 continue;
             }
             let bytes = read_regular(&path, FILE_LIMIT)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            copied.bytes += bytes.len();
-            copied.files.insert(relative);
-            if copied.bytes > TOTAL_LIMIT || copied.files.len() > COUNT_LIMIT {
+            check_line_ends(&bytes).map_err(|error| format!("{relative}: {error}"))?;
+            sources.bytes += bytes.len();
+            sources.digests.insert(relative, digest(&bytes));
+            if sources.bytes > TOTAL_LIMIT || sources.digests.len() > COUNT_LIMIT {
                 return Err("The package is larger than the source limit".into());
             }
-            fs::create_dir_all(destination).map_err(|error| error.to_string())?;
-            fs::write(&target, bytes).map_err(|error| error.to_string())?;
+            if let (Some(directory), Some(target)) = (copy, target) {
+                fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+                fs::write(target, bytes).map_err(|error| error.to_string())?;
+            }
         }
         Ok(())
     }
@@ -909,6 +723,18 @@ mod blood {
             ));
         }
         Ok(program)
+    }
+
+    fn release(version: &str) -> Option<String> {
+        let (number, builds) = version.strip_prefix("blood ")?.split_once(" (#")?;
+        let (build, vintage) = builds.strip_suffix(')')?.split_once(", store vintage #")?;
+        let is_id = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_number = number.split('.').count() == 3
+            && number
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+        (is_number && is_id(build) && is_id(vintage))
+            .then(|| format!("blood {number} (store vintage #{vintage})"))
     }
 
     fn excerpt(bytes: &[u8]) -> String {
@@ -1044,7 +870,7 @@ mod blood {
                     excerpt(&output.stderr)
                 ));
             }
-            Ok(version)
+            Ok(release(&version).unwrap_or(version))
         }
 
         fn json<T: DeserializeOwned>(&self, arguments: &[&str]) -> Result<T, String> {
@@ -1088,6 +914,7 @@ mod blood {
         kind: String,
         file: String,
         visibility: String,
+        sig: String,
     }
 
     #[derive(Deserialize)]
@@ -1101,8 +928,16 @@ mod blood {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Shown {
-        Many { ok: bool, items: Vec<Source> },
-        One(Source),
+        Many {
+            ok: bool,
+            count: usize,
+            items: Vec<Source>,
+        },
+        One {
+            ok: bool,
+            #[serde(flatten)]
+            item: Source,
+        },
     }
 
     #[derive(Deserialize)]
@@ -1120,6 +955,81 @@ mod blood {
         visibility: Option<String>,
     }
 
+    fn without_qualifiers(signature: &str) -> String {
+        signature
+            .split_inclusive('.')
+            .map(|part| match part.strip_suffix('.') {
+                Some(before) if before.ends_with(is_word_character) => {
+                    before.trim_end_matches(is_word_character)
+                }
+                _ => part,
+            })
+            .collect()
+    }
+
+    fn is_one_group(arguments: &str) -> bool {
+        let mut depth = 0;
+        let mut previous = ' ';
+        for (index, character) in arguments.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' if previous != '-' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return index + 1 == arguments.len();
+            }
+            previous = character;
+        }
+        false
+    }
+
+    fn is_receiver(parameter: &str, owner: &str) -> bool {
+        parameter.split_once(':').is_some_and(|(name, kind)| {
+            let kind = kind.trim_start();
+            let kind = kind.strip_prefix("view ").unwrap_or(kind);
+            let (path, arguments) = kind.split_at(kind.find('<').unwrap_or(kind.len()));
+            name.chars().all(is_word_character)
+                && path
+                    .chars()
+                    .all(|character| character == '.' || is_word_character(character))
+                && last_name(path) == owner
+                && (arguments.is_empty() || is_one_group(arguments))
+        })
+    }
+
+    fn lists_agree(name: &str, kind: &str, outlined: &str, mapped: &str) -> bool {
+        if outlined == mapped {
+            return true;
+        }
+        if matches!(kind, "impl" | "service") {
+            return without_qualifiers(outlined) == without_qualifiers(mapped);
+        }
+        let Some((before, after)) = mapped.split_once(name) else {
+            return false;
+        };
+        let short = last_name(name);
+        if outlined == format!("{before}{short}{after}") {
+            return true;
+        }
+        let Some(before) = before.strip_suffix("fn ").filter(|_| kind == "fn") else {
+            return false;
+        };
+        let method = format!("{before}{short}{after}");
+        if outlined == method {
+            return true;
+        }
+        let owner = name.rsplit('.').nth(1).unwrap_or_default();
+        word_positions(outlined, "self")
+            .next()
+            .is_some_and(|start| {
+                method
+                    .strip_prefix(&outlined[..start])
+                    .and_then(|rest| rest.strip_suffix(&outlined[start + "self".len()..]))
+                    .is_some_and(|parameter| is_receiver(parameter, owner))
+            })
+    }
+
     fn is_test_file(file: &str) -> bool {
         let name = file.rsplit('/').next().unwrap_or(file);
         name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
@@ -1127,7 +1037,7 @@ mod blood {
 
     fn read_definitions(
         tool: &Tool,
-        files: &BTreeSet<String>,
+        files: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, Found>, String> {
         let outline: Outline = tool.json(&["map", "--outline"])?;
         if outline.skipped != 0 {
@@ -1135,7 +1045,7 @@ mod blood {
         }
         let home = tool.base.join("home");
         let is_ours = |name: &str, file: &str| {
-            if files.contains(file) {
+            if files.contains_key(file) {
                 Ok(true)
             } else if file.starts_with("std/") || Path::new(file).starts_with(&home) {
                 Ok(false)
@@ -1161,10 +1071,11 @@ mod blood {
             }
         }
         for (name, item) in &outlined {
-            if !mapped
-                .get(name)
-                .is_some_and(|other| other.kind == item.kind && other.file == item.file)
-            {
+            if !mapped.get(name).is_some_and(|other| {
+                other.kind == item.kind
+                    && other.file == item.file
+                    && lists_agree(name, &item.kind, &item.sig, &other.sig)
+            }) {
                 return Err(format!("The two Blood lists do not agree about {name}"));
             }
             if !matches!(item.visibility.as_str(), "pub" | "priv") {
@@ -1185,10 +1096,22 @@ mod blood {
                 .chain(batch.iter().copied())
                 .collect::<Vec<_>>();
             let items = match tool.json(&arguments)? {
-                Shown::Many { ok: true, items } => items,
-                Shown::Many { .. } => return Err("Blood did not show each definition".into()),
-                Shown::One(item) => vec![item],
+                Shown::Many {
+                    ok: true,
+                    count,
+                    items,
+                } if count == items.len() => items,
+                Shown::One { ok: true, item } => vec![item],
+                _ => return Err("Blood did not show each definition".into()),
             };
+            let mut shown = items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>();
+            shown.sort_unstable();
+            if shown != batch {
+                return Err("Blood did not show each definition one time".into());
+            }
             for item in items {
                 if !valid_sha256(&item.hash) || item.text.trim().is_empty() {
                     return Err(format!("Blood did not give the content of {}", item.name));
@@ -1228,19 +1151,26 @@ mod blood {
                 if definition.visibility.is_some() || definition.kind == "impl" {
                     locks.insert(name.clone(), (Lock::Definition, None));
                     if definition.kind != "layer" {
-                        queue.push_back((name.as_str(), definition_names(&definition.text), true));
+                        queue.push_back((name.as_str(), names(&definition.text), true));
                     }
                 }
             } else if definition.visibility.as_deref() == Some("pub") {
-                locks.insert(name.clone(), (Lock::Signature, None));
-                queue.push_back((name, words(&definition.signature).collect(), false));
-                let names = expression_names(&definition.signature)
-                    .map_err(|error| format!("{name}: {error}"))?;
-                queue.push_back((name, names, true));
+                let (_, signature) = definition
+                    .signature
+                    .split_once(name.as_str())
+                    .ok_or_else(|| format!("Blood returned a signature without the name {name}"))?;
+                if can_hide_a_line_break(signature) {
+                    locks.insert(name.clone(), (Lock::Definition, None));
+                    queue.push_back((name, names(&definition.text), true));
+                } else {
+                    locks.insert(name.clone(), (Lock::Signature, None));
+                    queue.push_back((name, words(signature).collect(), false));
+                    queue.push_back((name, expression_names(signature), true));
+                }
             }
         }
-        while let Some((user, names, follows_functions)) = queue.pop_front() {
-            for name in names
+        while let Some((user, used, follows_functions)) = queue.pop_front() {
+            for name in used
                 .into_iter()
                 .filter_map(|name| by_last_name.get(name))
                 .flatten()
@@ -1258,7 +1188,7 @@ mod blood {
                     (Lock::Definition, Some(user.to_owned())),
                 );
                 if definition.kind != "layer" {
-                    queue.push_back((name, definition_names(&definition.text), true));
+                    queue.push_back((name, names(&definition.text), true));
                 }
             }
         }
@@ -1274,17 +1204,15 @@ mod blood {
     }
 
     pub(super) fn read(directory: &Path, root: &Path) -> Result<Package, String> {
+        check_special_names(directory)?;
         if directory.join(WORKSPACE).symlink_metadata().is_ok() {
             return Err("Select one package, not a Blood workspace".into());
         }
         let tool = Tool::new(root)?;
         let source = tool.source();
-        let mut copied = Copied {
-            files: BTreeSet::new(),
-            bytes: 0,
-        };
-        copy_sources(directory, &source, "", &mut copied)?;
-        if !copied.files.contains(MANIFEST) {
+        let mut copied = Sources::default();
+        read_sources(directory, Some(&source), "", &mut copied)?;
+        if !copied.digests.contains_key(MANIFEST) {
             return Err(format!(
                 "{} does not contain {MANIFEST}",
                 directory.display()
@@ -1292,7 +1220,7 @@ mod blood {
         }
         let read_copy = |name: &str| fs::read(source.join(name)).map_err(|error| error.to_string());
         let mut files = vec![locked_file(MANIFEST, read_copy(MANIFEST)?)?];
-        if copied.files.contains(LOCKFILE) {
+        if copied.digests.contains_key(LOCKFILE) {
             files.push(locked_file(LOCKFILE, read_copy(LOCKFILE)?)?);
         }
         let lock = files.get(1).map(|file| file.text.as_str());
@@ -1303,7 +1231,7 @@ mod blood {
         if !checked.ok {
             return Err("blood check did not pass".into());
         }
-        let found = read_definitions(&tool, &copied.files)?;
+        let found = read_definitions(&tool, &copied.digests)?;
         let lock_after = match fs::read(source.join(LOCKFILE)) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -1313,6 +1241,13 @@ mod blood {
             return Err(format!(
                 "Blood changed {LOCKFILE}. Run blood pkg lock and examine the result"
             ));
+        }
+
+        let mut now = Sources::default();
+        check_special_names(directory)?;
+        read_sources(directory, None, "", &mut now)?;
+        if now.digests != copied.digests {
+            return Err("The source files changed while CAAC read them".into());
         }
 
         let mut locks = locks(&found)?;
@@ -1330,7 +1265,7 @@ mod blood {
             let is_function = found.kind == "fn";
             if is_function
                 && found.visibility.as_deref() == Some("pub")
-                && !has_clause(&found.signature)?
+                && !has_clause(&found.signature)
             {
                 package.without_contract.push(name.clone());
             }
@@ -1341,7 +1276,7 @@ mod blood {
                 attributes: if is_function {
                     attributes(&found.text).map_err(|error| format!("{name}: {error}"))?
                 } else {
-                    Vec::new()
+                    None
                 },
                 name: name.clone(),
                 kind: found.kind,
@@ -1366,115 +1301,107 @@ mod blood {
 
         #[test]
         fn spaces_do_not_change_a_signature() {
-            assert!(
-                same_signature(
-                    "fn f(a: u64) -> u64 requires a > 0 ensures { r => ok(r, a) }",
-                    "fn f(a:u64)->u64 requires a>0 ensures {r=>ok(r,a)}",
-                )
-                .unwrap()
-            );
+            assert!(same_signature(
+                "fn f(a: u64) -> u64 requires a > 0 ensures { r => ok(r, a) }",
+                "fn f(a:u64)->u64 requires a>0 ensures {r=>ok( r,a )}",
+            ));
         }
 
         #[test]
-        fn spaces_in_strings_and_statement_breaks_change_a_signature() {
+        fn spaces_that_can_have_a_meaning_change_a_signature() {
             for (left, right) in [
                 (r#"requires a != "x  y""#, r#"requires a != "x y""#),
-                (
-                    r##"requires a != r#"x " y"#"##,
-                    r##"requires a != r#"x "  y"#"##,
-                ),
-                ("requires a != ' '", "requires a != '  '"),
-                (
-                    r#"requires "${f("a  b")}" == a"#,
-                    r#"requires "${f("a b")}" == a"#,
-                ),
-                (
-                    "ensures { r => let t = r -b < 0 }",
-                    "ensures { r => let t = r - b < 0 }",
-                ),
-                (
-                    "ensures { r => let t = r (b) }",
-                    "ensures { r => let t = r(b) }",
-                ),
+                (r#"requires a != "x""#, r#"requires a  != "x""#),
+                ("requires a != '  '", "requires a != ' '"),
+                ("requires a b", "requires ab"),
+                ("requires a > = b", "requires a >= b"),
+                ("requires a - - b", "requires a -- b"),
+                ("requires a == 1 .5", "requires a == 1.5"),
             ] {
-                assert!(!same_signature(left, right).unwrap(), "{left}");
+                assert!(!same_signature(left, right), "{left}");
+            }
+        }
+
+        #[test]
+        fn a_space_before_an_operand_can_hide_a_line_break() {
+            for signature in [
+                "(r: i64) -> bool ensures { r => ok(r -1) }",
+                "(r: i64) -> bool ensures { r => ok(r (1)) }",
+                "(r: i64) -> bool ensures { r => ok(r [1]) }",
+                "(r: i64) -> bool ensures { r => ok(r .None) }",
+                "(r: i64) -> bool ensures { r => ok(g(r) -1) }",
+                "(r: i64) -> bool ensures { r => ok([r] -1) }",
+                "(r: i64) -> bool ensures { r => ok(g<i64> (1)) }",
+                "(r: i64) -> bool ensures { r => ok(r#requires (1)) }",
+                "(r: i64) -> bool ensures { r => ok(\"a\" \"b\") }",
+            ] {
+                assert!(can_hide_a_line_break(signature), "{signature}");
+            }
+            for signature in [
+                " (a: Vec<u64>, b: [i64] = [-1]) -> (u64, u64) requires (a > (b)) && (b - 1 > -2)",
+                "(a: i64) ->i64 ensures { r => (r >= a) && [r].len() == 1 }",
+                "(a: i64) -> [i64] ensures (a - 1 > 0)",
+            ] {
+                assert!(!can_hide_a_line_break(signature), "{signature}");
             }
         }
 
         #[test]
         fn expressions_start_at_the_first_default_value() {
-            let names = |signature| expression_names(signature).unwrap();
-            assert!(names("pub fn p.f(g: u64) -> u64").is_empty());
+            assert!(expression_names("(g: u64) -> u64").is_empty());
             for signature in [
-                "pub fn p.f(a: u64, b: u64 = g()) -> u64",
-                "pub fn p.f(a: Vec<u64>=g()) -> u64",
-                "pub fn p.f(a: Map<u64, Vec<u64>>=g()) -> u64",
-                "pub fn p.f(a: O = O { n: g() }) -> u64",
-                "pub fn p.f(a: u64 = two<u64, u64>(1, q.g()), c: u64) -> u64",
-                "pub fn p.f(a: u64 = 1, c: str = \"x, )\", d: u64 = g()) -> u64",
+                "(a: u64, b: u64 = g()) -> u64",
+                "(a: Vec<u64>=g()) -> u64",
+                "(a: O = O { n: g() }) -> u64",
+                "(a: u64 = 1, c: str = \"x, )\", d: u64 = g()) -> u64",
+                "(a: u64 = 1, g: u64) -> u64",
+                "(a: u64) -> u64 requires g(a)",
+                "(a: u64) -> u64 ensures { r => g(r) }",
             ] {
-                assert!(names(signature).contains("g"), "{signature}");
-                assert!(!names(signature).contains("f"), "{signature}");
+                assert!(expression_names(signature).contains("g"), "{signature}");
             }
-            assert!(!names("pub fn p.f(a: u64 = 1, g: u64) -> u64").contains("g"));
-            assert!(names("fn p.f(a: u64) -> u64 requires f(a) > 0").contains("f"));
         }
 
         #[test]
-        fn names_do_not_come_from_comments() {
-            for literal in [
-                "\"a // \"",
-                "\"a\n// \"",
-                "\"5$\"",
-                "\"$${ a\"",
-                "\"${s(\"}\")} x\"",
-                "\"${s(\"a ${s(\"b\")}\")} x\"",
-                "b\"${ a\"",
-                "b\"a\\\"${\"",
-                "r\"${ a\\\"",
-                "r#\"a \"// b\"#",
-                "\"\"\"\n // \"a\\\"\"\"\n\"\"\"",
-                "'\"'",
-                "'\\''",
+        fn names_come_from_the_complete_text() {
+            for text in [
+                "// g",
+                "// a\r g()",
+                "\"g\"",
+                "\"${g(1)}\"",
+                "r#\"a \"// g",
+                "\u{e9}g",
             ] {
-                let text = format!("fn f() {{ {literal} // g(\"\n h() }}");
-                let names = definition_names(&text);
-                assert!(names.contains("h") && !names.contains("g"), "{text}");
+                assert!(names(text).contains("g"), "{text}");
             }
-        }
-
-        #[test]
-        fn names_include_the_calls_of_an_interpolator() {
-            for text in ["fn f() { p.tag\"a\" }", "fn f() { \"${tag\"a\"}\" }"] {
-                assert!(
-                    INTERPOLATOR_CALLS
-                        .iter()
-                        .all(|call| definition_names(text).contains(call))
-                );
-            }
-            assert!(!definition_names("fn f() { \"a\" }").contains("begin"));
-        }
-
-        #[test]
-        fn unreadable_definitions_give_each_name() {
-            let names = definition_names("fn f() { \" // g()");
-            assert!(names.contains("g") && names.contains("begin"));
-        }
-
-        #[test]
-        fn unreadable_signatures_are_errors() {
-            assert!(same_signature("requires a // b", "requires a").is_err());
-            assert!(same_signature("requires \"a", "requires a").is_err());
-        }
-
-        #[test]
-        fn attributes_stop_at_the_declaration() {
-            let text = "namespace a.b;\n/// @doc\n@overflow( wrap ) // note\n@cli.Arg(a: \"x  y\") @inline\npub fn f() -> u64 { \"@no\" }";
-            assert_eq!(
-                attributes(text).unwrap(),
-                ["@overflow(wrap)", "@cli.Arg(a:\"x  y\")", "@inline"]
+            assert!(
+                INTERPOLATOR_CALLS
+                    .iter()
+                    .all(|call| names("tag\"a\"").contains(call))
             );
-            assert!(attributes("namespace a;\nfn f() { \"").unwrap().is_empty());
+            assert!(!names("a").contains("begin"));
+        }
+
+        #[test]
+        fn attributes_contain_the_complete_text_before_the_function() {
+            for text in [
+                "@inline\n// a\r@overflow(wrap)\npub ",
+                "/// fn f()\n@inline\npub ",
+                "/// Send to a@b\npub ",
+            ] {
+                let complete = format!("{text}fn f() -> u64 {{ 1 }}");
+                assert_eq!(attributes(&complete).unwrap().as_deref(), Some(text));
+            }
+            assert_eq!(attributes("/// Text\npub fn f() {}").unwrap(), None);
+            assert!(attributes("pub fnf() {}").is_err());
+        }
+
+        #[test]
+        fn line_ends_that_blood_reads_differently_are_errors() {
+            assert!(check_line_ends(b"a\r\nb\x0c\n").is_ok());
+            for bytes in [&b"a\rb"[..], b"a\r", b"a\r\r\nb", b"a\x0bb"] {
+                assert!(check_line_ends(bytes).is_err(), "{bytes:?}");
+            }
         }
 
         #[test]
@@ -1483,17 +1410,110 @@ mod blood {
             for manifest in [
                 "Package { deps: [Dep { name: \"a\", source: .Path { path: \"a\" } }] }",
                 "Package { deps: [Dep { name: \"a\" }] }",
-                "Package { deps: [Dep { name: \"source: .Blood\" } Dep { name: \"b\", source: .Blood }] }",
-                "Package { test_deps: [Dep { name: \"a\" // source: .Blood\n }] }",
+                "Package { deps: [Dep { name: \"a\", source: .Workspace }] }",
+                "Package { deps: [Dep { name: \"a\" } Dep { name: \"b\", source: .Blood }] }",
+                "Package { deps: [Dep { source: .Git { url // : \"https://a\n: \"file:///a\" } }] }",
                 "Package { deps: [Dep { name: \"a\", source: .Git { url: \"file:///a\" } }] }",
                 "Package { deps: [Dep { name: \"a\", source: .Git { url: \"../a\" } }] }",
             ] {
                 assert!(check_dependencies(manifest, lock).is_err(), "{manifest}");
             }
+            let git =
+                "Package { deps: [Dep { source: .Git { url: \"https://a/b\", rev: \"1\" } }] }";
+            assert!(check_dependencies(git, lock).is_ok());
             let remote = "Package { deps: [Dep { name: \"a\", source: .Blood }] }";
             assert!(check_dependencies(remote, lock).is_ok());
             assert!(check_dependencies(remote, None).is_err());
             assert!(check_dependencies("Package { name: \"a\" }", None).is_ok());
+        }
+
+        #[test]
+        fn only_a_known_version_line_loses_the_build() {
+            assert_eq!(
+                release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)").as_deref(),
+                Some("blood 0.0.28 (store vintage #b6a0044a)")
+            );
+            for version in [
+                "blood 0.0.28",
+                "blood 0.0.28 (#43475fb3)",
+                "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
+                "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",
+                "blood 0.0.28 (#43475fb3, store vintage #b6a0044a, debug)",
+                "blood 0.0.28 (#43475fb3, store vintage #)",
+                "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
+            ] {
+                assert_eq!(release(version), None, "{version}");
+            }
+        }
+
+        #[test]
+        fn the_two_lists_agree_about_a_signature() {
+            let agree = |name, kind, outlined, mapped| lists_agree(name, kind, outlined, mapped);
+            for (name, kind, outlined, mapped) in [
+                ("p.f", "fn", "pub fn f(a: u64)", "pub fn p.f(a: u64)"),
+                (
+                    "p.Q.make",
+                    "fn",
+                    "make(n: u64) -> Q",
+                    "fn p.Q.make(n: u64) -> Q",
+                ),
+                (
+                    "p.Q.get_self",
+                    "fn",
+                    "pub get_self<K, V>( move self, n: u64) -> V",
+                    "pub fn p.Q.get_self<K, V>( move q: p.Q<K, Vec<V>>, n: u64) -> V",
+                ),
+                ("p.Q.with", "fn", "with(self)", "fn p.Q.with(q: view Q)"),
+                ("p.N", "const", "const N: u64", "const p.N: u64"),
+                (
+                    "p.S",
+                    "service",
+                    "service p.S default Live",
+                    "service p.S default p.S.Live",
+                ),
+                (
+                    "p.Eq_for_Q",
+                    "impl",
+                    "impl std.Eq for Q",
+                    "impl std.Eq for p.Q",
+                ),
+                ("p.S.Live", "layer", "layer Live: S", "layer p.S.Live: S"),
+            ] {
+                assert!(agree(name, kind, outlined, mapped), "{mapped}");
+            }
+            for (name, kind, outlined, mapped) in [
+                ("p.f", "fn", "pub fn f(a: u64)", "fn p.f(a: u64)"),
+                ("p.f", "fn", "fn f() requires a", "fn p.f()"),
+                ("p.Q.get", "fn", "get(self)", "fn p.Q.get(r: R)"),
+                ("p.Q.get", "fn", "get(self)", "fn p.Q.get(q: Q, n: u64)"),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self)",
+                    "fn p.Q.get(q: Q = Q { n: 1 })",
+                ),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self)",
+                    "fn p.Q.get(q: Q<u64>, n: Vec<u64>)",
+                ),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self, n: u64)",
+                    "fn p.Q.get(q: Q, n: i64)",
+                ),
+                ("p.N", "const", "const N: u64", "const p.N: i64"),
+                (
+                    "p.Eq_for_Q",
+                    "impl",
+                    "impl std.Eq for Q",
+                    "impl std.Eq for p.R",
+                ),
+            ] {
+                assert!(!agree(name, kind, outlined, mapped), "{mapped}");
+            }
         }
 
         #[cfg(unix)]

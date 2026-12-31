@@ -27,8 +27,8 @@ case "$*" in
     "show "*)
         [ "$*" = "$(cat "$here/recorded/show-arguments.txt")" ] || refuse "unexpected names: $*"
         cat "$here/recorded/show.json"
-        if [ -f "$here/recorded/new-lock" ]; then
-            cp "$here/recorded/new-lock" package.lock
+        if [ -f "$here/recorded/after-show" ]; then
+            . "$here/recorded/after-show"
         fi
         ;;
     *) refuse "unexpected arguments: $*" ;;

@@ -44,7 +44,7 @@ pub fn known_rows(rows: u64) -> u64
 }
 
 priv fn min_pages() -> u64 {
-    // Do not use mix or spare here.
+    // Do not use spare here.
     10
 }
 pub fn max_pages() -> u64 { 500 }
@@ -63,6 +63,15 @@ pub fn Report.take(report: Report, taken: u64, floor: u64 = take_floor()) -> u64
     requires taken >= floor
 {
     taken
+}
+
+fn above(value: i64, low: i64 = 0) -> bool { value > low }
+
+pub fn shift(value: i64) -> i64
+    requires value > 0
+    ensures { moved => above(moved -1) }
+{
+    value + 1
 }
 
 pub fn first_page(rows: Vec<u64>=no_rows(), floor: u64 = rules.first_floor(), text: u64 = text_floor()) -> u64

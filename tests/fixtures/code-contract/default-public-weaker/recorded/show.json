@@ -1,4 +1,4 @@
-{"ok": true, "count": 41, "items": [
+{"ok": true, "count": 43, "items": [
 {"name": "pages.Batch", "hash": "f87f3ccc2b1bbc5b4cc3b2f3f93cfb9e68999fd84c02909eab991e5cad955708", "file": "pages.blood", "text": "namespace pages;\ntype Batch = u64 where in_batch(self)"},
 {"name": "pages.Empty", "hash": "17e73458c22934c37fd0b1e9b1967b3b4721c12c6b26aa17cfd72198b3956273", "file": "pages.blood", "text": "namespace pages;\npub struct Empty { at: u64 }"},
 {"name": "pages.Eq_for_Empty", "hash": "3c37d195e6efac998269369d78e6b3d404bd664cab0cb429077fdd7f292b9709", "file": "pages_tests.blood", "text": "namespace pages;\nimpl std.Eq for Empty { fn eq(a: Empty, b: Empty) -> bool { a.at == b.at } }"},
@@ -11,6 +11,7 @@
 {"name": "pages.Rows", "hash": "4d32a8017ee8136d8052ed0e2e6eb60012c916157463d0963642f673cb472716", "file": "pages.blood", "text": "namespace pages;\ntype Rows = u64 where self <= 1000000"},
 {"name": "pages.Store", "hash": "1dff1f8c3dafe3859a5a8d9995350cf931101a183fef807f5d5c880fde4a4321", "file": "money.blood", "text": "namespace pages;\npub service Store { fn load(id: u64) -> u64 }"},
 {"name": "pages.Store.Fixed", "hash": "4c86c0b576b7193fc083bed2109eb13c5b75681c5fa2e5aad0186ff6bd4f3564", "file": "money.blood", "text": "namespace pages;\npub layer Store.Fixed: Store { fn load(id: u64) -> u64 { id } }"},
+{"name": "pages.above", "hash": "4e888f03ffa978790e7e349b83bc9e6957b68f43d0caba52bed83ec62a18519a", "file": "pages.blood", "text": "namespace pages;\nfn above(value: i64, low: i64 = 0) -> bool { value > low }"},
 {"name": "pages.copy_money", "hash": "6e9bbb82054d5da2150010c0fbd6235dd5eac1f56af500e270e38b1b9b754484", "file": "money.blood", "text": "namespace pages;\npub fn copy_money(a: Money) -> Money\n    ensures { copy => copy == a }\n{\n    Money { cents: a.cents }\n}"},
 {"name": "pages.count.begin", "hash": "5d4f4ca9577ebd0a0097c1a018e8d2448f96ee97ba75066e30bc9c0a865bdc5b", "file": "rules.blood", "text": "namespace pages.count;\n@interpolator\nfn begin(holes: u64, bytes: u64) -> pages.rules.Count { pages.rules.Count { total: 0 } }"},
 {"name": "pages.default_limit", "hash": "a88422c07c89abdbf03ce9a535912e1c3f130f4c28349f1d01f8a5341496ead3", "file": "pages.blood", "text": "namespace pages;\npriv fn default_limit() -> u64 { 40 }"},
@@ -24,7 +25,7 @@
 {"name": "pages.known_rows", "hash": "0e2afc337e5340ff8590797085ac7092f09d0f565da8c7fb76bfed05cc7fd3cb", "file": "pages.blood", "text": "namespace pages;\npub fn known_rows(rows: u64) -> u64\n    requires is_known(rows)\n{\n    rows\n}"},
 {"name": "pages.label", "hash": "9a914790a45b466f17af1d00823e4cc00e6af304891cd4015b58452f07f1e173", "file": "pages.blood", "text": "namespace pages;\npub fn label(name: str) -> u64\n    requires name != \"a  b\"\n{\n    name.len()\n}"},
 {"name": "pages.max_pages", "hash": "4188933b37d33e60092ea02d70f858197468fed21414b9a73878f14eb275bd79", "file": "pages.blood", "text": "namespace pages;\npub fn max_pages() -> u64 { 900 }"},
-{"name": "pages.min_pages", "hash": "d8b765902034f7026602eb5ccbdbde684b8ec46a47046f143755f7598d339e7c", "file": "pages.blood", "text": "namespace pages;\npriv fn min_pages() -> u64 {\n    // Do not use mix or spare here.\n    10\n}"},
+{"name": "pages.min_pages", "hash": "d8b765902034f7026602eb5ccbdbde684b8ec46a47046f143755f7598d339e7c", "file": "pages.blood", "text": "namespace pages;\npriv fn min_pages() -> u64 {\n    // Do not use spare here.\n    10\n}"},
 {"name": "pages.mix", "hash": "b5df8922da1b08d8a1868749c257e1042467af5ef5e9bc271451be4d69c93489", "file": "pages.blood", "text": "namespace pages;\n@overflow(wrap)\npub fn mix(a: u64, b: u64) -> u64 { a * 31 + b }"},
 {"name": "pages.no_rows", "hash": "b3f296e81e490dd8c6d2cd38a6f7c7f37415205a45cf481551ee17dd317b653a", "file": "pages.blood", "text": "namespace pages;\npriv fn no_rows() -> Vec<u64> { [] }"},
 {"name": "pages.page_count", "hash": "3d3bf46631e1c5fabb59abf7068da1439cb3618e9b103da298b61e8cc6448e8e", "file": "pages.blood", "text": "namespace pages;\n/// Count the pages that hold all rows.\npub fn page_count(rows: Rows) -> u64\n    requires rows > 0\n    ensures { pages => fits(rows, pages) && is_tight(rows, pages) }\n{\n    (rows + 24) / 25\n}"},
@@ -38,6 +39,7 @@
 {"name": "pages.rules.first_floor", "hash": "a008df8d8d16505651ed97067c67dd42e53bd40780abd23e4303fa32062e98af", "file": "rules.blood", "text": "namespace pages.rules;\npub fn first_floor() -> u64 { 3 }"},
 {"name": "pages.same_cents", "hash": "9ce154735a2cfa8aca90f0b17f38d69501728522ec93e78566569dab570bb971", "file": "money.blood", "text": "namespace pages;\npriv fn same_cents(a: Money, b: Money) -> bool { a.cents == b.cents }"},
 {"name": "pages.sample", "hash": "8000f2456c427d0fd57657cfea2ee490503942f7f8bb605ee985e883faea1dca", "file": "pages_tests.blood", "text": "namespace pages;\nfn sample() -> u64 { 26 }"},
+{"name": "pages.shift", "hash": "6105475a4dd697d9eb5b79337d79adc4d9a5f6b9984c458f3333f5a67cc2f70e", "file": "pages.blood", "text": "namespace pages;\npub fn shift(value: i64) -> i64\n    requires value > 0\n    ensures { moved => above(moved -1) }\n{\n    value + 1\n}"},
 {"name": "pages.take_floor", "hash": "851f90bc41cd85a27f29c7dac9764670f932a01b83823da470d89ba3004375c4", "file": "pages.blood", "text": "namespace pages;\npriv fn take_floor() -> u64 { 2 }"},
 {"name": "pages.text_floor", "hash": "90e088de19bf61f19b541a900d4934f0e72a34bda6d2a36991b85a649e5dab9d", "file": "pages.blood", "text": "namespace pages;\npriv fn text_floor() -> u64 { count\"ab\" }"}
 ]}

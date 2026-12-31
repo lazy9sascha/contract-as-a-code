@@ -64,7 +64,7 @@ pub fn known_rows(rows: u64) -> u64
 }
 
 priv fn min_pages() -> u64 {
-    // Do not use mix or spare here.
+    // Do not use spare here.
     10
 }
 pub fn max_pages() -> u64 { 500 }
@@ -83,6 +83,15 @@ pub fn Report.take(report: Report, taken: u64, floor: u64 = take_floor()) -> u64
     requires taken >= floor
 {
     taken
+}
+
+fn above(value: i64, low: i64 = 0) -> bool { value > low }
+
+pub fn shift(value: i64) -> i64
+    requires value > 0
+    ensures { moved => above(moved -1) }
+{
+    value + 1
 }
 
 pub fn first_page(rows: Vec<u64>=no_rows(), floor: u64 = rules.first_floor(), text: u64 = text_floor()) -> u64
@@ -151,13 +160,9 @@ VARIANTS = {
         (PAGES, "requires rows > 0\n    " + ENSURES,
          "requires   rows>0 ensures {pages=>fits( rows,pages )&&\n        is_tight(rows,pages)}"),
         (PAGES, "{ pages * PAGE >= rows }", "{\n    pages*PAGE  >=  rows\n}"),
-        (PAGES, "@overflow(wrap)", "@overflow( wrap )"),
     ],
     "private-helper-added": [
         (PAGES, "(rows + 24) / 25\n}", "round_up(rows)\n}\n\npriv fn round_up(rows: u64) -> u64 { (rows + 24) / 25 }"),
-    ],
-    "comment-names": [
-        (PAGES, "{ a * 31 + b }", "{ a * 33 + b }\n\npriv fn spare() -> u64 { 1 }"),
     ],
     "ensures-weaker": [(PAGES, ENSURES, "ensures { pages => fits(rows, pages) }")],
     "requires-removed": [(PAGES, "    requires rows > 0\n", "")],
@@ -186,6 +191,9 @@ VARIANTS = {
     "constant-changed": [(PAGES, "PAGE: u64 = 25", "PAGE: u64 = 26")],
     "constant-private": [(PAGES, "const PAGE", "priv const PAGE")],
     "function-private": [(PAGES, "pub fn mix", "priv fn mix")],
+    "comment-name-added": [(PAGES, "pub fn report", "priv fn spare() -> u64 { 1 }\n\npub fn report")],
+    "line-break-added": [(PAGES, "above(moved -1)", "above(moved\n        -1)")],
+    "attribute-in-comment": [(PAGES, "@overflow(wrap)", "// @overflow(wrap)")],
     "attribute-removed": [(PAGES, "@overflow(wrap)\n", "")],
     "field-added": [(PAGES, "pub pages: u64 }", "pub pages: u64, pub last: u64 = 0 }")],
     "error-added": [
