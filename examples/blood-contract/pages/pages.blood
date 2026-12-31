@@ -1,0 +1,12 @@
+namespace pages
+
+type Rows = u64 where self <= 1000000
+
+priv fn fits(rows: u64, pages: u64) -> bool { pages * 25 >= rows }
+
+pub fn page_count(rows: Rows) -> u64
+    requires rows > 0
+    ensures { pages => fits(rows, pages) }
+{
+    (rows + 24) / 25
+}

@@ -1,0 +1,35 @@
+{
+  "title": "Check a contract in Blood code",
+  "package": "pages",
+  "requirements": ["blood", "caac code", "python3"],
+  "demo": "sh examples/blood-contract/demo.sh",
+  "demo_acceptance": "Automatic only in the temporary copy",
+  "feature_map": [
+    {
+      "change": "Replace (rows + 24) / 25 with (rows - 1) / 25 + 1 in pages.page_count",
+      "status": "passed",
+      "exit": 0
+    },
+    {
+      "change": "Make pages.fits return true",
+      "status": "blocked",
+      "code": "contract-changed",
+      "exit": 1
+    }
+  ],
+  "workflow": [
+    "Record the package outside the checkout.",
+    "The owner reviews and accepts a copy.",
+    "The agent edits the package without write access to the accepted file.",
+    "CI compares the package with the read-only copy."
+  ],
+  "ci": {
+    "runner": ["self-hosted", "macOS", "ARM64"],
+    "command": "caac code check examples/blood-contract/pages --accepted /contracts/pages.json",
+    "error_exit": 2
+  },
+  "limits": [
+    "CAAC does not prove that function bodies obey their contracts.",
+    "Real Blood testing covered only Blood 0.0.28 on macOS arm64."
+  ]
+}

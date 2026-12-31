@@ -49,6 +49,31 @@ to the binding before committing. By default, verification makes no mutations.
 
 [Project homepage and live feature map](https://lazy9sascha.github.io/contract-as-a-code/) · [GitHub Discussions](https://github.com/lazy9sascha/contract-as-a-code/discussions)
 
+## Contracts in Blood code (experimental)
+
+Check a Blood package without a Markdown contract or a test.
+
+```blood
+type Rows = u64 where self <= 1000000
+priv fn fits(rows: u64, pages: u64) -> bool { pages * 25 >= rows }
+pub fn page_count(rows: Rows) -> u64
+    requires rows > 0
+    ensures { pages => fits(rows, pages) }
+{
+    (rows + 24) / 25
+}
+```
+
+From the [example](examples/blood-contract/README.md), run the first command.
+Have the owner [review and accept a copy](docs/code-contract.md#accept-a-contract) outside the checkout before the second.
+
+```sh
+caac code record pages --out "$HOME/pending.json"
+caac code check pages --accepted "$HOME/accepted.json"
+```
+
+Rewriting the body of `page_count` can pass. Making `fits` return `true` gives `"status": "blocked"` (`contract-changed` on `pages.fits`).
+
 ## Project description
 
 In PigeonMQ, a conflicting resend must return `Conflict` and leave the original
