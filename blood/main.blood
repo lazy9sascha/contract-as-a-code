@@ -22,7 +22,7 @@ priv fn limits() -> Vec<str>
 }
 
 priv fn run_command(args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad }
 {
     if args.len() != 4 || !((args[0] == "record" && args[2] == "--out") ||
