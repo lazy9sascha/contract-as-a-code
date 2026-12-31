@@ -96,13 +96,15 @@ flowchart TD
 CAAC stops with exit 2 in these cases:
 
 - blood check fails, or Blood skips a definition.
-- The output of Blood is not as expected, or a definition cannot be read.
-- The lists of definitions from Blood do not agree.
+- The output of Blood is not as expected, or Blood does not show each definition exactly one time.
+- The lists of definitions or signatures from Blood do not agree.
 - The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.
 - The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
 - The package contains a symbolic link to a directory or to a .blood file.
+- A file name is different from package.blood, package.lock, workspace.blood or the .blood suffix only in case. Blood can read such a file on storage that ignores case.
 - A .blood file or package.lock contains a carriage return without a line feed, or a vertical tab. CAAC permits Windows line ends.
-- The accepted file or the blood command is in the checkout.
+- The accepted file or the blood command is in the checkout. The record command examines the location again before it writes the file.
+- A source file changes while CAAC reads the package.
 - The sources or the output are larger than the limit, or Blood uses more than 300 seconds.
 
 ## Limits
@@ -114,6 +116,9 @@ CAAC stops with exit 2 in these cases:
 - CAAC checks a workspace member without dependencies alone. It does not read workspace.blood or the other members. A member that uses a different member gives exit 2.
 - A different Blood version or store vintage blocks a check. Record the contract again and examine it.
 - CAAC does not find a changed blood program that has the same version number and store vintage.
+- CAAC trusts the replies of the blood command. It cannot find a definition that Blood omits from all replies.
+- A new or changed public function in a test file does not block, if no contract uses it.
+- An interrupt can leave the temporary copy of the sources and a Blood process. Remove the copy and stop the process.
 - CAAC reads only Blood code.
 
 ## Test with a real Blood command

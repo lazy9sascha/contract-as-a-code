@@ -401,6 +401,7 @@ pub fn record(directory: &Path, out: &Path) -> Result<Recorded, String> {
         },
         contract: package.contract,
     };
+    require_outside(out, &root)?;
     let mut bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
     if bytes.len() > ACCEPTED_LIMIT {
@@ -623,16 +624,39 @@ mod blood {
         Ok(())
     }
 
-    struct Copied {
-        files: BTreeSet<String>,
+    fn check_special_names(directory: &Path) -> Result<(), String> {
+        let names = fs::read_dir(directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| error.to_string())?;
+        for expected in [MANIFEST, LOCKFILE, WORKSPACE] {
+            let has_alias = names
+                .iter()
+                .any(|name| name != expected && name.eq_ignore_ascii_case(expected));
+            let is_found = directory.join(expected).symlink_metadata().is_ok();
+            if has_alias || (is_found && !names.iter().any(|name| name == expected)) {
+                return Err(format!(
+                    "The package has a file name that is almost {expected}. Use the exact name"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct Sources {
+        digests: BTreeMap<String, String>,
         bytes: usize,
     }
 
-    fn copy_sources(
+    fn read_sources(
         source: &Path,
-        destination: &Path,
+        copy: Option<&Path>,
         prefix: &str,
-        copied: &mut Copied,
+        sources: &mut Sources,
     ) -> Result<(), String> {
         let entries = fs::read_dir(source).map_err(|error| error.to_string())?;
         for entry in entries {
@@ -640,10 +664,13 @@ mod blood {
             let path = entry.path();
             let kind = entry.file_type().map_err(|error| error.to_string())?;
             let name = entry.file_name();
-            let is_source = Path::new(&name)
+            let extension = Path::new(&name)
                 .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("blood"))
-                || (prefix.is_empty() && name == LOCKFILE);
+                .filter(|extension| !kind.is_dir() && extension.eq_ignore_ascii_case("blood"));
+            if extension.is_some_and(|extension| extension != "blood") {
+                return Err(format!("Use the exact suffix .blood: {}", path.display()));
+            }
+            let is_source = extension.is_some() || (prefix.is_empty() && name == LOCKFILE);
             if kind.is_symlink() {
                 if is_source || path.is_dir() {
                     return Err(format!(
@@ -660,21 +687,23 @@ mod blood {
                 .to_str()
                 .ok_or_else(|| format!("Use a UTF-8 file name: {}", path.display()))?;
             let relative = format!("{prefix}{name}");
-            let target = destination.join(name);
+            let target = copy.map(|directory| directory.join(name));
             if kind.is_dir() {
-                copy_sources(&path, &target, &format!("{relative}/"), copied)?;
+                read_sources(&path, target.as_deref(), &format!("{relative}/"), sources)?;
                 continue;
             }
             let bytes = read_regular(&path, FILE_LIMIT)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             check_line_ends(&bytes).map_err(|error| format!("{relative}: {error}"))?;
-            copied.bytes += bytes.len();
-            copied.files.insert(relative);
-            if copied.bytes > TOTAL_LIMIT || copied.files.len() > COUNT_LIMIT {
+            sources.bytes += bytes.len();
+            sources.digests.insert(relative, digest(&bytes));
+            if sources.bytes > TOTAL_LIMIT || sources.digests.len() > COUNT_LIMIT {
                 return Err("The package is larger than the source limit".into());
             }
-            fs::create_dir_all(destination).map_err(|error| error.to_string())?;
-            fs::write(&target, bytes).map_err(|error| error.to_string())?;
+            if let (Some(directory), Some(target)) = (copy, target) {
+                fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+                fs::write(target, bytes).map_err(|error| error.to_string())?;
+            }
         }
         Ok(())
     }
@@ -885,6 +914,7 @@ mod blood {
         kind: String,
         file: String,
         visibility: String,
+        sig: String,
     }
 
     #[derive(Deserialize)]
@@ -898,8 +928,16 @@ mod blood {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Shown {
-        Many { ok: bool, items: Vec<Source> },
-        One(Source),
+        Many {
+            ok: bool,
+            count: usize,
+            items: Vec<Source>,
+        },
+        One {
+            ok: bool,
+            #[serde(flatten)]
+            item: Source,
+        },
     }
 
     #[derive(Deserialize)]
@@ -917,6 +955,81 @@ mod blood {
         visibility: Option<String>,
     }
 
+    fn without_qualifiers(signature: &str) -> String {
+        signature
+            .split_inclusive('.')
+            .map(|part| match part.strip_suffix('.') {
+                Some(before) if before.ends_with(is_word_character) => {
+                    before.trim_end_matches(is_word_character)
+                }
+                _ => part,
+            })
+            .collect()
+    }
+
+    fn is_one_group(arguments: &str) -> bool {
+        let mut depth = 0;
+        let mut previous = ' ';
+        for (index, character) in arguments.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' if previous != '-' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return index + 1 == arguments.len();
+            }
+            previous = character;
+        }
+        false
+    }
+
+    fn is_receiver(parameter: &str, owner: &str) -> bool {
+        parameter.split_once(':').is_some_and(|(name, kind)| {
+            let kind = kind.trim_start();
+            let kind = kind.strip_prefix("view ").unwrap_or(kind);
+            let (path, arguments) = kind.split_at(kind.find('<').unwrap_or(kind.len()));
+            name.chars().all(is_word_character)
+                && path
+                    .chars()
+                    .all(|character| character == '.' || is_word_character(character))
+                && last_name(path) == owner
+                && (arguments.is_empty() || is_one_group(arguments))
+        })
+    }
+
+    fn lists_agree(name: &str, kind: &str, outlined: &str, mapped: &str) -> bool {
+        if outlined == mapped {
+            return true;
+        }
+        if matches!(kind, "impl" | "service") {
+            return without_qualifiers(outlined) == without_qualifiers(mapped);
+        }
+        let Some((before, after)) = mapped.split_once(name) else {
+            return false;
+        };
+        let short = last_name(name);
+        if outlined == format!("{before}{short}{after}") {
+            return true;
+        }
+        let Some(before) = before.strip_suffix("fn ").filter(|_| kind == "fn") else {
+            return false;
+        };
+        let method = format!("{before}{short}{after}");
+        if outlined == method {
+            return true;
+        }
+        let owner = name.rsplit('.').nth(1).unwrap_or_default();
+        word_positions(outlined, "self")
+            .next()
+            .is_some_and(|start| {
+                method
+                    .strip_prefix(&outlined[..start])
+                    .and_then(|rest| rest.strip_suffix(&outlined[start + "self".len()..]))
+                    .is_some_and(|parameter| is_receiver(parameter, owner))
+            })
+    }
+
     fn is_test_file(file: &str) -> bool {
         let name = file.rsplit('/').next().unwrap_or(file);
         name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
@@ -924,7 +1037,7 @@ mod blood {
 
     fn read_definitions(
         tool: &Tool,
-        files: &BTreeSet<String>,
+        files: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, Found>, String> {
         let outline: Outline = tool.json(&["map", "--outline"])?;
         if outline.skipped != 0 {
@@ -932,7 +1045,7 @@ mod blood {
         }
         let home = tool.base.join("home");
         let is_ours = |name: &str, file: &str| {
-            if files.contains(file) {
+            if files.contains_key(file) {
                 Ok(true)
             } else if file.starts_with("std/") || Path::new(file).starts_with(&home) {
                 Ok(false)
@@ -958,10 +1071,11 @@ mod blood {
             }
         }
         for (name, item) in &outlined {
-            if !mapped
-                .get(name)
-                .is_some_and(|other| other.kind == item.kind && other.file == item.file)
-            {
+            if !mapped.get(name).is_some_and(|other| {
+                other.kind == item.kind
+                    && other.file == item.file
+                    && lists_agree(name, &item.kind, &item.sig, &other.sig)
+            }) {
                 return Err(format!("The two Blood lists do not agree about {name}"));
             }
             if !matches!(item.visibility.as_str(), "pub" | "priv") {
@@ -982,10 +1096,22 @@ mod blood {
                 .chain(batch.iter().copied())
                 .collect::<Vec<_>>();
             let items = match tool.json(&arguments)? {
-                Shown::Many { ok: true, items } => items,
-                Shown::Many { .. } => return Err("Blood did not show each definition".into()),
-                Shown::One(item) => vec![item],
+                Shown::Many {
+                    ok: true,
+                    count,
+                    items,
+                } if count == items.len() => items,
+                Shown::One { ok: true, item } => vec![item],
+                _ => return Err("Blood did not show each definition".into()),
             };
+            let mut shown = items
+                .iter()
+                .map(|item| item.name.as_str())
+                .collect::<Vec<_>>();
+            shown.sort_unstable();
+            if shown != batch {
+                return Err("Blood did not show each definition one time".into());
+            }
             for item in items {
                 if !valid_sha256(&item.hash) || item.text.trim().is_empty() {
                     return Err(format!("Blood did not give the content of {}", item.name));
@@ -1078,17 +1204,15 @@ mod blood {
     }
 
     pub(super) fn read(directory: &Path, root: &Path) -> Result<Package, String> {
+        check_special_names(directory)?;
         if directory.join(WORKSPACE).symlink_metadata().is_ok() {
             return Err("Select one package, not a Blood workspace".into());
         }
         let tool = Tool::new(root)?;
         let source = tool.source();
-        let mut copied = Copied {
-            files: BTreeSet::new(),
-            bytes: 0,
-        };
-        copy_sources(directory, &source, "", &mut copied)?;
-        if !copied.files.contains(MANIFEST) {
+        let mut copied = Sources::default();
+        read_sources(directory, Some(&source), "", &mut copied)?;
+        if !copied.digests.contains_key(MANIFEST) {
             return Err(format!(
                 "{} does not contain {MANIFEST}",
                 directory.display()
@@ -1096,7 +1220,7 @@ mod blood {
         }
         let read_copy = |name: &str| fs::read(source.join(name)).map_err(|error| error.to_string());
         let mut files = vec![locked_file(MANIFEST, read_copy(MANIFEST)?)?];
-        if copied.files.contains(LOCKFILE) {
+        if copied.digests.contains_key(LOCKFILE) {
             files.push(locked_file(LOCKFILE, read_copy(LOCKFILE)?)?);
         }
         let lock = files.get(1).map(|file| file.text.as_str());
@@ -1107,7 +1231,7 @@ mod blood {
         if !checked.ok {
             return Err("blood check did not pass".into());
         }
-        let found = read_definitions(&tool, &copied.files)?;
+        let found = read_definitions(&tool, &copied.digests)?;
         let lock_after = match fs::read(source.join(LOCKFILE)) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -1117,6 +1241,13 @@ mod blood {
             return Err(format!(
                 "Blood changed {LOCKFILE}. Run blood pkg lock and examine the result"
             ));
+        }
+
+        let mut now = Sources::default();
+        check_special_names(directory)?;
+        read_sources(directory, None, "", &mut now)?;
+        if now.digests != copied.digests {
+            return Err("The source files changed while CAAC read them".into());
         }
 
         let mut locks = locks(&found)?;
@@ -1312,6 +1443,76 @@ mod blood {
                 "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
             ] {
                 assert_eq!(release(version), None, "{version}");
+            }
+        }
+
+        #[test]
+        fn the_two_lists_agree_about_a_signature() {
+            let agree = |name, kind, outlined, mapped| lists_agree(name, kind, outlined, mapped);
+            for (name, kind, outlined, mapped) in [
+                ("p.f", "fn", "pub fn f(a: u64)", "pub fn p.f(a: u64)"),
+                (
+                    "p.Q.make",
+                    "fn",
+                    "make(n: u64) -> Q",
+                    "fn p.Q.make(n: u64) -> Q",
+                ),
+                (
+                    "p.Q.get_self",
+                    "fn",
+                    "pub get_self<K, V>( move self, n: u64) -> V",
+                    "pub fn p.Q.get_self<K, V>( move q: p.Q<K, Vec<V>>, n: u64) -> V",
+                ),
+                ("p.Q.with", "fn", "with(self)", "fn p.Q.with(q: view Q)"),
+                ("p.N", "const", "const N: u64", "const p.N: u64"),
+                (
+                    "p.S",
+                    "service",
+                    "service p.S default Live",
+                    "service p.S default p.S.Live",
+                ),
+                (
+                    "p.Eq_for_Q",
+                    "impl",
+                    "impl std.Eq for Q",
+                    "impl std.Eq for p.Q",
+                ),
+                ("p.S.Live", "layer", "layer Live: S", "layer p.S.Live: S"),
+            ] {
+                assert!(agree(name, kind, outlined, mapped), "{mapped}");
+            }
+            for (name, kind, outlined, mapped) in [
+                ("p.f", "fn", "pub fn f(a: u64)", "fn p.f(a: u64)"),
+                ("p.f", "fn", "fn f() requires a", "fn p.f()"),
+                ("p.Q.get", "fn", "get(self)", "fn p.Q.get(r: R)"),
+                ("p.Q.get", "fn", "get(self)", "fn p.Q.get(q: Q, n: u64)"),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self)",
+                    "fn p.Q.get(q: Q = Q { n: 1 })",
+                ),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self)",
+                    "fn p.Q.get(q: Q<u64>, n: Vec<u64>)",
+                ),
+                (
+                    "p.Q.get",
+                    "fn",
+                    "get(self, n: u64)",
+                    "fn p.Q.get(q: Q, n: i64)",
+                ),
+                ("p.N", "const", "const N: u64", "const p.N: i64"),
+                (
+                    "p.Eq_for_Q",
+                    "impl",
+                    "impl std.Eq for Q",
+                    "impl std.Eq for p.R",
+                ),
+            ] {
+                assert!(!agree(name, kind, outlined, mapped), "{mapped}");
             }
         }
 

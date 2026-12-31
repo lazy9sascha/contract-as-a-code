@@ -176,6 +176,31 @@ impl Fixture {
         fs::write(self.root.path().join("bin/package").join(name), text).unwrap();
     }
 
+    fn run_after_show(&self, script: &str) {
+        fs::write(self.recorded("after-show"), script).unwrap();
+    }
+
+    fn keep_one_definition(&self, name: &str) {
+        let keep = |items: &mut Value| {
+            items
+                .as_array_mut()
+                .unwrap()
+                .retain(|item| item["name"] == name);
+        };
+        edit(&self.recorded("outline.json"), |o| keep(&mut o["outline"]));
+        edit(&self.recorded("all.json"), keep);
+        edit(&self.recorded("show.json"), |show| {
+            keep(&mut show["items"]);
+            *show = show["items"][0].take();
+            show["ok"] = json!(true);
+        });
+        fs::write(
+            self.recorded("show-arguments.txt"),
+            format!("show {name}\n"),
+        )
+        .unwrap();
+    }
+
     fn change_source(&self, name: &str, change: impl FnOnce(String) -> String) {
         let source = fs::read_to_string(self.package().join(name)).unwrap();
         self.write_source(name, &change(source));
@@ -452,8 +477,82 @@ fn a_nested_repository_does_not_move_the_checkout() {
 
 #[test]
 fn incomplete_blood_output_is_an_error() {
-    let cases: [(&str, Damage, &str); 9] = [
+    let cases: [(&str, Damage, &str); 21] = [
         ("outline.json", |o| o["skipped"] = json!(1), "skipped 1"),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(-1),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(null),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!("0"),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(false),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| o["skipped"] = json!(0.0),
+            "unexpected JSON",
+        ),
+        (
+            "outline.json",
+            |o| {
+                let sig = o["outline"][0]["sig"].as_str().unwrap().to_owned();
+                o["outline"][0]["sig"] = json!(format!("{sig} requires true"));
+            },
+            "do not agree",
+        ),
+        (
+            "all.json",
+            |all| {
+                let sig = all[0]["sig"].as_str().unwrap().to_owned();
+                all[0]["sig"] = json!(format!("{sig} requires true"));
+            },
+            "do not agree",
+        ),
+        (
+            "show.json",
+            |show| {
+                let item = show["items"][0].clone();
+                show["items"].as_array_mut().unwrap().push(item);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| show["items"][0] = show["items"][1].clone(),
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| {
+                let mut item = show["items"][0].clone();
+                item["name"] = json!("pages.other");
+                show["items"].as_array_mut().unwrap().push(item);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        (
+            "show.json",
+            |show| {
+                show["items"].as_array_mut().unwrap().remove(0);
+                show["count"] = json!(show["items"].as_array().unwrap().len());
+            },
+            "one time",
+        ),
+        ("show.json", |show| show["count"] = json!(1), "did not show"),
         (
             "outline.json",
             |o| {
@@ -514,6 +613,86 @@ fn incomplete_blood_output_is_an_error() {
     fs::remove_file(fixture.recorded("check-exit")).unwrap();
     fs::write(fixture.recorded("all.json"), "[").unwrap();
     fixture.assert_record_error("unexpected JSON");
+}
+
+#[test]
+fn a_reply_with_one_definition_must_be_ok() {
+    let fixture = Fixture::new("base");
+    fixture.keep_one_definition("pages.mix");
+    fixture.accept();
+    fixture.report(0);
+    edit(&fixture.recorded("show.json"), |show| {
+        show["ok"] = json!(false)
+    });
+    fixture.assert_error(&fixture.check(), "did not show");
+    edit(&fixture.recorded("show.json"), |show| {
+        show.as_object_mut().unwrap().remove("ok");
+    });
+    fixture.assert_error(&fixture.check(), "unexpected JSON");
+}
+
+#[test]
+fn file_names_with_a_different_case_are_errors() {
+    for (name, message) in [
+        ("Package.lock", "almost package.lock"),
+        ("Package.blood", "almost package.blood"),
+        ("Workspace.blood", "almost workspace.blood"),
+        ("extra.BLOOD", "exact suffix .blood"),
+    ] {
+        for is_link in [false, true] {
+            let fixture = Fixture::new("base");
+            fixture.accept();
+            let path = fixture.package().join(name);
+            let _ = fs::remove_file(&path);
+            if is_link {
+                symlink("pages.blood", path).unwrap();
+            } else {
+                fs::write(path, "\n").unwrap();
+            }
+            fixture.assert_error(&fixture.check(), message);
+        }
+    }
+
+    let fixture = Fixture::new("base");
+    fs::write(fixture.package().join("pac\u{212a}age.lock"), "\n").unwrap();
+    if fixture.package().join("package.lock").exists() {
+        fixture.assert_record_error("almost package.lock");
+    }
+}
+
+#[test]
+fn a_source_change_during_the_check_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    for script in [
+        "echo >> pages.blood",
+        "echo 'namespace pages' > extra.blood",
+        "rm rules.blood",
+        "echo 'Lock { deps: [] }' > package.lock",
+    ] {
+        fixture.select("base");
+        fixture.run_after_show(&format!(
+            "(cd '{}' && {script})",
+            fixture.package().display()
+        ));
+        fixture.assert_error(&fixture.check(), "changed while CAAC read them");
+    }
+}
+
+#[test]
+fn an_output_directory_that_moves_into_the_checkout_is_an_error() {
+    let fixture = Fixture::new("base");
+    let root = fixture.root.path();
+    let output = root.join("output");
+    fs::create_dir(&output).unwrap();
+    fixture.run_after_show(&format!(
+        "(cd '{}' && rmdir output && ln -s checkout output)",
+        root.display()
+    ));
+    let result = fixture.caac("record", "--out", &output.join("contract.json"));
+    fixture.assert_error(&result, "outside the checkout");
+    assert!(output.is_symlink());
+    assert!(!root.join("checkout/contract.json").exists());
 }
 
 #[test]
@@ -602,10 +781,10 @@ fn a_locked_dependency_is_not_part_of_the_package() {
     fixture.accept();
     fixture.report(0);
 
-    fs::write(fixture.recorded("new-lock"), "Lock { deps: [1] }\n").unwrap();
+    fixture.run_after_show("echo 'Lock { deps: [1] }' > package.lock");
     fixture.assert_error(&fixture.check(), "Blood changed package.lock");
 
-    fs::remove_file(fixture.recorded("new-lock")).unwrap();
+    fs::remove_file(fixture.recorded("after-show")).unwrap();
     fixture.write_source("package.lock", "Lock { deps: [ ] }\n");
     change(&fixture.report(1), "contract-changed", "package.lock");
 }
@@ -613,7 +792,7 @@ fn a_locked_dependency_is_not_part_of_the_package() {
 #[test]
 fn a_new_lock_file_is_an_error() {
     let fixture = Fixture::new("base");
-    fs::write(fixture.recorded("new-lock"), "Lock { deps: [] }\n").unwrap();
+    fixture.run_after_show("echo 'Lock { deps: [] }' > package.lock");
     fixture.assert_record_error("Blood changed package.lock");
 }
 
