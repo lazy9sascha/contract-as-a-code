@@ -696,6 +696,18 @@ mod blood {
         Ok(program)
     }
 
+    fn release(version: &str) -> Option<String> {
+        let (number, builds) = version.strip_prefix("blood ")?.split_once(" (#")?;
+        let (build, vintage) = builds.strip_suffix(')')?.split_once(", store vintage #")?;
+        let is_id = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let is_number = number.split('.').count() == 3
+            && number
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+        (is_number && is_id(build) && is_id(vintage))
+            .then(|| format!("blood {number} (store vintage #{vintage})"))
+    }
+
     fn excerpt(bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes)
             .chars()
@@ -829,7 +841,7 @@ mod blood {
                     excerpt(&output.stderr)
                 ));
             }
-            Ok(version)
+            Ok(release(&version).unwrap_or(version))
         }
 
         fn json<T: DeserializeOwned>(&self, arguments: &[&str]) -> Result<T, String> {
@@ -1282,6 +1294,25 @@ mod blood {
             assert!(check_dependencies(remote, lock).is_ok());
             assert!(check_dependencies(remote, None).is_err());
             assert!(check_dependencies("Package { name: \"a\" }", None).is_ok());
+        }
+
+        #[test]
+        fn only_a_known_version_line_loses_the_build() {
+            assert_eq!(
+                release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)").as_deref(),
+                Some("blood 0.0.28 (store vintage #b6a0044a)")
+            );
+            for version in [
+                "blood 0.0.28",
+                "blood 0.0.28 (#43475fb3)",
+                "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
+                "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",
+                "blood 0.0.28 (#43475fb3, store vintage #b6a0044a, debug)",
+                "blood 0.0.28 (#43475fb3, store vintage #)",
+                "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
+            ] {
+                assert_eq!(release(version), None, "{version}");
+            }
         }
 
         #[cfg(unix)]

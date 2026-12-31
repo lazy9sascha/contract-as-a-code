@@ -60,7 +60,7 @@
     },
     {
       "feature": "Package files and tool",
-      "behavior": "Lock the bytes of package.blood and package.lock, and the complete version line of Blood."
+      "behavior": "Lock the bytes of package.blood and package.lock. Lock the version number and the store vintage of Blood, but not the build ID. The build ID is different on each platform. An accepted file thus works on a different platform with the same Blood release. If the version line does not have the known form, lock the complete line."
     },
     {
       "feature": "Report",
@@ -77,7 +77,7 @@
     { "code": "contract-removed", "meaning": "An accepted definition or package file is not in the package." },
     { "code": "acceptance-pending", "meaning": "The status is not accepted, or the owner has no name." },
     { "code": "acceptance-mismatch", "meaning": "A SHA-256 in the file does not agree with the contract in the file." },
-    { "code": "tool-changed", "meaning": "The Blood version is different from the accepted version." }
+    { "code": "tool-changed", "meaning": "The version number or the store vintage of Blood is different from the accepted value, or the version line does not have the known form." }
   ],
   "errors": [
     "blood check fails, or Blood skips a definition.",
@@ -96,7 +96,8 @@
     "CAAC does not check who wrote the name of the owner. The accepted file is not signed.",
     "CAAC does not find a hard link. The accepted file can be a hard link to a file in the checkout. The agent can then change the accepted contract.",
     "CAAC checks a workspace member without dependencies alone. It does not read workspace.blood or the other members. A member that uses a different member gives exit 2.",
-    "A different Blood version or build can block a check. Record the contract again and examine it.",
+    "A different Blood version or store vintage blocks a check. Record the contract again and examine it.",
+    "CAAC does not find a changed blood program that has the same version number and store vintage.",
     "CAAC reads only Blood code."
   ],
   "real_blood_test": {

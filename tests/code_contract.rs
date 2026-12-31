@@ -398,6 +398,25 @@ fn a_different_tool_or_manifest_blocks() {
 }
 
 #[test]
+fn the_same_release_on_a_different_platform_passes() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let version = |line: &str| fs::write(fixture.recorded("version.txt"), line).unwrap();
+    version("blood 0.0.28 (#cfa97bf2, store vintage #b6a0044a)\n");
+    assert_eq!(fixture.report(0)["changes"], json!([]));
+    for line in [
+        "blood 0.0.29 (#43475fb3, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, store vintage #b6a0044b)",
+        "blood 0.0.28 (#43475fb3, vintage #b6a0044a)",
+    ] {
+        version(line);
+        let report = fixture.report(1);
+        change(&report, "tool-changed", "tool");
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1, "{line}");
+    }
+}
+
+#[test]
 fn an_accepted_file_in_the_checkout_is_an_error() {
     let fixture = Fixture::new("base");
     fixture.accept();
