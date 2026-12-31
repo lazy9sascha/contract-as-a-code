@@ -409,7 +409,11 @@ fn a_changed_accepted_file_blocks() {
 fn a_different_tool_or_manifest_blocks() {
     let fixture = Fixture::new("base");
     fixture.accept();
-    fs::write(fixture.recorded("version.txt"), "blood 0.0.29 (#1)\n").unwrap();
+    fs::write(
+        fixture.recorded("version.txt"),
+        "blood 0.0.29 (#1, store vintage #2)\n",
+    )
+    .unwrap();
     fixture.write_source(
         "package.blood",
         "Package {\n    name: \"pages\"\n    version: \"0.2.0\"\n}\n",
@@ -417,7 +421,7 @@ fn a_different_tool_or_manifest_blocks() {
     let report = fixture.report(1);
     assert_eq!(
         change(&report, "tool-changed", "tool")["new"],
-        "blood 0.0.29 (#1)"
+        "blood 0.0.29 (store vintage #2)"
     );
     change(&report, "contract-changed", "package.blood");
 }
@@ -432,12 +436,28 @@ fn the_same_release_on_a_different_platform_passes() {
     for line in [
         "blood 0.0.29 (#43475fb3, store vintage #b6a0044a)",
         "blood 0.0.28 (#43475fb3, store vintage #b6a0044b)",
-        "blood 0.0.28 (#43475fb3, vintage #b6a0044a)",
     ] {
         version(line);
         let report = fixture.report(1);
         change(&report, "tool-changed", "tool");
         assert_eq!(report["changes"].as_array().unwrap().len(), 1, "{line}");
+    }
+}
+
+#[test]
+fn an_unknown_version_line_is_an_error() {
+    let fixture = Fixture::new("base");
+    fixture.accept();
+    let new = fixture.root.path().join("new.json");
+    for line in [
+        "blood unrecognized",
+        "blood 0.0.28 (store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, vintage #b6a0044a)",
+    ] {
+        fs::write(fixture.recorded("version.txt"), line).unwrap();
+        let message = "did not give a known version line";
+        fixture.assert_error(&fixture.check(), message);
+        fixture.assert_error(&fixture.caac("record", "--out", &new), message);
     }
 }
 
@@ -664,18 +684,23 @@ fn file_names_with_a_different_case_are_errors() {
 fn a_source_change_during_the_check_is_an_error() {
     let fixture = Fixture::new("base");
     fixture.accept();
-    for script in [
-        "echo >> pages.blood",
-        "echo 'namespace pages' > extra.blood",
-        "rm rules.blood",
-        "echo 'Lock { deps: [] }' > package.lock",
+    let changed = "changed while CAAC read them";
+    for (script, message) in [
+        ("echo >> pages.blood", changed),
+        ("echo 'namespace pages' > extra.blood", changed),
+        ("rm rules.blood", changed),
+        ("echo 'Lock { deps: [] }' > package.lock", changed),
+        (
+            "echo 'Lock { deps: [] }' > Package.lock",
+            "almost package.lock",
+        ),
     ] {
         fixture.select("base");
         fixture.run_after_show(&format!(
             "(cd '{}' && {script})",
             fixture.package().display()
         ));
-        fixture.assert_error(&fixture.check(), "changed while CAAC read them");
+        fixture.assert_error(&fixture.check(), message);
     }
 }
 
@@ -846,6 +871,41 @@ fn help_marks_the_commands_as_experimental() {
         let help = String::from_utf8(output.stdout).unwrap().to_lowercase();
         assert!(help.contains("experimental"), "{help}");
     }
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_separates_an_is_pattern_from_a_line_break() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let fixture = Fixture::real("base", &blood);
+    fixture.change_source("pages.blood", |source| {
+        format!(
+            "{source}
+pub fn empty(x: Option<u64>) -> bool requires x is .None {{ true }}
+pub fn full(x: Option<u64>) -> bool requires x is .Some(_) {{ true }}
+pub enum Color {{ Red, Blue }}
+pub struct Paint {{ Red: Color }}
+priv fn mixes<T>(a: u64, b: T, c: Color = .Blue) -> bool {{ true }}
+pub fn paint(x: u64, is: Paint) -> bool requires mixes(x, is .Red) {{ true }}
+"
+        )
+    });
+    fixture.accept();
+    fixture.change_source("pages.blood", |source| {
+        source
+            .replace("x is .None { true }", "x is .None { x is .None }")
+            .replace("x is .Some(_) { true }", "x is .Some(_) { x is .Some(_) }")
+    });
+    assert_eq!(fixture.report(0)["changes"], json!([]));
+    fixture.change_source("pages.blood", |source| {
+        source
+            .replace("    value + 1\n", "    value + 2\n")
+            .replace("is .Red)", "is\n .Red)")
+    });
+    let report = fixture.report(1);
+    change(&report, "contract-changed", "pages.shift");
+    change(&report, "contract-changed", "pages.paint");
+    assert_eq!(report["changes"].as_array().unwrap().len(), 2);
 }
 
 #[test]
