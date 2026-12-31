@@ -148,6 +148,18 @@ test "a sample needs two pages" { assert page_count(Rows(sample())) == 2 }
 PAGES, MONEY, RULES, TESTS = "pages.blood", "money.blood", "rules.blood", "pages_tests.blood"
 ENSURES = "ensures { pages => fits(rows, pages) && is_tight(rows, pages) }"
 FITS = "fn fits(rows: u64, pages: u64) -> bool { pages * PAGE >= rows }"
+FIRST_ROW = "pub fn first_row("
+VIEWS = """pub struct Title { text: view str }
+priv fn is_long(text: str) -> bool { text.len() > 9 }
+pub fn pick(a: str, b: str) -> view str { if is_long(a) { a } else { a[1..] } }
+pub fn find(a: str) -> Option<view str> { .None }
+pub fn tail(a: str) -> str { "" }
+pub fn title(a: str, b: str) -> Title { Title { text: a } }
+pub fn collect(mut names: Vec<view str>, move name: view str) { names.clear() }
+pub fn choose(a: str, b: str) -> view str from { a, b } { a }
+pub fn copy_name(a: str, b: str) -> Option<str> { .Some(a.clone()) }
+
+"""
 VARIANTS = {
     "base": [],
     "body": [
@@ -202,6 +214,16 @@ VARIANTS = {
     ],
     "function-added": [(PAGES, "pub fn report", "pub fn extra() -> u64 { 1 }\n\npub fn report")],
     "function-removed": [(PAGES, "@overflow(wrap)\npub fn mix(a: u64, b: u64) -> u64 { a * 31 + b }\n\n", "")],
+    "view-base": [(PAGES, FIRST_ROW, VIEWS + FIRST_ROW)],
+    "view-body": [(PAGES, FIRST_ROW, VIEWS
+        .replace("else { a[1..] }", "else { b }")
+        .replace("text.len() > 9", "text.len() > 8")
+        .replace("{ .None }", "{ .Some(a) }")
+        .replace('{ "" }', "{ a[1..] }")
+        .replace("text: a }", "text: b }")
+        .replace("names.clear()", "names.push(move name)")
+        .replace("from { a, b } { a }", "from { a, b } { b }")
+        .replace("a.clone()", "b.clone()") + FIRST_ROW)],
     "layer-body": [(MONEY, "-> u64 { id } }", "-> u64 { id + 1 } }")],
 }
 
