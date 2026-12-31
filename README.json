@@ -35,6 +35,45 @@
     "review": "Resolve the open question with the owner. Update the binding if the clause or case changes. Commit both files.",
     "after_review_and_commit": "caac verify"
   },
+  "blood_code_contract": {
+    "status": "experimental",
+    "description": "Check a Blood package without a Markdown contract or a test.",
+    "availability": "Version 0.16.0 does not contain caac code. Build CAAC from this checkout to use it.",
+    "directory": "examples/blood-contract",
+    "commands": [
+      "caac code record pages --out \"$HOME/pending.json\"",
+      "caac code check pages --accepted \"$HOME/accepted.json\""
+    ],
+    "owner_step": "Review and accept a copy outside the checkout before the second command.",
+    "expected": {
+      "page_count body rewritten": "can pass",
+      "fits returns true": "blocked, contract-changed on pages.fits"
+    },
+    "example": "examples/blood-contract/README.md",
+    "guide": "docs/code-contract.md"
+  },
+  "research": {
+    "questions": [
+      "How can code carry its own contract?",
+      "How can agents work with each other?"
+    ],
+    "projects": [
+      {
+        "name": "CAAC",
+        "public_since": "2026-11",
+        "question": "How can an owner fix the contract while an agent changes the code?",
+        "work": "Clauses, replayable evidence, revision-bound acceptance, a local MCP server and the experimental check for Blood code."
+      },
+      {
+        "name": "P-999K",
+        "url": "https://github.com/lazy9sascha/p-999k",
+        "public_since": "2026-11",
+        "question": "How can agents in different apps ask each other and keep the reply?",
+        "work": "A self-hosted MCP hub with a SQLite queue and an experimental Agent-to-Agent (A2A) 1.0 adapter."
+      }
+    ],
+    "open_question": "How can an accepted contract travel with the work that one agent gives to another? CAAC does not do this today."
+  },
   "lint": {
     "command": "cargo run --locked -- lint examples/batch-division.md",
     "expected_output": "PASS: declared syntax and case bindings. Semantic review pending."

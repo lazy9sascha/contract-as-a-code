@@ -34,6 +34,10 @@ PY
 
 echo '2. Change page_count to (rows - 1) / 25 + 1. Expect a pass.'
 sed 's|(rows + 24) / 25|(rows - 1) / 25 + 1|' "$example/pages/pages.blood" > "$work/pages/pages.blood"
+if cmp -s "$example/pages/pages.blood" "$work/pages/pages.blood"; then
+    echo 'demo: step 2 did not change the body' >&2
+    exit 1
+fi
 caac code check "$work/pages" --accepted "$work/accepted.json"
 
 echo '3. Change fits to return true. Expect a block.'
@@ -51,8 +55,10 @@ python3 -I - "$work/report.json" <<'PY'
 import json
 import sys
 
-with open(sys.argv[1]) as report:
-    changes = json.load(report)["changes"]
-if not any(c["code"] == "contract-changed" and c["name"] == "pages.fits" for c in changes):
+with open(sys.argv[1]) as file:
+    report = json.load(file)
+if report["status"] != "blocked" or not any(
+    c["code"] == "contract-changed" and c["name"] == "pages.fits" for c in report["changes"]
+):
     sys.exit("demo: expected a contract change in pages.fits")
 PY
