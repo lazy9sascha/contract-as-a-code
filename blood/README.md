@@ -54,7 +54,7 @@ cargo build --locked
 sh blood/agree.sh target/debug/caac target/caac-blood
 ```
 
-On 2027-01-01, with Blood 0.0.28 on macOS arm64, `agree.sh` made 114 comparisons and found 0 differences. The two programs also gave the same record for 57 official Blood packages, and refused the other 34.
+On 2027-01-01, with Blood 0.0.28 on macOS arm64, `agree.sh` made 120 comparisons and found 0 differences. The two programs also gave the same record for 57 official Blood packages, and refused the other 34.
 
 ## Limits
 
@@ -62,5 +62,5 @@ On 2027-01-01, with Blood 0.0.28 on macOS arm64, `agree.sh` made 114 comparisons
 - The Rust program is the reference. If the two programs disagree, use the result of the Rust program and report the difference.
 - The program works only on systems with POSIX paths. Linux is not tested.
 - The program has no help command. Some error messages are different from the Rust program.
-- If the `blood` command writes a lone surrogate escape in its JSON, this program accepts it. The Rust program refuses it.
+- If the `blood` command gives a definition without a name, this program refuses it. The Rust program accepts it.
 - An interrupt or a failed contract in the program can leave the private copy of the sources in the temporary directory.

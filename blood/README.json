@@ -23,7 +23,7 @@
     "date": "2027-01-01",
     "blood": "0.0.28",
     "platform": "macOS arm64",
-    "agree_comparisons": 114,
+    "agree_comparisons": 120,
     "agree_differences": 0,
     "official_packages_same_record": 57,
     "official_packages_refused_by_both": 34
@@ -32,7 +32,7 @@
     "The Rust program is the reference.",
     "The program works only on systems with POSIX paths. Linux is not tested.",
     "The program has no help command. Some error messages are different.",
-    "The program accepts a lone surrogate escape in the JSON of the blood command.",
+    "The program refuses a definition without a name from the blood command. The Rust program accepts it.",
     "An interrupt or a failed contract can leave the private copy of the sources."
   ]
 }
