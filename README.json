@@ -38,7 +38,7 @@
   "blood_code_contract": {
     "status": "experimental",
     "description": "Check a Blood package without a Markdown contract or a test.",
-    "availability": "Version 0.16.0 does not contain caac code. Build CAAC from this checkout to use it.",
+    "availability": "Use prerelease 0.17.0-alpha.1 or build CAAC from this checkout. Version 0.16.0 does not contain caac code.",
     "directory": "examples/blood-contract",
     "commands": [
       "caac code record pages --out \"$HOME/pending.json\"",

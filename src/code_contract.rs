@@ -481,6 +481,10 @@ mod blood {
     const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
     const TIME_LIMIT: Duration = Duration::from_secs(300);
     const SHOW_BATCH: usize = 200;
+    const OWNED_TYPES: [&str; 18] = [
+        "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "Vec",
+        "Option", "Result", "Map", "Set", "Box",
+    ];
     const INTERPOLATOR_CALLS: [&str; 4] = ["begin", "lit", "val", "finish"];
 
     fn is_word_character(character: char) -> bool {
@@ -568,6 +572,196 @@ mod blood {
                 && ends_operand(parts[index - 2]);
             ends_operand(before) && starts_operand && !is_pattern
         })
+    }
+
+    struct Types<'a> {
+        found: &'a BTreeMap<String, Found>,
+        owned: BTreeSet<&'a str>,
+    }
+
+    impl<'a> Types<'a> {
+        fn new(found: &'a BTreeMap<String, Found>) -> Self {
+            let owned = found
+                .iter()
+                .filter(|(_, item)| matches!(item.kind.as_str(), "struct" | "enum" | "refined"))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let mut types = Self { found, owned };
+            loop {
+                let owned = types
+                    .owned
+                    .iter()
+                    .copied()
+                    .filter(|name| types.declares_owned(&found[*name]))
+                    .collect::<BTreeSet<_>>();
+                if owned.len() == types.owned.len() {
+                    return types;
+                }
+                types.owned = owned;
+            }
+        }
+
+        fn resolve(&self, user: &Found, path: &str) -> Option<(&'a str, &'a Found)> {
+            let namespace = user
+                .text
+                .strip_prefix("namespace ")
+                .and_then(|text| text.split_once(';'))
+                .map_or("", |(namespace, _)| namespace);
+            self.found
+                .get_key_value(&format!("{namespace}.{path}"))
+                .or_else(|| self.found.get_key_value(path))
+                .map(|(name, item)| (name.as_str(), item))
+        }
+
+        fn is_owned_path(&self, user: &Found, path: &str) -> bool {
+            match self.resolve(user, path) {
+                Some((name, _)) => self.owned.contains(name),
+                None => {
+                    OWNED_TYPES.contains(&path.strip_prefix("std.").unwrap_or(path))
+                        || path.bytes().all(|byte| byte.is_ascii_digit())
+                }
+            }
+        }
+
+        fn is_owned(&self, user: &Found, types: &str) -> bool {
+            !types.trim().is_empty()
+                && types.chars().all(|character| {
+                    is_word_character(character)
+                        || character.is_ascii_whitespace()
+                        || ".,;()<>[]".contains(character)
+                })
+                && slices_have_lengths(types)
+                && paths(types).all(|(_, path)| self.is_owned_path(user, path))
+        }
+
+        fn declares_owned(&self, item: &Found) -> bool {
+            if item.kind == "refined" {
+                return item.signature.split_once('=').is_some_and(|(_, law)| {
+                    word_positions(law, "where")
+                        .next()
+                        .is_some_and(|end| self.is_owned(item, &law[..end]))
+                });
+            }
+            let text = without_comments(&item.text);
+            let Some(start) = word_positions(&text, &item.kind).next() else {
+                return false;
+            };
+            let text = &text[start..];
+            let is_readable = !["//", "->", "=>"].iter().any(|mark| text.contains(mark))
+                && text.chars().all(|character| {
+                    is_word_character(character)
+                        || character.is_ascii_whitespace()
+                        || ".,:;()<>[]{}=@\"-+".contains(character)
+                });
+            is_readable
+                && slices_have_lengths(text)
+                && paths(text).all(|(position, path)| {
+                    let before = &text[..position];
+                    let is_name = text[position + path.len()..].trim_start().starts_with(':');
+                    let is_type = before.trim_end().ends_with(':') || depth(before) != Some(0);
+                    is_name || !is_type || self.is_owned_path(item, path)
+                })
+        }
+
+        fn is_text(&self, user: &Found, types: &str) -> bool {
+            let mut paths = paths(types);
+            let (first, next) = (paths.next(), paths.next());
+            first.is_some_and(|(_, path)| {
+                next.is_none()
+                    && match self.resolve(user, path) {
+                        Some((_, item)) => {
+                            item.kind == "refined"
+                                && word_positions(&item.signature, "str").count() > 0
+                        }
+                        None => path.strip_prefix("std.").unwrap_or(path) == "str",
+                    }
+            })
+        }
+
+        fn borrows_in_the_body(&self, function: &Found, signature: &str) -> bool {
+            let result_can_borrow = signature.match_indices("->").any(|(position, arrow)| {
+                let (result, rest) = split_type(&signature[position + arrow.len()..]);
+                let has_origins = !result.trim().is_empty()
+                    && rest
+                        .strip_prefix("from")
+                        .is_some_and(|rest| rest.trim_start().starts_with('{'));
+                !has_origins && (self.is_text(function, result) || !self.is_owned(function, result))
+            });
+            let parameter_can_keep_a_view = word_positions(signature, "mut").any(|position| {
+                let rest = &signature[position + "mut".len()..];
+                let kind = rest
+                    .split_once(':')
+                    .filter(|(name, _)| name.trim().chars().all(is_word_character))
+                    .map_or(rest, |(_, kind)| kind);
+                !self.is_owned(function, split_type(kind).0)
+            });
+            result_can_borrow || parameter_can_keep_a_view
+        }
+    }
+
+    fn paths(text: &str) -> impl Iterator<Item = (usize, &str)> {
+        text.split(|character| !is_word_character(character) && character != '.')
+            .filter(|path| !path.is_empty())
+            .map(|path| (path.as_ptr() as usize - text.as_ptr() as usize, path))
+    }
+
+    fn depth(text: &str) -> Option<usize> {
+        text.chars()
+            .try_fold(0_usize, |depth, character| match character {
+                '(' | '[' | '<' => Some(depth + 1),
+                ')' | ']' | '>' => depth.checked_sub(1),
+                _ => Some(depth),
+            })
+    }
+
+    fn slices_have_lengths(text: &str) -> bool {
+        let mut groups = Vec::new();
+        for character in text.chars() {
+            match character {
+                '(' | '[' | '<' => groups.push((character, false)),
+                ';' => {
+                    if let Some((_, has_length)) = groups.last_mut() {
+                        *has_length = true;
+                    }
+                }
+                ')' | ']' | '>' => match groups.pop() {
+                    None | Some(('[', false)) => return false,
+                    Some(_) => {}
+                },
+                _ => {}
+            }
+        }
+        groups.is_empty()
+    }
+
+    fn split_type(text: &str) -> (&str, &str) {
+        let clauses = ["from", "needs", "fails", "requires", "ensures"]
+            .iter()
+            .flat_map(|word| word_positions(text, word))
+            .collect::<BTreeSet<_>>();
+        let mut depth = 0;
+        for (position, character) in text.char_indices() {
+            if depth == 0 && (")]>,=".contains(character) || clauses.contains(&position)) {
+                return text.split_at(position);
+            }
+            match character {
+                '(' | '[' | '<' => depth += 1,
+                ')' | ']' | '>' => depth -= 1,
+                _ => {}
+            }
+        }
+        (text, "")
+    }
+
+    fn without_comments(text: &str) -> String {
+        let mut has_quote = false;
+        text.lines()
+            .flat_map(|line| {
+                let code = line.split("//").next().unwrap_or(line);
+                has_quote |= code.contains(['"', '\'']);
+                [if has_quote { line } else { code }, "\n"]
+            })
+            .collect()
     }
 
     fn has_clause(signature: &str) -> bool {
@@ -1153,6 +1347,7 @@ mod blood {
         for name in found.keys() {
             by_last_name.entry(last_name(name)).or_default().push(name);
         }
+        let types = Types::new(found);
         let mut locks = BTreeMap::new();
         let mut queue = VecDeque::new();
         for (name, definition) in found {
@@ -1168,7 +1363,9 @@ mod blood {
                     .signature
                     .split_once(name.as_str())
                     .ok_or_else(|| format!("Blood returned a signature without the name {name}"))?;
-                if can_hide_a_line_break(signature) {
+                if can_hide_a_line_break(signature)
+                    || types.borrows_in_the_body(definition, signature)
+                {
                     locks.insert(name.clone(), (Lock::Definition, None));
                     queue.push_back((name, names(&definition.text), true));
                 } else {
@@ -1358,6 +1555,99 @@ mod blood {
                 "(a: Option<i64>) -> bool requires a is .Some(_)",
             ] {
                 assert!(!can_hide_a_line_break(signature), "{signature}");
+            }
+        }
+
+        fn found(name: &str, kind: &str, signature: &str, text: &str) -> (String, Found) {
+            let found = Found {
+                kind: kind.into(),
+                signature: signature.into(),
+                hash: String::new(),
+                text: format!("namespace p;\n{text}"),
+                visibility: None,
+            };
+            (name.into(), found)
+        }
+
+        #[test]
+        fn a_borrow_in_the_body_needs_a_type_that_can_keep_a_view() {
+            let mut definitions = [
+                "struct Owned { /// The rows, and a Reader\n pub rows: Vec<u64>, name: str = \"\" }",
+                "struct Outer { owned: Owned, list: [u8; 4] }",
+                "struct Tree { nodes: Vec<Tree> }",
+                "enum State { Open, Paid { at: u64 }, Named(str) }",
+                "struct Holder { title: view str }",
+                "struct Nested { list: Vec<Holder> }",
+                "struct Slice { bytes: [u8] }",
+                "struct Remote { reader: std.bytes.Reader }",
+                "enum Mixed { No, Text(view str) }",
+                "struct Hidden { url: str = \"//\", title: // note\n view str }",
+                "struct Function { call: fn(str) -> str }",
+                "struct Generic<T> { value: T }",
+            ]
+            .map(|text| {
+                let words = words(text).take(2).collect::<Vec<_>>();
+                found(&format!("p.{}", words[1]), words[0], "", text)
+            })
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+            for (name, base) in [("Count", "u64"), ("Name", "str")] {
+                let signature = format!("type p.{name} = {base} where self.len() < 9");
+                definitions.extend([found(&format!("p.{name}"), "refined", &signature, "")]);
+            }
+            let types = Types::new(&definitions);
+            let (_, function) = found("p.f", "fn", "", "");
+            for signature in [
+                "(a: str, b: view str)",
+                "(a: str) -> u64 requires a.len() > 0",
+                "(a: [u8]) -> [u8; 4]",
+                "(a: str) -> (Option<str>, std.Vec<bool>)",
+                "(a: str) -> Outer fails { State }",
+                "(a: str) -> p.Tree",
+                "(a: str) -> State",
+                "(a: str) -> Vec<Name>",
+                "(a: str) -> Count",
+                "(a: str) -> view str from { a }",
+                "(a: str) -> str from {}",
+                "(a: str) -> Holder from { a } needs { S }",
+                "(mut a: Owned, mut b: str = \"\", mut c: Vec<Name>)",
+            ] {
+                assert!(
+                    !types.borrows_in_the_body(&function, signature),
+                    "{signature}"
+                );
+            }
+            for signature in [
+                "(a: str) -> str",
+                "(a: str) -> Name",
+                "(a: str) -> view str",
+                "(a: str) -> view str needs { S }",
+                "(a: str) -> Option<view str> fails { E }",
+                "(a: str) -> (u64, view str)",
+                "(a: [u8]) -> [u8]",
+                "(a: [u8]) -> Vec<[u8]>",
+                "(a: [u8]) -> [[u8]; 2]",
+                "(a: str) -> Holder",
+                "(a: str) -> Nested",
+                "(a: str) -> Slice",
+                "(a: str) -> Remote",
+                "(a: str) -> Mixed",
+                "(a: str) -> Hidden",
+                "(a: str) -> Function",
+                "(a: str) -> Generic<u64>",
+                "(a: str) -> std.bytes.Reader",
+                "<T>(move a: T, move b: T) -> T",
+                "(a: str) -> r#from",
+                "(a: str) -> view from",
+                "(a: str, g: str -> view str from { g }) -> view str",
+                "(mut a: Vec<view str>, move b: view str)",
+                "(mut a: Holder, b: str) -> view str from { b }",
+                "<T>(mut a: Vec<T>, move b: T)",
+            ] {
+                assert!(
+                    types.borrows_in_the_body(&function, signature),
+                    "{signature}"
+                );
             }
         }
 

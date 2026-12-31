@@ -2,6 +2,27 @@
 
 [Machine-readable changelog](CHANGELOG.json)
 
+## [0.17.0-alpha.1]
+
+This is a prerelease. The commands and the file format of `caac code` can change.
+
+### Feature map
+
+- **Contracts in Blood code.** Use the experimental `caac code record` and `caac code check` to lock the contract that Blood code already contains. A changed function body can pass. If Blood finds the borrowed parameters of a result in the body, CAAC locks the complete function. A change to `requires`, `ensures`, a type or a helper that the contract uses blocks. No Markdown contract or test is necessary. [Guide and limits](docs/code-contract.md)
+- **Blood example.** Run the demo script to see a body change pass and a weakened helper block. It needs Blood 0.0.28. [Example](examples/blood-contract/README.md)
+- **Test selection in the gate.** The acceptance gate blocks a command receipt with `unproven-selection` if its binding has no `negative_control`, `observation` or `require_test_failure: true`. [Acceptance gate](docs/acceptance-gate.md)
+
+### Workflow
+
+```mermaid
+flowchart LR
+    Code["Write the contract in Blood code"] --> Record["Record the contract"]
+    Record --> Accept["The owner accepts a copy"]
+    Accept --> Check["Check the changed code"]
+    Check -->|Same contract| Pass["Pass"]
+    Check -->|Changed contract| Block["Block"]
+```
+
 ## [0.16.0]
 
 ### Feature map

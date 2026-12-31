@@ -1,6 +1,6 @@
 # Code contract (experimental)
 
-The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check still passes. A Markdown contract and a test are not necessary.
+The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check can pass. In some functions, the body is a part of the contract. The feature table shows these functions. A Markdown contract and a test are not necessary.
 
 > This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64 and Linux arm64. Blood is pre-alpha software.
 
@@ -55,6 +55,7 @@ pub fn page_count(rows: Rows) -> u64
 | Public functions | Lock the signature. It contains the default values of parameters, requires, ensures, needs and fails. Blood treats a function without pub or priv as public. These differences in spaces can block: a space next to an operator, a space next to a period, and a space in a string. If the signature contains a string or a character literal, each difference in the spaces that Blood shows blocks. Read also the row about line breaks. |
 | Attributes | Lock the complete text before the last word fn in a function if this text contains @. A change in a comment or in spaces there then blocks. If the body contains the word fn, a change in the body before that word also blocks. |
 | Line breaks | Blood shows a line break in a signature as a space. A line break before a minus sign, a bracket, a period or a string can change the meaning. If the signature has a space at such a position, lock the complete function. A change in its body then blocks. A pattern such as x is .None does not have this effect. |
+| Borrowed parameters | If a result can keep a view and has no from clause, Blood finds the borrowed parameters in the body. CAAC then locks the complete function and the functions that its body uses. This applies to str, view, a slice such as [u8], and each type that contains a view or that CAAC does not know as owned. It also applies to one parameter, because a body can return a constant text or the parameter. A from clause such as from { a } keeps the signature lock. Use from {} for a result that borrows nothing. If a mut parameter can keep a view, CAAC locks the complete function, also when the signature has a from clause. Blood also finds in the body which parts of a mut parameter change. CAAC does not lock this. |
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
 | Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters. |
 | Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. It also includes a name that is only in a comment or a string of a locked definition. |
@@ -121,7 +122,7 @@ CAAC stops with exit 2 in these cases:
 - CAAC compares the source files two times, before and after Blood runs. It does not find a change that somebody reverses between the two times.
 - A new or changed public function in a test file does not block, if no contract uses it.
 - An interrupt can leave the temporary copy of the sources and a Blood process. Remove the copy and stop the process.
-- If a function returns a view and its signature has no from clause, Blood finds the borrowed parameters in the body. A change in the body can then change the parameters that the result borrows. CAAC does not find this change. Write the from clause.
+- Blood finds in the body which parts of a mut parameter change. A change in the body can then stop a caller that was correct, although the signature is the same. CAAC does not find this change.
 - CAAC reads only Blood code.
 
 ## Test with a real Blood command

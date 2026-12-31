@@ -1,6 +1,21 @@
 {
   "title": "CAAC changelog",
   "releases": {
+    "0.17.0-alpha.1": {
+      "prerelease": true,
+      "feature_map": {
+        "Contracts in Blood code": "Use the experimental `caac code record` and `caac code check` to lock the contract that Blood code already contains. A changed function body can pass. If Blood finds the borrowed parameters of a result in the body, CAAC locks the complete function. A change to `requires`, `ensures`, a type or a helper that the contract uses blocks. No Markdown contract or test is necessary. [Guide and limits](docs/code-contract.md)",
+        "Blood example": "Run the demo script to see a body change pass and a weakened helper block. It needs Blood 0.0.28. [Example](examples/blood-contract/README.md)",
+        "Test selection in the gate": "The acceptance gate blocks a command receipt with `unproven-selection` if its binding has no `negative_control`, `observation` or `require_test_failure: true`. [Acceptance gate](docs/acceptance-gate.md)"
+      },
+      "workflow": [
+        ["write_contract_in_code", "record_contract"],
+        ["record_contract", "owner_accepts_copy"],
+        ["owner_accepts_copy", "check_changed_code"],
+        ["check_changed_code", "contract_unchanged_passes"],
+        ["check_changed_code", "contract_changed_blocks"]
+      ]
+    },
     "0.16.0": {
       "feature_map": {
         "Demo": "Run `caac demo` to see why a test that sends only `ping` misses a broken echo function. A second input, `pong`, exposes the bug. [Quickstart](docs/quickstart.md)",
