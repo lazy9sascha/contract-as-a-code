@@ -70,6 +70,23 @@ compare_check() {
     } >"$out.difference"
 }
 
+# compare_refusal LABEL DIRECTORY PROGRAMS TEMPORARY
+# Both programs must refuse the package with the same message.
+compare_refusal() {
+    out=$scratch/result/$1
+    PATH=$3:$PATH TMPDIR=$4 "$rust" code record "$2" --out "$out.rust" >/dev/null 2>"$out.rust-error"
+    rust_exit=$?
+    PATH=$3:$PATH TMPDIR=$4 "$blood" record "$2" --out "$out.blood" >/dev/null 2>"$out.blood-error"
+    blood_exit=$?
+    if [ "$rust_exit" -eq 2 ] && [ "$blood_exit" -eq 2 ] && cmp -s "$out.rust-error" "$out.blood-error"; then
+        return
+    fi
+    {
+        echo "DIFFERENCE $1: Rust exit $rust_exit, Blood exit $blood_exit"
+        cat "$out.rust-error" "$out.blood-error"
+    } >"$out.difference"
+}
+
 running=0
 total=0
 limit() {
@@ -93,6 +110,28 @@ if [ "$part" != check ]; then
     done
     wait
     running=0
+
+    # On a file system that ignores letter case, `repo` and `Repo` are the same directory.
+    checkout=$scratch/case/Repo
+    other=$scratch/case/repo
+    mkdir -p "$checkout/.git" "$checkout/bin" "$checkout/tmp" "$scratch/case/tools" || exit 2
+    cp -R examples/blood-contract/pages "$checkout/pkg" || exit 2
+    real=$(command -v blood) || { echo 'Put blood in PATH' >&2; exit 2; }
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$real" >"$checkout/bin/blood" || exit 2
+    chmod 755 "$checkout/bin/blood" || exit 2
+    if [ -d "$other" ]; then
+        tools=$scratch/case/tools
+        compare_refusal record-blood-in-checkout-by-path "$checkout/pkg" "$other/bin" "$scratch" &
+        limit
+        compare_refusal record-blood-in-checkout-by-root "$other/pkg" "$checkout/bin" "$scratch" &
+        limit
+        compare_refusal record-temporary-in-checkout-by-path "$checkout/pkg" "$tools" "$other/tmp" &
+        limit
+        compare_refusal record-temporary-in-checkout-by-root "$other/pkg" "$tools" "$checkout/tmp" &
+        limit
+        wait
+        running=0
+    fi
 fi
 
 if [ "$part" != record ]; then
@@ -115,6 +154,13 @@ if [ "$part" != record ]; then
             compare_check "check-$name-against-$base" "$directory" "$scratch/accepted/$base.json" &
             limit
         done
+    done
+    # A lone surrogate escape is not valid JSON. A surrogate pair is. sed reads \\ as one backslash.
+    for owner in 'lone-surrogate \\uD800' 'surrogate-pair \\uD83D\\uDE00'; do
+        out=$scratch/accepted/${owner%% *}.json
+        sed "s/\"owner\": \"Package owner\"/\"owner\": \"${owner#* }\"/" "$scratch/accepted/base.json" >"$out" || exit 2
+        compare_check "check-owner-${owner%% *}" "$scratch/accepted/base" "$out" &
+        limit
     done
     wait
 fi

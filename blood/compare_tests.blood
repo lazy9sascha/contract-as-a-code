@@ -117,3 +117,21 @@ test "signature spacing respects words, operators, dots and quotes" {
     assert !same_signature("f( 'x')", "f('x')")
     assert !same_signature("f( \"x\")", "f(\"x\")")
 }
+
+test "a lone surrogate escape in the accepted file is refused" {
+    let json = std.json.encode(sample_record())
+    for escape in [r#"\uD800"#, r#"\udc00"#, r#"\uD800A"#, r#"\uDC00\uD800"#, r#"\uD800\uD800"#, r#" \uD800 "#,
+                   r#"\\\uD800"#] {
+        std.test.assert_eq(escape, rejected(json.replace(r#""owner":"owner""#, "\"owner\":\"$escape\"")), true)
+    }
+    for escape in [r#"\uD83D\uDE00"#, r#"\ud83d\ude00"#, r#"\\uD800"#, r#"\u0041"#] {
+        std.test.assert_eq(escape, rejected(json.replace(r#""owner":"owner""#, "\"owner\":\"$escape\"")), false)
+    }
+}
+
+test "the users of a definition come from the positions of the names" {
+    let used = Definition { used_by: .Some("b"), ..sample_definition("a", "a") }
+    let index = Index { positions: Map.new(), sorted: [] }
+    index.positions.insert("a", 0)
+    assert users("a", [used], index) == .Some("The contract uses this definition through b.")
+}

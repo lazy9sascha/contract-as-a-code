@@ -137,3 +137,159 @@ test "output and time have limits" {
         std.sys.Fs.remove_tree(scratch)?
     }
 }
+
+struct Fixture { base: str, outline: str, mapped: str, shown: str, after_check: str }
+
+fn plain_fixture(base: str) -> Fixture {
+    Fixture {
+        base: base.clone(),
+        outline: r#"{"outline":[{"name":"p.one","kind":"fn","file":"lib.blood","visibility":"pub","sig":"pub fn one() -> u64"}],"skipped":0}"#,
+        mapped: r#"[{"name":"p.one","kind":"fn","file":"lib.blood","sig":"pub fn p.one() -> u64"}]"#,
+        shown: r#"{"ok":true,"name":"p.one","hash":"d2f36ced22ede55cf04a9fe9a857b6088c0b5e914e0f10c3a0a079a7df6de903","text":"namespace p;\npub fn one() -> u64 { 1 }"}"#,
+        after_check: "",
+    }
+}
+
+/// Writes a checkout `Repo` with a package, a temporary directory and a `blood` command inside it,
+/// and a second `blood` command and temporary directory outside it.
+fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let base = fixture.base
+    for directory in ["Repo/.git", "Repo/pkg", "Repo/bin", "Repo/tmp", "tool", "temp"] {
+        std.sys.Fs.make_dir_all("$base/$directory")?
+    }
+    std.sys.write_text("$base/Repo/pkg/package.blood", "Package {\n    name: \"p\"\n    version: \"0.1.0\"\n}\n")?
+    std.sys.write_text("$base/Repo/pkg/lib.blood", "namespace p\n\npub fn one() -> u64 { 1 }\n")?
+    let script = r#"#!/bin/sh
+here=$(dirname "$0")
+case "$*" in
+    -V) echo 'blood 0.0.28 (#43475fb3, store vintage #b6a0044a)' ;;
+    '--json check') echo '{"ok":true}'; . "$here/after-check" ;;
+    '--json map --outline') cat "$here/outline.json" ;;
+    '--json map --all --in .') cat "$here/mapped.json" ;;
+    '--json show '*) cat "$here/shown.json" ;;
+    *) exit 64 ;;
+esac
+"#
+    for directory in ["$base/tool", "$base/Repo/bin"] {
+        std.sys.write_text("$directory/blood", script)?
+        std.sys.write_text("$directory/outline.json", fixture.outline)?
+        std.sys.write_text("$directory/mapped.json", fixture.mapped)?
+        std.sys.write_text("$directory/shown.json", fixture.shown)?
+        std.sys.write_text("$directory/after-check", fixture.after_check)?
+        let chmod = std.sys.command("/bin/chmod")
+        std.sys.arg(mut chmod, "755")
+        std.sys.arg(mut chmod, "$directory/blood")
+        let _ = std.sys.Process.run(chmod)?
+    }
+}
+
+/// The result of `read_package` with `PATH` and `TMPDIR` set to the given directories.
+fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+{
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH", "$programs:/usr/bin:/bin")
+        std.sys.Env.Test.set("TMPDIR", temporary)
+        try {
+            let _ = read_package(directory, root)?
+            "accepted"
+        } catch {
+            Refused { message } => message.clone(),
+        }
+    }
+}
+
+fn read_fixture(fixture: Fixture) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, std.sys.Nonzero }
+{
+    write_fixture(fixture)?
+    let base = fixture.base
+    read_with("$base/Repo/pkg", "$base/Repo", "$base/tool", "$base/temp")
+}
+
+test "the fake blood command of these tests gives a package" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        assert read_fixture(plain_fixture(base))? == "accepted"
+    }
+}
+
+test "a lone surrogate escape in a blood reply is refused" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let lone = plain_fixture("$base/lone")
+        lone.shown = lone.shown.replace("namespace p;", r#"// \uD800\nnamespace p;"#)
+        assert read_fixture(lone)? == "blood show p.one returned unexpected JSON: lone surrogate escape"
+        let pair = plain_fixture("$base/pair")
+        pair.shown = pair.shown.replace("namespace p;", r#"// \uD83D\uDE00 \\uD800\nnamespace p;"#)
+        assert read_fixture(pair)? == "accepted"
+    }
+}
+
+/// On a file system that ignores letter case, `repo` and `Repo` are the same directory.
+test "a blood command in the checkout is refused when the letter case differs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        write_fixture(plain_fixture(base))?
+        if std.sys.Fs.exists("$base/repo")? {
+            let outside = "$base/temp"
+            let by_path = read_with("$base/Repo/pkg", "$base/Repo", "$base/repo/bin", outside)
+            assert by_path == "Use a blood command from outside the checkout: $base/repo/bin/blood"
+            let by_root = read_with("$base/repo/pkg", "$base/repo", "$base/Repo/bin", outside)
+            assert by_root == "Use a blood command from outside the checkout: $base/Repo/bin/blood"
+        }
+    }
+}
+
+test "a temporary directory in the checkout is refused when the letter case differs" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        write_fixture(plain_fixture(base))?
+        if std.sys.Fs.exists("$base/repo")? {
+            let tool = "$base/tool"
+            let refusal = "Set the temporary directory outside the checkout"
+            assert read_with("$base/Repo/pkg", "$base/Repo", tool, "$base/repo/tmp") == refusal
+            assert read_with("$base/repo/pkg", "$base/repo", tool, "$base/Repo/tmp") == refusal
+            assert std.sys.Fs.list("$base/Repo/tmp")?.is_empty()
+        }
+    }
+}
+
+test "a lock file that blood changes is refused when only its bytes differ" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let changed = plain_fixture(base)
+        changed.after_check = r#"printf 'Lock { deps: [] } // \360\220\200\n' > package.lock"#
+        write_fixture(changed)?
+        std.sys.write_text("$base/Repo/pkg/package.lock", "Lock { deps: [] } // \u{fffd}\n")?
+        let result = read_with("$base/Repo/pkg", "$base/Repo", "$base/tool", "$base/temp")
+        assert result == "Blood changed package.lock. Run blood pkg lock and examine the result"
+    }
+}
+
+test "a definition without a name is refused and the private copy is removed" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let base = std.path.resolve(temp.path())?
+        let outline = plain_fixture("$base/outline")
+        outline.outline = outline.outline.replace("p.one", "")
+        outline.mapped = outline.mapped.replace("p.one", "")
+        assert read_fixture(outline)? == "Blood gave a definition without a name"
+        assert std.sys.Fs.list("$base/outline/temp")?.is_empty()
+        let mapped = plain_fixture("$base/mapped")
+        mapped.mapped = mapped.mapped.replace("p.one", "")
+        assert read_fixture(mapped)? == "Blood gave a definition without a name"
+    }
+}

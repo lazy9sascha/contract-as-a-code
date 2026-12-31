@@ -22,6 +22,9 @@ priv fn check_fields(object: std.json.Cursor, allowed: Vec<str>) fails { std.jso
 priv fn decode_record(source: str) -> Record fails { std.json.Bad, Refused }
     ensures { r => r.format == FORMAT }
 {
+    if holds_lone_surrogate(source) {
+        fail Refused { message: "Invalid code contract file: lone surrogate escape" }
+    }
     let record = std.json.decode<Record>(source)?
     let top = std.json.Cursor.new(source)
     check_fields(top, ["format", "contract_sha256", "acceptance", "contract"])?
@@ -125,7 +128,7 @@ priv fn index_names<T>(items: Vec<T>, name: T -> str) -> Index fails { Refused }
 }
 
 priv fn users(name: str, defs: Vec<Definition>, index: Index) -> Option<str>
-    requires defs.len() == index.sorted.len()
+    requires defs.len() == index.positions.len()
 {
     let chain = Vec.new<str>()
     let seen = Set.new<str>()

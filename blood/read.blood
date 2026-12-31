@@ -216,6 +216,44 @@ priv fn excerpt(bytes: [u8]) -> str
     trim_like_rust(shown)
 }
 
+priv fn code_unit_escape(text: str, at: u64) -> Option<u64> {
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' { return .None }
+    let unit: u64 = 0
+    for i in at + 2..at + 6 {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_hexdigit(byte) { return .None }
+        let digit = if std.text.is_ascii_digit(byte) { byte - '0' } else { std.text.ascii_lower(byte) - 'a' + 10 }
+        unit = unit * 16 + digit.to_u64()
+    }
+    .Some(unit)
+}
+
+/// serde_json refuses a surrogate escape that has no partner, and std.json reads it as U+FFFD.
+/// A backslash is valid JSON only in a string, so the scan does not find the strings.
+priv fn holds_lone_surrogate(json: str) -> bool
+    ensures { lone => !lone || occurs(json, "\\u") }
+{
+    let at: u64 = 0
+    while at < json.len() {
+        if json.byte(at) != '\\' {
+            at += 1
+            continue
+        }
+        let .Some(unit) = code_unit_escape(json, at) else {
+            at += 2
+            continue
+        }
+        if unit < 0xD800 || unit > 0xDFFF {
+            at += 6
+            continue
+        }
+        let .Some(low) = code_unit_escape(json, at + 6) else { return true }
+        if unit >= 0xDC00 || low < 0xDC00 || low > 0xDFFF { return true }
+        at += 12
+    }
+    false
+}
+
 priv fn is_test_file(file: str) -> bool
     ensures { test_file => !test_file || file.ends_with(".blood") }
 {
@@ -455,6 +493,15 @@ priv fn path_variable() -> Option<str> needs { std.sys.Env } fails { Refused } {
     value
 }
 
+priv fn is_in_checkout(path: str, root: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    try {
+        inside(path, root)?
+    } catch {
+        std.sys.IoError { path: failed, kind } => fail Refused { message: "$failed: ${std.sys.IoKind.message(kind)}" },
+        Refused { message } => fail Refused { message: message.clone() },
+    }
+}
+
 priv fn find_program(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
     let path = path_variable()? ?? ""
     let current = resolved_path(".")?
@@ -469,7 +516,7 @@ priv fn find_program(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails {
     if program.is_empty() { fail Refused { message: "Install Blood and add it to PATH" } }
     let resolved = resolved_path(program)?
     let key = child_path(resolved_path(parent_path(program))?, "blood")
-    if is_within(key, root) || is_within(resolved, root) {
+    if is_in_checkout(key, root)? || is_in_checkout(resolved, root)? {
         fail Refused { message: "Use a blood command from outside the checkout: $program" }
     }
     program
@@ -573,11 +620,15 @@ fails { Refused } {
         }
         fail Refused { message: "blood $command failed: $details" }
     }
-    try {
+    let text = try {
         std.text.from_utf8_slice(output.stdout.view_of())?
     } catch {
         _ => fail Refused { message: "blood $command returned unexpected JSON: not UTF-8" }
     }
+    if holds_lone_surrogate(text) {
+        fail Refused { message: "blood $command returned unexpected JSON: lone surrogate escape" }
+    }
+    text
 }
 
 priv fn blood_json<T: std.Json>(tool: BloodTool, arguments: Vec<str>) -> T
@@ -598,6 +649,10 @@ priv fn is_ours(name: str, file: str, files: Map<str, str>, home: str) -> bool f
     if files.contains(file) { return true }
     if file.starts_with("std/") || is_within(file, home) { return false }
     fail Refused { message: "Blood found $name in an unknown file: $file" }
+}
+
+priv fn require_name(name: str) fails { Refused } {
+    if name.is_empty() { fail Refused { message: "Blood gave a definition without a name" } }
 }
 
 priv fn sorted_names<V>(map: Map<str, V>) -> Vec<str>
@@ -662,6 +717,7 @@ fails { Refused } {
     let outlined: Map<str, BloodOutlined> = Map.new()
     for item in outline.outline {
         if is_ours(item.name, item.file, files, home)? {
+            require_name(item.name)?
             if outlined.contains(item.name) { fail Refused { message: "Blood repeated the name ${item.name}" } }
             outlined.insert(item.name.clone(), BloodOutlined {
                 name: item.name.clone(),
@@ -676,6 +732,7 @@ fails { Refused } {
     let everything: Vec<BloodMapped> = blood_json<Vec<BloodMapped>>(tool, ["map", "--all", "--in", "."])?
     for item in everything {
         if is_ours(item.name, item.file, files, home)? && item.kind != "test" {
+            require_name(item.name)?
             if mapped.contains(item.name) { fail Refused { message: "Blood repeated the name ${item.name}" } }
             mapped.insert(item.name.clone(), BloodMapped {
                 name: item.name.clone(),
@@ -832,7 +889,7 @@ priv fn read_with_copy(directory: str, root: str, program: str, temporary: str) 
 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
 fails { Refused } {
     let base = resolved_path(temporary)?
-    if is_within(base, root) { fail Refused { message: "Set the temporary directory outside the checkout" } }
+    if is_in_checkout(base, root)? { fail Refused { message: "Set the temporary directory outside the checkout" } }
     for name in ["source", "home", "temp"] {
         try {
             std.sys.Fs.create_dir_mode(child_path(base, name), 448)?
@@ -859,8 +916,7 @@ fails { Refused } {
     let lock_after = lock_file_bytes(child_path(source, LOCK_FILE))?
     let lock_is_the_same = match lock_after {
         .Some(bytes) => match lock {
-            .Some(text) => std.text.from_utf8_lossy(bytes.view_of()) == text
-                && bytes.len() == text.len(),
+            .Some(text) => bytes == std.bytes.of_str(text),
             .None => false,
         },
         .None => lock.is_none(),
