@@ -76,17 +76,6 @@ caac code check pages --accepted "$HOME/accepted.json"
 
 Rewriting the body of `page_count` can pass. Making `fits` return `true` gives `"status": "blocked"` (`contract-changed` on `pages.fits`).
 
-## Research and direction
-
-I work on two connected questions: how code can carry its own contract, and how agents can work with each other.
-
-| Project | Question | Public work |
-| --- | --- | --- |
-| CAAC, public since November 2026 | How can an owner fix the contract while an agent changes the code? | Clauses, replayable evidence, revision-bound acceptance, a local MCP server and the experimental check for Blood code. |
-| [P-999K](https://github.com/lazy9sascha/p-999k), public since November 2026 | How can agents in different apps ask each other and keep the reply? | A self-hosted MCP hub with a SQLite queue and an experimental Agent-to-Agent (A2A) 1.0 adapter. |
-
-The open question is how an accepted contract can travel with the work that one agent gives to another. CAAC does not do this today.
-
 ## Project description
 
 In PigeonMQ, a conflicting resend must return `Conflict` and leave the original
