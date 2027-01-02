@@ -2,7 +2,9 @@
 
 [Machine-readable changelog](CHANGELOG.json)
 
-## [Unreleased]
+## [0.17.0-alpha.2]
+
+This is a prerelease. The commands and the file format of `caac code` can change. Use it in place of 0.17.0-alpha.1.
 
 ### Feature map
 
