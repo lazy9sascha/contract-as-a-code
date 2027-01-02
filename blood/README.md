@@ -65,7 +65,7 @@ flowchart TD
 
 ## Check the program
 
-Put a real `blood` command in PATH. CI does not run these commands.
+Put a real `blood` command in PATH. The workflow [blood checks](../.github/workflows/blood.yml) runs them on Linux x86_64.
 
 ```sh
 (cd blood && blood check && blood lint && blood test)
@@ -90,13 +90,15 @@ These are the results of 2027-01-02, with Blood 0.0.28 on macOS arm64:
 | `ui` | record | 16.4 s | 14.9 s |
 | `ui` | check | 16.3 s | 15.2 s |
 
+On 2027-01-02, the workflow passed the same 66 tests and 28 cases on Linux x86_64. `agree.sh` made 176 comparisons there and found 0 differences. The other four comparisons need a file system that ignores letter case.
+
 The table is from the build before the last change to `locks`. After that change, three records of `bsqlite` took 16.4 s to 16.9 s. The build before took 16.3 s to 19.6 s on the same busy machine.
 
 ## Limits
 
 - The [limits of caac code](../docs/code-contract.md#limits) apply.
 - The Rust program is the reference. If the two programs disagree, use the result of the Rust program and report the difference.
-- The program works only on systems with POSIX paths. Linux is not tested.
+- The program works only on systems with POSIX paths. Linux arm64 is not tested.
 - The program has no help command. Write the arguments in the order that this guide shows. Do not write `--out=FILE`.
 - Some error messages are different from the Rust program.
 - If TMPDIR is empty, this program uses `/tmp`. The Rust program can refuse.
