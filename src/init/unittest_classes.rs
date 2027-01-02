@@ -4,32 +4,41 @@ use tree_sitter::{Node, Parser};
 const TEST_CASE_NAMES: [&str; 2] = ["TestCase", "IsolatedAsyncioTestCase"];
 
 #[derive(Clone, PartialEq)]
-pub(super) enum Lineage {
+enum Lineage {
     TestCase,
     Unknown(String),
     NotTestCase,
 }
 
+struct Class {
+    name: String,
+    bytes: Range<usize>,
+    lineage: Lineage,
+    conditional: bool,
+    disabled: bool,
+}
+
 pub(super) struct ModuleClass {
     pub name: String,
     pub bytes: Range<usize>,
-    pub lineage: Lineage,
+    pub test_case: Result<bool, String>,
 }
 
 #[derive(PartialEq)]
 enum Binding {
     Module(String),
     Imported { module: String, name: String },
-    Class(Lineage),
+    Class { start: usize, lineage: Lineage },
     Value,
-    Conflicting,
+    Deleted,
+    Conditional,
 }
 
 struct Reader<'a> {
     source: &'a str,
     bindings: HashMap<String, Binding>,
     star_import: Option<String>,
-    classes: Vec<ModuleClass>,
+    classes: Vec<Class>,
 }
 
 pub(super) fn module_classes(source: &[u8]) -> Result<Vec<ModuleClass>, String> {
@@ -48,7 +57,15 @@ pub(super) fn module_classes(source: &[u8]) -> Result<Vec<ModuleClass>, String> 
         classes: Vec::new(),
     };
     reader.visit(tree.root_node(), false);
-    Ok(reader.classes)
+    Ok(reader
+        .classes
+        .iter()
+        .map(|class| ModuleClass {
+            name: class.name.clone(),
+            bytes: class.bytes.clone(),
+            test_case: reader.test_case(class),
+        })
+        .collect())
 }
 
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
@@ -60,18 +77,57 @@ impl Reader<'_> {
         &self.source[node.byte_range()]
     }
 
+    fn test_case(&self, class: &Class) -> Result<bool, String> {
+        match &class.lineage {
+            Lineage::NotTestCase => Ok(false),
+            Lineage::Unknown(reason) => Err(reason.clone()),
+            Lineage::TestCase if class.conditional => {
+                Err("the class is in conditional code".into())
+            }
+            Lineage::TestCase if class.disabled => Err("the class sets `__test__ = False`".into()),
+            Lineage::TestCase => match self.bindings.get(&class.name) {
+                Some(Binding::Class { start, .. }) if *start == class.bytes.start => Ok(true),
+                _ => Err("the file deletes or replaces the class name later".into()),
+            },
+        }
+    }
+
     fn bind(&mut self, name: String, binding: Binding, conditional: bool) {
-        let conflicts = conditional
-            && self
-                .bindings
-                .get(&name)
-                .is_some_and(|previous| *previous != binding);
-        let binding = if conflicts {
-            Binding::Conflicting
+        let binding = if conditional && self.bindings.get(&name) != Some(&binding) {
+            Binding::Conditional
         } else {
             binding
         };
         self.bindings.insert(name, binding);
+    }
+
+    fn names(&self, target: Node<'_>) -> Vec<String> {
+        match target.kind() {
+            "identifier" => vec![self.text(target).to_owned()],
+            "attribute" | "subscript" => Vec::new(),
+            _ => children(target)
+                .into_iter()
+                .flat_map(|child| self.names(child))
+                .collect(),
+        }
+    }
+
+    fn disabled(&self, class: Node<'_>) -> bool {
+        class
+            .child_by_field_name("body")
+            .map(children)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|statement| statement.kind() == "expression_statement")
+            .flat_map(children)
+            .filter(|expression| {
+                expression
+                    .child_by_field_name("left")
+                    .is_some_and(|left| self.text(left) == "__test__")
+            })
+            .filter_map(|expression| expression.child_by_field_name("right"))
+            .next_back()
+            .is_some_and(|value| value.kind() == "false")
     }
 
     fn visit(&mut self, node: Node<'_>, conditional: bool) {
@@ -90,11 +146,19 @@ impl Reader<'_> {
                 }
             }
             "assignment" => {
-                if let Some(left) = node.child_by_field_name("left") {
-                    self.bind(self.text(left).to_owned(), Binding::Value, conditional);
-                }
-                if let Some(right) = node.child_by_field_name("right") {
+                if let (Some(left), Some(right)) = (
+                    node.child_by_field_name("left"),
+                    node.child_by_field_name("right"),
+                ) {
                     self.visit(right, conditional);
+                    for name in self.names(left) {
+                        self.bind(name, Binding::Value, conditional);
+                    }
+                }
+            }
+            "delete_statement" => {
+                for name in self.names(node) {
+                    self.bind(name, Binding::Deleted, conditional);
                 }
             }
             kind => {
@@ -186,11 +250,17 @@ impl Reader<'_> {
                 .find(|base| matches!(base, Lineage::Unknown(_)))
                 .unwrap_or(Lineage::NotTestCase)
         };
-        self.bind(name.clone(), Binding::Class(lineage.clone()), conditional);
-        self.classes.push(ModuleClass {
+        let binding = Binding::Class {
+            start: node.start_byte(),
+            lineage: lineage.clone(),
+        };
+        self.bind(name.clone(), binding, conditional);
+        self.classes.push(Class {
             name,
             bytes: node.byte_range(),
             lineage,
+            conditional,
+            disabled: self.disabled(node),
         });
     }
 
@@ -216,15 +286,18 @@ impl Reader<'_> {
             from_module(module, class)
         };
         match (self.bindings.get(head), member) {
-            (Some(Binding::Class(lineage)), None) => lineage.clone(),
+            (Some(Binding::Class { lineage, .. }), None) => lineage.clone(),
             (Some(Binding::Imported { module, name }), None) => from_module(module, name),
             (Some(Binding::Imported { module, name }), Some(_)) => {
                 qualified(format!("{module}.{name}"))
             }
             (Some(Binding::Module(module)), Some(_)) => qualified(module.clone()),
-            (Some(Binding::Conflicting), _) => Lineage::Unknown(format!(
-                "the file binds `{head}` differently in conditional code"
-            )),
+            (Some(Binding::Conditional), _) => {
+                Lineage::Unknown(format!("conditional code binds the name `{head}`"))
+            }
+            (Some(Binding::Deleted), _) => {
+                Lineage::Unknown(format!("the file deletes the name `{head}`"))
+            }
             (Some(_), _) => Lineage::Unknown(format!(
                 "the base `{text}` is not a class that this file declares or imports"
             )),

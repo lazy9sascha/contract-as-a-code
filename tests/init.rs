@@ -905,7 +905,6 @@ fn draft_accepts_names_that_the_file_binds_to_unittest() {
         "from unittest import *\n\nclass Cases(TestCase):\n    def test_a(self): pass\n",
         "import unittest.mock\n\nclass Cases(unittest.TestCase):\n    def test_a(self): pass\n",
         "from helpers import Mixin\nimport unittest\n\n@unittest.skipIf(False, '')\nclass Cases(Mixin, unittest.TestCase):\n    def test_a(self): pass\n",
-        "import unittest\n\nif True:\n    class Cases(unittest.TestCase):\n        def test_a(self): pass\n",
     ] {
         assert_drafts(source, "test_a");
     }
@@ -956,7 +955,7 @@ fn draft_refuses_a_base_from_another_module_and_names_the_class_and_reason() {
         ),
         (
             "try:\n    from helpers import TestCase\nexcept ImportError:\n    from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
-            "binds `TestCase` differently",
+            "conditional code binds the name `TestCase`",
         ),
     ] {
         assert_refuses(source, &["class `RejectionTests`", reason]);
@@ -1006,7 +1005,7 @@ fn drafted_output(root: &Path) -> String {
     output
 }
 
-const SRC_HINT: &str = "track a pytest.ini that sets pythonpath = src";
+const SRC_HINT: &str = "add src to pytest's pythonpath";
 
 #[test]
 fn src_hint_appears_only_for_a_src_directory_without_a_tracked_pythonpath() {
@@ -1033,6 +1032,14 @@ fn src_hint_appears_only_for_a_src_directory_without_a_tracked_pythonpath() {
         ),
         ("tox.ini", "[pytest]\npythonpath = src\n"),
         ("setup.cfg", "[tool:pytest]\npythonpath = src\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\n\"pythonpath\" = [\"src\"]\n",
+        ),
+        (
+            "pyproject.toml",
+            "tool.pytest.ini_options.pythonpath = [\"src\"]\n",
+        ),
     ] {
         fs::write(root.join(name), settings).unwrap();
         git(root, &["add", name]);
@@ -1041,8 +1048,11 @@ fn src_hint_appears_only_for_a_src_directory_without_a_tracked_pythonpath() {
         git(root, &["rm", "-qf", name]);
     }
     for (name, settings) in [
-        ("pytest.ini", "[pytest]\n# pythonpath = src\naddopts = -q\n"),
-        ("pyproject.toml", "[tool.other]\npythonpath = \"src\"\n"),
+        ("pytest.ini", "[pytest]\naddopts = -q\n"),
+        (
+            "pyproject.toml",
+            "[tool.other]\nmypy_pythonpath = \"src\"\n",
+        ),
     ] {
         fs::write(root.join(name), settings).unwrap();
         git(root, &["add", name]);
@@ -1083,4 +1093,88 @@ fn real_pytest_needs_the_hinted_setting_for_a_src_layout() {
     fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = src\n").unwrap();
     commit_project(&root);
     checked(verify());
+}
+
+#[test]
+fn draft_keeps_the_choice_of_the_earlier_rules_before_a_unittest_class() {
+    let earlier =
+        "from unittest import TestCase\n\nclass Cases(TestCase):\n    def test_new(self): pass\n\n";
+    for later in [
+        "def test_old(): pass\n",
+        "class TestPlain:\n    def test_old(self): pass\n",
+    ] {
+        assert_drafts(&format!("{earlier}{later}"), "test_old");
+    }
+}
+
+#[test]
+fn draft_skips_a_disabled_class_and_keeps_its_lineage() {
+    let base = "from unittest import TestCase\n\nclass Base(TestCase):\n    __test__ = False\n    def test_base(self): pass\n\n";
+    assert_refuses(base, &["class `Base`", "sets `__test__ = False`"]);
+    assert_drafts(
+        &format!("{base}class Cases(Base):\n    __test__ = True\n    def test_real(self): pass\n"),
+        "test_real",
+    );
+    assert_drafts(
+        "class TestPlain:\n    __test__ = False\n    def test_old(self): pass\n",
+        "test_old",
+    );
+}
+
+#[test]
+fn draft_refuses_a_class_name_that_the_file_deletes_or_replaces() {
+    let import = "from unittest import TestCase\n";
+    let class = "class Cases(TestCase):\n    def test_a(self): pass\n";
+    for source in [
+        format!("{import}{class}del Cases\n"),
+        format!("{import}{class}Cases = None\n"),
+        format!("{import}{class}Cases, other = None, None\n"),
+        format!("{import}{class}def Cases(): pass\n"),
+        format!("{import}{class}from helpers import Cases\n"),
+    ] {
+        assert_refuses(&source, &["class `Cases`", "deletes or replaces"]);
+    }
+    assert_refuses(
+        &format!("{import}del TestCase\n{class}"),
+        &["class `Cases`", "deletes the name `TestCase`"],
+    );
+    assert_drafts(&format!("{import}{class}Cases: type\n"), "test_a");
+}
+
+#[test]
+fn draft_refuses_a_class_or_a_base_name_from_conditional_code() {
+    let class = "class Cases(TestCase):\n    def test_a(self): pass\n";
+    assert_refuses(
+        "from unittest import TestCase\nif False:\n    class Cases(TestCase):\n        def test_a(self): pass\n",
+        &["class `Cases`", "the class is in conditional code"],
+    );
+    for source in [
+        format!("if False:\n    from unittest import TestCase\n{class}"),
+        format!("try:\n    from unittest import TestCase\nexcept ImportError:\n    pass\n{class}"),
+    ] {
+        assert_refuses(
+            &source,
+            &[
+                "class `Cases`",
+                "conditional code binds the name `TestCase`",
+            ],
+        );
+    }
+}
+
+#[test]
+fn src_hint_gives_the_ini_form_and_the_toml_form() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    move_calculator_to_src(root);
+    let output = drafted_output(root);
+    for text in [
+        "the settings file that pytest already uses",
+        "INI files:  pythonpath = src\n",
+        "TOML files: pythonpath = [\"src\"]\n",
+    ] {
+        assert!(output.contains(text), "{output}");
+    }
+    assert!(!output.contains("replaces"), "{output}");
 }

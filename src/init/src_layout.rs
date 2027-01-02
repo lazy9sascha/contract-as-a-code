@@ -11,15 +11,13 @@ const SETTINGS_FILES: [&str; 7] = [
     "tox.ini",
     "setup.cfg",
 ];
-const PYTEST_SECTIONS: [&str; 4] = [
-    "pytest",
-    "tool:pytest",
-    "tool.pytest",
-    "tool.pytest.ini_options",
-];
-const HINT: &str = "Hint: this project has a src directory, and CAAC clears PYTHONPATH.\n\
-    If the first caac verify fails with ModuleNotFoundError, track a pytest.ini that sets pythonpath = src under [pytest].\n\
-    If the project already has pytest settings, add pythonpath = src to them instead, because pytest.ini replaces them.";
+const HINT: &str = concat!(
+    "Hint: this project has a src directory, and CAAC clears PYTHONPATH.\n",
+    "If the first caac verify fails with ModuleNotFoundError, add src to pytest's pythonpath in a tracked file.\n",
+    "Add the line to the settings file that pytest already uses. If there is none, create pytest.ini with [pytest] as its first line.\n",
+    "  INI files:  pythonpath = src\n",
+    "  TOML files: pythonpath = [\"src\"]"
+);
 
 pub(super) fn import_hint(root: &Path, index: &str) -> Option<&'static str> {
     let configured = index
@@ -27,20 +25,10 @@ pub(super) fn import_hint(root: &Path, index: &str) -> Option<&'static str> {
         .filter_map(|entry| entry.split_once('\t'))
         .filter(|(_, name)| SETTINGS_FILES.contains(name))
         .filter_map(|(_, name)| read_regular(&root.join(name), MAX_SETTINGS_BYTES).ok())
-        .any(|bytes| sets_pythonpath(&String::from_utf8_lossy(&bytes)));
+        .any(|bytes| {
+            String::from_utf8_lossy(&bytes)
+                .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                .any(|word| word == "pythonpath")
+        });
     (root.join("src").is_dir() && !configured).then_some(HINT)
-}
-
-fn sets_pythonpath(settings: &str) -> bool {
-    let mut section = "";
-    settings.lines().map(str::trim).any(|line| {
-        if let Some(header) = line.strip_prefix('[') {
-            section = header.split(']').next().unwrap_or_default().trim();
-            return false;
-        }
-        PYTEST_SECTIONS.contains(&section)
-            && line
-                .split_once(['=', ':'])
-                .is_some_and(|(key, _)| key.trim() == "pythonpath")
-    })
 }
