@@ -92,7 +92,7 @@ pub struct Baseline {
 pub(crate) struct CapturedFile {
     resolved: PathBuf,
     selected: Vec<PathBuf>,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     analysis: Analysis,
 }
 

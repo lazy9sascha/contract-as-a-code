@@ -836,3 +836,345 @@ fn a_duplicate_src_module_preserves_the_root_and_configured_import_order() {
         );
     }
 }
+
+fn draft_of(test_source: &str) -> (tempfile::TempDir, Output) {
+    let temp = tempfile::tempdir().unwrap();
+    python_project(temp.path());
+    fs::write(temp.path().join("tests/test_sum.py"), test_source).unwrap();
+    let output = project_init(temp.path(), &[]);
+    (temp, output)
+}
+
+fn assert_drafts(test_source: &str, method: &str) {
+    let (temp, output) = draft_of(test_source);
+    checked(output);
+    let contract = fs::read_to_string(temp.path().join("CONTRACT.md")).unwrap();
+    assert!(
+        contract.contains(&format!("`{method}` at `tests/test_sum.py:")),
+        "{test_source}\n{contract}"
+    );
+}
+
+fn assert_refuses(test_source: &str, expected: &[&str]) {
+    let (temp, output) = draft_of(test_source);
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    for text in expected {
+        assert!(message.contains(text), "{test_source}\n{message}");
+    }
+    rejected(output);
+    assert!(!temp.path().join("CONTRACT.md").exists());
+}
+
+#[test]
+fn draft_accepts_a_bare_test_case_base() {
+    assert_drafts(
+        "from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_rejects(self): self.assertTrue(True)\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_qualified_test_case_base() {
+    assert_drafts(
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def test_rejects(self): pass\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_bare_asyncio_test_case_base() {
+    assert_drafts(
+        "from unittest import IsolatedAsyncioTestCase\n\nclass RetryTests(IsolatedAsyncioTestCase):\n    async def test_retries(self): pass\n",
+        "test_retries",
+    );
+}
+
+#[test]
+fn draft_accepts_a_qualified_asyncio_test_case_base() {
+    assert_drafts(
+        "import unittest\n\nclass RetryTests(unittest.IsolatedAsyncioTestCase):\n    async def test_retries(self): pass\n",
+        "test_retries",
+    );
+}
+
+#[test]
+fn draft_accepts_names_that_the_file_binds_to_unittest() {
+    for source in [
+        "from unittest import TestCase as Base\n\nclass Cases(Base):\n    def test_a(self): pass\n",
+        "import unittest as ut\n\nclass Cases(ut.TestCase):\n    def test_a(self): pass\n",
+        "from unittest import *\n\nclass Cases(TestCase):\n    def test_a(self): pass\n",
+        "import unittest.mock\n\nclass Cases(unittest.TestCase):\n    def test_a(self): pass\n",
+        "from helpers import Mixin\nimport unittest\n\n@unittest.skipIf(False, '')\nclass Cases(Mixin, unittest.TestCase):\n    def test_a(self): pass\n",
+    ] {
+        assert_drafts(source, "test_a");
+    }
+}
+
+#[test]
+fn draft_accepts_a_class_chain_in_the_selected_file() {
+    assert_drafts(
+        "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass Middle(Base):\n    pass\n\nclass RejectionTests(Middle):\n    def test_rejects(self): pass\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_test_case_with_init() {
+    for class in ["RejectionTests", "TestRejections"] {
+        assert_drafts(
+            &format!(
+                "import unittest\n\nclass {class}(unittest.TestCase):\n    def __init__(self, *args):\n        super().__init__(*args)\n    def test_rejects(self): pass\n"
+            ),
+            "test_rejects",
+        );
+    }
+}
+
+#[test]
+fn draft_refuses_a_base_from_another_module_and_names_the_class_and_reason() {
+    for (source, reason) in [
+        (
+            "from helpers import BaseCase\n\nclass RejectionTests(BaseCase):\n    def test_a(self): pass\n",
+            "`BaseCase` comes from module `helpers`",
+        ),
+        (
+            "from django.test import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "`TestCase` comes from module `django.test`",
+        ),
+        (
+            "import helpers\n\nclass RejectionTests(helpers.TestCase):\n    def test_a(self): pass\n",
+            "`helpers.TestCase` comes from module `helpers`",
+        ),
+        (
+            "from .base import BaseCase\n\nclass Local(BaseCase):\n    pass\n\nclass RejectionTests(Local):\n    def test_a(self): pass\n",
+            "`BaseCase` comes from module `.base`",
+        ),
+        (
+            "from helpers import *\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "`from helpers import *`",
+        ),
+        (
+            "try:\n    from helpers import TestCase\nexcept ImportError:\n    from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "conditional code binds the name `TestCase`",
+        ),
+    ] {
+        assert_refuses(source, &["class `RejectionTests`", reason]);
+    }
+}
+
+#[test]
+fn draft_refuses_classes_that_do_not_derive_from_test_case() {
+    for source in [
+        "class Base:\n    pass\n\nclass RejectionTests(Base):\n    def test_a(self): pass\n",
+        "class TestCase:\n    pass\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+        "import unittest\n\nclass Outer(unittest.TestCase):\n    class Inner:\n        def test_a(self): pass\n",
+    ] {
+        assert_refuses(source, &["No eligible declaration"]);
+    }
+}
+
+#[test]
+#[ignore = "put a python3 that imports pytest on PATH"]
+fn real_pytest_collects_each_drafted_unittest_class() {
+    for source in [
+        "from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def test_a(self): self.assertTrue(True)\n",
+        "from unittest import IsolatedAsyncioTestCase\n\nclass RetryTests(IsolatedAsyncioTestCase):\n    async def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RetryTests(unittest.IsolatedAsyncioTestCase):\n    async def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass RejectionTests(Base):\n    def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def __init__(self, *args):\n        super().__init__(*args)\n    def test_a(self): self.assertTrue(True)\n",
+    ] {
+        let (temp, output) = draft_of(source);
+        checked(output);
+        resolve_open_decision(temp.path());
+        commit_project(temp.path());
+        let report = checked(caac(temp.path()).arg("verify").output().unwrap());
+        assert!(report.contains("PASS"), "{source}\n{report}");
+    }
+}
+
+fn move_calculator_to_src(root: &Path) {
+    fs::create_dir(root.join("src")).unwrap();
+    git(root, &["mv", "calculator.py", "src/calculator.py"]);
+}
+
+fn drafted_output(root: &Path) -> String {
+    let output = checked(project_init(root, &[]));
+    fs::remove_file(root.join("CONTRACT.md")).unwrap();
+    fs::remove_file(root.join("caac-evidence.example.json")).unwrap();
+    output
+}
+
+const SRC_HINT: &str = "add src to pytest's pythonpath";
+
+#[test]
+fn src_hint_appears_only_for_a_src_directory_without_a_tracked_pythonpath() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    assert!(!drafted_output(root).contains("PYTHONPATH"));
+    move_calculator_to_src(root);
+    let output = drafted_output(root);
+    assert!(
+        output.contains("CAAC clears PYTHONPATH") && output.contains(SRC_HINT),
+        "{output}"
+    );
+
+    fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = src\n").unwrap();
+    assert!(drafted_output(root).contains(SRC_HINT), "untracked setting");
+    for (name, settings) in [
+        ("pytest.ini", "[pytest]\npythonpath = src\n"),
+        (".pytest.ini", "[pytest]\npythonpath=src\n"),
+        ("pytest.toml", "[pytest]\npythonpath = [\"src\"]\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+        ),
+        ("tox.ini", "[pytest]\npythonpath = src\n"),
+        ("setup.cfg", "[tool:pytest]\npythonpath = src\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\n\"pythonpath\" = [\"src\"]\n",
+        ),
+        (
+            "pyproject.toml",
+            "tool.pytest.ini_options.pythonpath = [\"src\"]\n",
+        ),
+    ] {
+        fs::write(root.join(name), settings).unwrap();
+        git(root, &["add", name]);
+        let output = drafted_output(root);
+        assert!(!output.contains("PYTHONPATH"), "{name}: {output}");
+        git(root, &["rm", "-qf", name]);
+    }
+    for (name, settings) in [
+        ("pytest.ini", "[pytest]\naddopts = -q\n"),
+        (
+            "pyproject.toml",
+            "[tool.other]\nmypy_pythonpath = \"src\"\n",
+        ),
+    ] {
+        fs::write(root.join(name), settings).unwrap();
+        git(root, &["add", name]);
+        let output = drafted_output(root);
+        assert!(output.contains(SRC_HINT), "{name}: {output}");
+        git(root, &["rm", "-qf", name]);
+    }
+}
+
+#[test]
+#[ignore = "put a python3 that imports pytest on PATH"]
+fn real_pytest_needs_the_hinted_setting_for_a_src_layout() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    python_project(&root);
+    move_calculator_to_src(&root);
+    assert!(checked(project_init(&root, &[])).contains(SRC_HINT));
+    resolve_open_decision(&root);
+    commit_project(&root);
+    let verify = || {
+        caac(&root)
+            .arg("verify")
+            .env("TMPDIR", temp.path())
+            .output()
+            .unwrap()
+    };
+    let failed = verify();
+    assert!(!failed.status.success(), "{failed:?}");
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    let results = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Results: "))
+        .map(Path::new)
+        .unwrap();
+    let log = fs::read_to_string(results.join("run/test.stdout")).unwrap();
+    assert!(log.contains("ModuleNotFoundError"), "{log}");
+    fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = src\n").unwrap();
+    commit_project(&root);
+    checked(verify());
+}
+
+#[test]
+fn draft_keeps_the_choice_of_the_earlier_rules_before_a_unittest_class() {
+    let earlier =
+        "from unittest import TestCase\n\nclass Cases(TestCase):\n    def test_new(self): pass\n\n";
+    for later in [
+        "def test_old(): pass\n",
+        "class TestPlain:\n    def test_old(self): pass\n",
+    ] {
+        assert_drafts(&format!("{earlier}{later}"), "test_old");
+    }
+}
+
+#[test]
+fn draft_skips_a_disabled_class_and_keeps_its_lineage() {
+    let base = "from unittest import TestCase\n\nclass Base(TestCase):\n    __test__ = False\n    def test_base(self): pass\n\n";
+    assert_refuses(base, &["class `Base`", "sets `__test__ = False`"]);
+    assert_drafts(
+        &format!("{base}class Cases(Base):\n    __test__ = True\n    def test_real(self): pass\n"),
+        "test_real",
+    );
+    assert_drafts(
+        "class TestPlain:\n    __test__ = False\n    def test_old(self): pass\n",
+        "test_old",
+    );
+}
+
+#[test]
+fn draft_refuses_a_class_name_that_the_file_deletes_or_replaces() {
+    let import = "from unittest import TestCase\n";
+    let class = "class Cases(TestCase):\n    def test_a(self): pass\n";
+    for source in [
+        format!("{import}{class}del Cases\n"),
+        format!("{import}{class}Cases = None\n"),
+        format!("{import}{class}Cases, other = None, None\n"),
+        format!("{import}{class}def Cases(): pass\n"),
+        format!("{import}{class}from helpers import Cases\n"),
+    ] {
+        assert_refuses(&source, &["class `Cases`", "deletes or replaces"]);
+    }
+    assert_refuses(
+        &format!("{import}del TestCase\n{class}"),
+        &["class `Cases`", "deletes the name `TestCase`"],
+    );
+    assert_drafts(&format!("{import}{class}Cases: type\n"), "test_a");
+}
+
+#[test]
+fn draft_refuses_a_class_or_a_base_name_from_conditional_code() {
+    let class = "class Cases(TestCase):\n    def test_a(self): pass\n";
+    assert_refuses(
+        "from unittest import TestCase\nif False:\n    class Cases(TestCase):\n        def test_a(self): pass\n",
+        &["class `Cases`", "the class is in conditional code"],
+    );
+    for source in [
+        format!("if False:\n    from unittest import TestCase\n{class}"),
+        format!("try:\n    from unittest import TestCase\nexcept ImportError:\n    pass\n{class}"),
+    ] {
+        assert_refuses(
+            &source,
+            &[
+                "class `Cases`",
+                "conditional code binds the name `TestCase`",
+            ],
+        );
+    }
+}
+
+#[test]
+fn src_hint_gives_the_ini_form_and_the_toml_form() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    move_calculator_to_src(root);
+    let output = drafted_output(root);
+    for text in [
+        "the settings file that pytest already uses",
+        "INI files:  pythonpath = src\n",
+        "TOML files: pythonpath = [\"src\"]\n",
+    ] {
+        assert!(output.contains(text), "{output}");
+    }
+    assert!(!output.contains("replaces"), "{output}");
+}

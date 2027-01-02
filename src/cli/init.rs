@@ -60,8 +60,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         .expect("default prefix");
     if let Some(root) = matches.get_one::<PathBuf>("from-project") {
         let requested = matches.get_one::<String>("test-file").map(String::as_str);
-        let test = match init::from_project(root, title, prefix, requested) {
-            Ok(test) => test,
+        let (test, hint) = match init::from_project(root, title, prefix, requested) {
+            Ok(draft) => draft,
             Err(error) => return super::argument_error(&error, USAGE),
         };
         for file in [init::CONTRACT_FILE, init::EVIDENCE_FILE] {
@@ -76,6 +76,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             "Commit both files. With a clean checkout and pytest available to python3, run caac verify.\n",
             "It runs the command twice and writes a fresh run and HTML map outside the checkout."
         ));
+        if let Some(hint) = hint {
+            println!("{hint}");
+        }
         return 0;
     }
     let destination = matches
