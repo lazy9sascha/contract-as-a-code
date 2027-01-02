@@ -24,22 +24,27 @@
     "date": "2027-01-02",
     "blood": "0.0.28",
     "platform": "macOS arm64",
-    "agree_comparisons": 177,
+    "agree_comparisons": 180,
     "agree_differences": 0,
     "workspace_cases_correct": 28,
-    "official_packages_same_record": 88,
-    "official_packages_refused_by_both": 3,
+    "official_packages_same_record": 119,
+    "official_packages_refused_by_both": 11,
     "seconds": {
-      "bsqlite": { "record": { "rust": 17.6, "blood": 15.9 }, "check": { "rust": 17.5, "blood": 16.1 } },
-      "ui": { "record": { "rust": 16.3, "blood": 14.8 }, "check": { "rust": 16.2, "blood": 14.9 } }
+      "bsqlite": { "record": { "rust": 17.6, "blood": 15.9 }, "check": { "rust": 17.2, "blood": 16.0 } },
+      "ui": { "record": { "rust": 16.4, "blood": 14.9 }, "check": { "rust": 16.3, "blood": 15.2 } }
     }
   },
   "own_contracts": [
     { "function": "compare_contract", "states": "The list of changes is empty if, and only if, nothing changed.", "does_not_state": "That each change has the correct code, name or reason." },
-    { "function": "locks", "states": "The locks contain each first item, are closed under the names in the locked texts, and have a reason.", "does_not_state": "That Blood gave each definition, or that a name is the definition that Blood calls." },
-    { "function": "select_packages", "states": "The packages contain the selected package, the deps of each one, the package of each locked definition, and the test_deps that a test file or the mark .Test brings. Each impl of these packages is locked.", "does_not_state": "That no other package is in the list, or that the dependencies and the marks that it gets are correct." },
-    { "function": "require_outside", "states": "It returns the path that it got.", "does_not_state": "That the path is outside the checkout." },
+    { "function": "locks", "states": "The locks contain each first item, and each first item that is not a function has the lock definition. Each definition that a locked text names has a complete lock. Each lock is a first item or names a locked definition as its user.", "does_not_state": "That a public function which must have the lock definition, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls." },
+    { "function": "select_packages", "states": "The packages contain the selected package, the deps of each one, the package of each locked definition, and the test_deps that a test file or the mark .Test brings. The package marks that it gave to locks agree with this list. The locks contain each first item of the selected package and each impl of the listed packages.", "does_not_state": "That no other package is in the list. That it gave each definition to locks. That the packages with the mark .Test are correct." },
+    { "function": "require_outside", "states": "It returns the path that it got. Only the code of the namespace caac.paths can make its result type.", "does_not_state": "That the path is outside the checkout." },
     { "function": "contract_sha256", "states": "The result has 64 lowercase hexadecimal digits.", "does_not_state": "That the digest is correct." }
+  ],
+  "own_contract_notes": [
+    "The result of locks has private fields in the namespace caac.closure. Only the code of that namespace can make or change it.",
+    "Some contracts use the same helper as the function that they check: joins_tokens and holds_byte for compare_contract; is_complete, last_part and is_name_byte for locks; is_test_file for select_packages. The check of the acceptance uses the values that caac.checked.prepare calculated.",
+    "The other functions have no contract. Tests are their only check."
   ],
   "limits": [
     "The Rust program is the reference.",
@@ -48,6 +53,7 @@
     "Some error messages are different.",
     "If TMPDIR is empty, the program uses /tmp. The Rust program can refuse.",
     "The program refuses a definition without a name from the blood command. The Rust program accepts it.",
+    "The blood command gets a PATH without the entries that are not UTF-8. If the first blood file in PATH is in such an entry, the program refuses. The Rust program runs that file.",
     "An interrupt or a failed contract can leave the private copy of the sources."
   ]
 }

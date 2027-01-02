@@ -27,7 +27,7 @@ test "a space before an operand can hide a line break" {
     for signature in plain { std.test.assert_eq(signature, can_hide_a_line_break(signature), false) }
 }
 
-fn found_sample(name: str, kind: str, signature: str, text: str) -> Found {
+priv fn found_sample(name: str, kind: str, signature: str, text: str) -> Found {
     Found {
         kind: kind.clone(),
         signature: signature.clone(),
@@ -37,7 +37,7 @@ fn found_sample(name: str, kind: str, signature: str, text: str) -> Found {
     }
 }
 
-fn sample_types() -> Map<str, Found> {
+priv fn sample_types() -> Map<str, Found> {
     let found: Map<str, Found> = Map.new()
     found.insert("p.Owned", found_sample("p.Owned", "struct", "", "struct Owned { /// The rows, and a Reader\n pub rows: Vec<u64>, name: str = \"\" }"))
     found.insert("p.Outer", found_sample("p.Outer", "struct", "", "struct Outer { owned: Owned, list: [u8; 4] }"))
@@ -56,12 +56,12 @@ fn sample_types() -> Map<str, Found> {
     found
 }
 
-fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
+priv fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
     let found = sample_types()
     let function = found_sample("p.f", "fn", "pub fn p.f$signature", "")
     function.visibility = .Some("pub")
     found.insert("p.f", move function)
-    match locks(found, Map.new())?.locked.lookup("p.f") {
+    match caac.closure.locks(found, Map.new())?.locked.lookup("p.f") {
         .Some(locked) => .Some(locked.lock),
         .None => .None,
     }
@@ -150,10 +150,16 @@ test "attributes contain the complete text before the function" {
     ]
     for before in befores {
         let complete = "${before}fn f() -> u64 { 1 }"
-        std.test.assert_eq(before, attributes(complete)?, Option.Some(before.clone()))
+        std.test.assert_eq(before, attributes(complete)?, .Some(before.clone()))
     }
     assert attributes("/// Text\npub fn f() {}")?.is_none()
     assert (try attributes("pub fnf() {}")).is_err()
+}
+
+/// A row has the name, the kind, the signature in the outline and the signature in the map.
+priv fn agrees(row: (str, str, str, str)) -> bool {
+    let listed = BloodOutlined { name: row.0.clone(), kind: row.1.clone(), file: "", visibility: "", sig: row.2.clone() }
+    lists_agree(row.0, listed, row.3)
 }
 
 test "the two lists agree about a signature" {
@@ -167,7 +173,7 @@ test "the two lists agree about a signature" {
         ("p.Eq_for_Q", "impl", "impl std.Eq for Q", "impl std.Eq for p.Q"),
         ("p.S.Live", "layer", "layer Live: S", "layer p.S.Live: S"),
     ]
-    for row in same { std.test.assert_eq(row.3, lists_agree(row.0, row.1, row.2, row.3), true) }
+    for row in same { std.test.assert_eq(row.3, agrees(row), true) }
     let different = [
         ("p.f", "fn", "pub fn f(a: u64)", "fn p.f(a: u64)"),
         ("p.f", "fn", "fn f() requires a", "fn p.f()"),
@@ -179,7 +185,7 @@ test "the two lists agree about a signature" {
         ("p.N", "const", "const N: u64", "const p.N: i64"),
         ("p.Eq_for_Q", "impl", "impl std.Eq for Q", "impl std.Eq for p.R"),
     ]
-    for row in different { std.test.assert_eq(row.3, lists_agree(row.0, row.1, row.2, row.3), false) }
+    for row in different { std.test.assert_eq(row.3, agrees(row), false) }
 }
 
 test "a lock follows each name that a signature uses" {
@@ -190,12 +196,12 @@ test "a lock follows each name that a signature uses" {
     found.insert("p.b", found_sample("p.b", "fn", "fn p.b() -> u64", "fn b() -> u64 { c() }"))
     found.insert("p.c", found_sample("p.c", "fn", "fn p.c() -> u64", "fn c() -> u64 { 1 }"))
     found.insert("p.d", found_sample("p.d", "fn", "fn p.d() -> u64", "fn d() -> u64 { 1 }"))
-    let result = locks(found, Map.new())?.locked
+    let result = caac.closure.locks(found, Map.new())?.locked
     assert result.len() == 3
     assert !result.contains("p.d")
     let helper = result.lookup("p.c") ?? Locked { lock: .Signature, used_by: .None }
     assert helper.lock == .Definition
-    assert helper.used_by == Option.Some("p.b")
+    assert helper.used_by == .Some("p.b")
 }
 
 test "a referenced layer is followed once and an unreferenced layer stays opaque" {
@@ -211,7 +217,7 @@ test "a referenced layer is followed once and an unreferenced layer stays opaque
     found.insert("p.Store.Other", move other)
     found.insert("p.raw", found_sample("p.raw", "fn", "fn p.raw()", "fn raw() { Fixed }"))
     found.insert("p.hidden", found_sample("p.hidden", "fn", "fn p.hidden()", "fn hidden() {}"))
-    let result = locks(found, Map.new())?.locked
+    let result = caac.closure.locks(found, Map.new())?.locked
     let reached = result.get("p.Store.Fixed")?
     assert reached.followed_layer && reached.used_by.is_none()
     assert !result.get("p.Store.Other")?.followed_layer
@@ -232,7 +238,7 @@ test "selected and contract impls follow helpers but inactive dependency impls d
     found.insert("d.unused", move public)
     for key in ["d.Show", "d.display", "d.unused"] { deps.insert(key.clone(), true) }
     deps.insert("t.Hash", false)
-    let result = locks(found, deps)?.locked
+    let result = caac.closure.locks(found, deps)?.locked
     assert result.len() == 4
     assert result.get("p.local")?.used_by == .Some("p.Eq")
     assert result.get("d.display")?.used_by == .Some("d.Show")
@@ -251,7 +257,7 @@ test "a signature follows types and all matching helpers from defaults and claus
         deps.insert(key.clone(), false)
     }
     deps.insert("d.Num", true)
-    let result = locks(found, deps)?.locked
+    let result = caac.closure.locks(found, deps)?.locked
     assert result.get("p.f")?.lock == .Signature
     for key in ["d.Num", "d.value", "e.value", "d.valid", "d.check", "d.n"] {
         assert result.get(key)?.lock == .Definition && result.get(key)?.used_by == .Some("p.f")
@@ -267,7 +273,7 @@ test "functions before a default are excluded and quoted defaults include interp
     for key in ["p.begin", "p.lit", "p.val", "p.finish", "p.unused"] {
         found.insert(key.clone(), found_sample(key, "fn", "", ""))
     }
-    let result = locks(found, Map.new())?.locked
+    let result = caac.closure.locks(found, Map.new())?.locked
     assert result.len() == 5 && !result.contains("p.unused")
     for key in ["p.begin", "p.lit", "p.val", "p.finish"] {
         assert result.get(key)?.used_by == .Some("p.f")
@@ -306,7 +312,7 @@ test "the closure predicate rejects an open list that is short or not in order" 
 
 test "empty words do not match and dotted names end in the final ASCII word" {
     assert word_positions("abc", "").is_empty()
-    assert !lists_agree("", "fn", "fn f()", "fn f()")
+    assert !agrees(("", "fn", "fn f()", "fn f()"))
     assert final_word("p.r#begin") == "begin"
     assert final_word("p.Thing<T>") == "T"
     assert final_word("...") == "..."

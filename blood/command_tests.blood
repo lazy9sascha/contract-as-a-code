@@ -2,7 +2,7 @@ namespace caac
 
 test "only a known version line gives a release" {
     let known = release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)")
-    assert known == Option.Some("blood 0.0.28 (store vintage #b6a0044a)")
+    assert known == .Some("blood 0.0.28 (store vintage #b6a0044a)")
     let versions = [
         "blood unrecognized",
         "blood 0.0.28",
@@ -25,7 +25,7 @@ test "a blood message has no control characters and has a limit" {
     assert excerpt(long.view_of()).len() == 2400
 }
 
-fn script_tool(directory: str, script: str) -> BloodTool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn script_tool(directory: str, script: str) -> BloodTool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let program = std.path.join(directory, "blood")
     std.sys.write_text(program, "#!/bin/sh\n$script\n")?
     std.sys.Fs.make_dir_all(std.path.join(directory, "source"))?
@@ -62,4 +62,11 @@ test "output and time have limits" {
 test "the name of a command is its first two words" {
     assert command_name(["check"]) == "check"
     assert command_name(["pkg", "info", "a"]) == "pkg info"
+}
+
+test "the PATH for Blood has only the entries that are UTF-8" {
+    let path: Vec<u8> = ['/', 'a', ':', 0xff, ':', ':', '/', 'b']
+    assert split_path(path.view_of()).len() == 4
+    assert readable_path(path.view_of()) == "/a::/b"
+    assert split_path([]).len() == 1
 }

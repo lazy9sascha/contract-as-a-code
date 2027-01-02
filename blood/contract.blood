@@ -1,6 +1,6 @@
 namespace caac
 
-pub struct Package { contract: Contract, unlocked: Vec<Definition>, without_contract: Vec<str> }
+pub struct Package { pub contract: Contract, pub unlocked: Vec<Definition>, pub without_contract: Vec<str> }
 
 pub enum Refused {
     Usage { message: str },

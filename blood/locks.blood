@@ -2,11 +2,11 @@ namespace caac
 
 /// One definition as Blood shows it. `visibility` is `.None` for a definition of a test file, and
 /// `file` is the name of its source from the start directory.
-pub struct Found { kind: str, signature: str, hash: str, text: str, visibility: Option<str>, file: str = "" }
+pub struct Found { pub kind: str, pub signature: str, pub hash: str, pub text: str, pub visibility: Option<str>, pub file: str = "" }
 
 /// `used_by` names the definition that caused this lock. A selected layer can be locked
 /// before a reference makes CAAC follow its body and set `followed_layer`.
-pub struct Locked { lock: Lock, used_by: Option<str>, followed_layer: bool = false }
+pub struct Locked { pub lock: Lock, pub used_by: Option<str>, pub followed_layer: bool = false }
 
 priv struct LockStep { user: str, used: Vec<str>, follows_functions: bool }
 
@@ -102,7 +102,7 @@ priv fn word_positions(text: str, word: str) -> Vec<u64> {
     let positions: Vec<u64> = []
     let from: u64 = 0
     while from <= text.len() {
-        let .Some(at) = (try text.find_from(word, from)).ok() else { break }
+        let at = text.find_from(word, from) catch { std.NotFound {} => break }
         let end = at + word.len()
         let open_before = at == 0 || !is_name_byte(text.byte(at - 1))
         let open_after = end == text.len() || !is_name_byte(text.byte(end))
@@ -190,7 +190,7 @@ priv fn resolve_type(found: Map<str, Found>, user: Found, path: str) -> Option<s
     let scope = ""
     if user.text.starts_with("namespace ") {
         let rest = user.text[10..user.text.len()]
-        if (try rest.find(";")).ok() is .Some(end) { scope = rest[0..end].clone() }
+        scope = rest[0..rest.find(";") ?? 0].clone()
     }
     let qualified = "$scope.$path"
     if found.contains(qualified) {
@@ -234,7 +234,7 @@ priv fn is_owned(found: Map<str, Found>, owned: Set<str>, user: Found, types: st
 
 priv fn declares_owned(found: Map<str, Found>, owned: Set<str>, item: Found) -> bool {
     if item.kind == "refined" {
-        let .Some(at) = (try item.signature.find("=")).ok() else { return false }
+        let at = item.signature.find("=") catch { std.NotFound {} => return false }
         let law = item.signature[at + 1..item.signature.len()]
         let ends = word_positions(law, "where")
         return !ends.is_empty() && is_owned(found, owned, item, law[0..ends[0]])
@@ -308,7 +308,7 @@ priv fn borrows_in_the_body(
 ) -> bool {
     let from: u64 = 0
     while from < signature.len() {
-        let .Some(at) = (try signature.find_from("->", from)).ok() else { break }
+        let at = signature.find_from("->", from) catch { std.NotFound {} => break }
         from = at + 2
         let split = split_type(signature[from..signature.len()].clone())
         let rest = split.1
@@ -392,10 +392,7 @@ priv fn without_comments(text: str) -> str {
     let has_quote = false
     let result = ""
     for line in std.text.lines(text) {
-        let code = match (try line.find("//")).ok() {
-            .Some(comment) => line[0..comment].clone(),
-            .None => line.clone(),
-        }
+        let code = line[0..line.find("//") ?? line.len()].clone()
         if code.contains("\"") || code.contains("'") { has_quote = true }
         if has_quote { result.push(line) } else { result.push(code) }
         result.push("\n")
@@ -439,7 +436,7 @@ priv fn is_one_group(arguments: str) -> bool {
 }
 
 priv fn is_receiver(parameter: str, owner: str) -> bool {
-    let .Some(colon) = (try parameter.find(":")).ok() else { return false }
+    let colon = parameter.find(":") catch { std.NotFound {} => return false }
     let name = parameter[0..colon]
     let kind = trim_start_like_rust(parameter[colon + 1..parameter.len()])
     if kind.starts_with("view ") { kind = kind[5..kind.len()].clone() }
@@ -459,13 +456,15 @@ priv fn owner_name(name: str) -> str {
 }
 
 /// Whether the two Blood lists give the same signature in their two different forms.
-pub fn lists_agree(name: str, kind: str, outlined: str, mapped: str) -> bool {
+priv fn lists_agree(name: str, listed: BloodOutlined, mapped: str) -> bool {
+    let kind = listed.kind
+    let outlined = listed.sig
     if name.is_empty() { return false }
     if outlined == mapped { return true }
     if kind == "impl" || kind == "service" {
         return without_qualifiers(outlined) == without_qualifiers(mapped)
     }
-    let .Some(at) = (try mapped.find(name)).ok() else { return false }
+    let at = mapped.find(name) catch { std.NotFound {} => return false }
     let before = mapped[0..at]
     let after = mapped[at + name.len()..mapped.len()]
     let short = final_word(name)
@@ -484,9 +483,10 @@ pub fn lists_agree(name: str, kind: str, outlined: str, mapped: str) -> bool {
 }
 
 priv fn signature_after_name(name: str, signature: str) -> str fails { Refused } {
-    try { signature.split_once(name)?.after } catch {
+    let split = signature.split_once(name) catch {
         _ => fail .Tool { message: "Blood returned a signature without the name $name" }
     }
+    split.after
 }
 
 priv struct LockSearch {
@@ -738,10 +738,6 @@ priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>, ope
     true
 }
 
-/// The locks, and the positions in `found` of the definitions that they do not lock completely, in
-/// the order of the last name parts.
-pub struct Locks { locked: Map<str, Locked>, open: Vec<u64> }
-
 priv fn open_definitions(found: Map<str, Found>, locked: Map<str, Locked>) -> Vec<u64> {
     let by_last_name: Map<str, Vec<u64>> = Map.new()
     for i in 0..found.len() {
@@ -759,16 +755,29 @@ priv fn open_definitions(found: Map<str, Found>, locked: Map<str, Locked>) -> Ve
     open
 }
 
+namespace caac.closure
+
+/// The result of `locks`. Only the code of this namespace can make or change it.
+pub struct Locks {
+    /// For each definition of a package that is not the selected one: whether its package belongs
+    /// to the contract.
+    priv dependencies: Map<str, bool>,
+    priv locked: Map<str, caac.Locked>,
+    /// The positions in `found` of the definitions that are not locked completely, in the order of
+    /// their last name parts.
+    priv open: Vec<u64>,
+}
+
 /// Dependencies map a definition name to whether its package belongs to the contract.
 /// Names outside this map belong to the selected package.
-pub fn locks(found: Map<str, Found>, dependencies: Map<str, bool>) -> Locks fails { Refused }
-    ensures { result => includes_initial(found, dependencies, result.locked) }
-    ensures { result => closed_under_names(found, result.locked, result.open) }
-    ensures { result => has_reasons(found, dependencies, result.locked) }
+pub fn locks(found: Map<str, caac.Found>, move dependencies: Map<str, bool>) -> Locks fails { caac.Refused }
+    ensures { result => caac.includes_initial(found, result.dependencies, result.locked) }
+    ensures { result => caac.closed_under_names(found, result.locked, result.open) }
+    ensures { result => caac.has_reasons(found, result.dependencies, result.locked) }
 {
-    let sorted = sorted_names(found)
-    let search = select_first(found, dependencies, sorted)?
+    let sorted = caac.sorted_names(found)
+    let search = caac.select_first(found, dependencies, sorted)?
     search.follow_names(found, sorted)
-    let open = open_definitions(found, search.locked)
-    Locks { locked: search.locked, open }
+    let open = caac.open_definitions(found, search.locked)
+    Locks { dependencies, locked: search.locked, open }
 }

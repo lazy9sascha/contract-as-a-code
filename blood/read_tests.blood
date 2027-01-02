@@ -1,8 +1,8 @@
 namespace caac
 
-struct Fixture { base: str, outline: str, mapped: str, shown: str, after_check: str }
+priv struct Fixture { priv base: str, priv outline: str, priv mapped: str, priv shown: str, priv after_check: str }
 
-fn plain_fixture(base: str) -> Fixture {
+priv fn plain_fixture(base: str) -> Fixture {
     Fixture {
         base: base.clone(),
         outline: r#"{"outline":[{"name":"p.one","kind":"fn","file":"lib.blood","visibility":"pub","sig":"pub fn one() -> u64"}],"skipped":0}"#,
@@ -14,7 +14,7 @@ fn plain_fixture(base: str) -> Fixture {
 
 /// Writes a checkout `Repo` with a package, a temporary directory and a `blood` command inside it,
 /// and a second `blood` command and temporary directory outside it.
-fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let base = fixture.base
     for directory in ["Repo/.git", "Repo/pkg", "Repo/bin", "Repo/tmp", "tool", "temp"] {
         std.sys.Fs.make_dir_all("$base/$directory")?
@@ -46,7 +46,7 @@ esac
 }
 
 /// The result of `read_package` with `PATH` and `TMPDIR` set to the given directories.
-fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
+priv fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
 {
     provide { std.sys.Env.Test } {
@@ -61,7 +61,7 @@ fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
     }
 }
 
-fn read_fixture(fixture: Fixture) -> str
+priv fn read_fixture(fixture: Fixture) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, std.sys.Nonzero }
 {

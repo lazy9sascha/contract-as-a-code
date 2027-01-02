@@ -52,11 +52,13 @@ flowchart TD
 | Function | The contract states | The contract does not state |
 | --- | --- | --- |
 | `compare_contract` | The list of changes is empty if, and only if, nothing changed. The other three comparison functions have the same form. | That each change has the correct code, name or reason. |
-| `locks` | The locks contain each first item, they are closed under the names in the locked texts, and each lock has a reason. | That Blood gave each definition, or that a name is the definition that Blood calls. |
-| `select_packages` | The packages contain the selected package, the `deps` of each one, the package of each locked definition, and the `test_deps` that a test file or the mark `.Test` brings. Each `impl` of these packages is locked. | That no other package is in the list. That the dependencies and the marks that it gets are correct. |
-| `require_outside` | It returns the path that it got. Only this function can make its result type. | That the path is outside the checkout. |
+| `locks` | The locks contain each first item, and each first item that is not a function has the lock `definition`. Each definition that a locked text names has a complete lock. Each lock is a first item or names a locked definition as its user. | That a public function which must have the lock `definition`, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls. |
+| `select_packages` | The packages contain the selected package, the `deps` of each one, the package of each locked definition, and the `test_deps` that a test file or the mark `.Test` brings. The package marks that it gave to `locks` agree with this list. The locks contain each first item of the selected package and each `impl` of the listed packages. | That no other package is in the list. That it gave each definition to `locks`. That the packages with the mark `.Test` are correct. |
+| `require_outside` | It returns the path that it got. Only the code of the namespace `caac.paths` can make its result type. | That the path is outside the checkout. |
 | `contract_sha256` | The result has 64 lowercase hexadecimal digits. | That the digest is correct. |
 
+- The result of `locks` has private fields in the namespace `caac.closure`. Only the code of that namespace can make or change it. Thus `select_packages` cannot change the locks or the package marks after `locks` returns.
+- Some contracts use the same helper as the function that they check. A defect in such a helper passes the contract. These helpers are `joins_tokens` and `holds_byte` for `compare_contract`; `is_complete`, `last_part` and `is_name_byte` for `locks`; and `is_test_file` for `select_packages`. The check of the acceptance uses the digest and the owner test that `caac.checked.prepare` calculated.
 - The other functions have no contract. Tests are their only check. This includes the reader of manifests, the private copy, the Blood command and the list of workspace files.
 - The result of `locks` also has the list of the definitions that it did not lock completely. The contract examines this list and searches it. Without it, the contract is too slow for a large package.
 - Of the four comparison functions, a CAAC check of this program locks only the signature of `compare_contract` and the helpers of its clause.
@@ -75,17 +77,17 @@ python3 -I tests/workspace_cases.py target/caac-blood
 
 These are the results of 2027-01-02, with Blood 0.0.28 on macOS arm64:
 
-- `agree.sh` made 177 comparisons and found 0 differences.
+- `agree.sh` made 180 comparisons and found 0 differences.
 - `workspace_cases.py` gave 28 correct cases of 28.
-- The official Blood packages were one workspace in a temporary checkout. The two programs recorded the same bytes for 88 of 91 packages. They refused the other 3 with the same message.
+- The official Blood packages were one workspace in a temporary checkout. The workspace had 130 packages: 91 at the top level of `pkg` and 39 below them. The two programs recorded the same bytes for 119 packages. They refused the other 11 with the same message.
 - Times for the two largest records are in the table. Each time is one run.
 
 | Package | Command | Rust program | Blood program |
 | --- | --- | --- | --- |
 | `bsqlite` | record | 17.6 s | 15.9 s |
-| `bsqlite` | check | 17.5 s | 16.1 s |
-| `ui` | record | 16.3 s | 14.8 s |
-| `ui` | check | 16.2 s | 14.9 s |
+| `bsqlite` | check | 17.2 s | 16.0 s |
+| `ui` | record | 16.4 s | 14.9 s |
+| `ui` | check | 16.3 s | 15.2 s |
 
 ## Limits
 
@@ -96,4 +98,5 @@ These are the results of 2027-01-02, with Blood 0.0.28 on macOS arm64:
 - Some error messages are different from the Rust program.
 - If TMPDIR is empty, this program uses `/tmp`. The Rust program can refuse.
 - If the `blood` command gives a definition without a name, this program refuses it. The Rust program accepts it.
+- The `blood` command gets a `PATH` without the entries that are not UTF-8. If the first `blood` file in `PATH` is in such an entry, this program refuses. The Rust program runs that file.
 - An interrupt or a failed contract in the program can leave the private copy of the sources in the temporary directory.

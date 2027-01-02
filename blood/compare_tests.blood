@@ -11,7 +11,7 @@ priv fn sample_record() -> Record {
         definitions: [sample_definition("f", "fn f()")] }
     let digest: str = contract_sha256(contract)
     Record { format: FORMAT, contract_sha256: digest.clone(), contract,
-        acceptance: Acceptance { status: .Accepted, owner: "owner", contract_sha256: digest } }
+        acceptance: Acceptance { status: "accepted", owner: "owner", contract_sha256: digest } }
 }
 
 test "language and repeated names are errors" {
@@ -95,10 +95,15 @@ test "the users of a definition come from the positions of the names" {
 test "compare_acceptance requires an owner, accepted status and both current digests" {
     let r = sample_record()
     assert compare_acceptance(caac.checked.prepare(r.clone())).is_empty()
-    r.acceptance.status = .Pending
+    r.acceptance.status = "pending"
     let pending = compare_acceptance(caac.checked.prepare(r.clone()))
     assert pending.len() == 1 && pending[0].old == .Some("pending")
-    r.acceptance.status = .Accepted
+    for status in ["rejected", "Accepted", ""] {
+        r.acceptance.status = status.clone()
+        let other = compare_acceptance(caac.checked.prepare(r.clone()))
+        assert other.len() == 1 && other[0].code == "acceptance-pending" && other[0].old == .Some(status.clone())
+    }
+    r.acceptance.status = "accepted"
     r.acceptance.owner = "\t　\n"
     assert compare_acceptance(caac.checked.prepare(r.clone()))[0].old == .Some("accepted")
     r.acceptance.owner = "　A"
@@ -194,4 +199,15 @@ test "compare_definitions reports a single addition to an empty contract" {
     assert changes.len() == 1
     assert changes[0].code == "contract-added" && changes[0].name == "f"
     assert changes[0].old.is_none() && changes[0].new == .Some("fn f()")
+}
+
+test "lists that repeat a name are not the same" {
+    let a = LockedFile { name: "a", sha256: "1", text: "" }
+    let b = LockedFile { name: "b", sha256: "2", text: "" }
+    assert same_files([a.clone(), b.clone()], [b.clone(), a.clone()])
+    assert !same_files([a.clone(), a.clone()], [a.clone(), b])
+    let f = sample_definition("f", "fn f()")
+    let g = sample_definition("g", "fn g()")
+    assert same_definitions([f.clone(), g.clone()], [g.clone(), f.clone()])
+    assert !same_definitions([f.clone(), f.clone()], [f.clone(), g])
 }

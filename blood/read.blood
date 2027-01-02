@@ -6,17 +6,15 @@ priv const PLACEHOLDER_TEXT: str = "// CAAC does not read this package.\n"
 priv struct Placed { workspace: str, relative: str }
 
 priv fn lock_file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Refused } {
-    try {
-        let bytes: Vec<u8> = std.sys.Fs.read(path)?
-        .Some(bytes)
-    } catch {
+    let bytes: Vec<u8> = std.sys.Fs.read(path) catch {
         std.sys.IoError { kind, .. } => {
-            if kind != std.sys.IoKind.NotFound {
+            if kind != .NotFound {
                 fail .Package { message: "$path: ${std.sys.IoKind.message(kind)}" }
             }
-            .None
+            return .None
         }
     }
+    .Some(bytes)
 }
 
 priv fn copied_bytes(source: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
@@ -58,28 +56,27 @@ priv fn assemble_package(
     move version: str,
     move files: Vec<LockedFile>,
     move found: Map<str, Found>,
-    move locked: Map<str, Locked>,
-    dependencies: Map<str, bool>,
+    closure: caac.closure.Locks,
     owners: Map<str, str>,
 ) -> Package fails { Refused } {
     let definitions: Vec<Definition> = []
     let unlocked: Vec<Definition> = []
     let without_contract: Vec<str> = []
     for name in sorted_names(found) {
-        if !(dependencies.lookup(name) ?? true) { continue }
+        if !(closure.dependencies.lookup(name) ?? true) { continue }
         let .Some(item) = found.remove(name) else { continue }
         let is_function = item.kind == "fn"
         let is_public = match item.visibility {
             .Some(visibility) => visibility == "pub",
             .None => false,
         }
-        if is_function && is_public && !dependencies.contains(name) && !has_clause(item.signature) {
+        if is_function && is_public && !closure.dependencies.contains(name) && !has_clause(item.signature) {
             without_contract.push(name.clone())
         }
         let lock = Lock.Signature
         let used_by: Option<str> = .None
         let is_locked = false
-        if locked.remove(name) is .Some(entry) {
+        if closure.locked.get_view(name) is .Some(entry) {
             is_locked = true
             lock = entry.lock
             used_by = entry.used_by.clone()
@@ -87,9 +84,7 @@ priv fn assemble_package(
         let complete = lock == .Definition
         let marked: Option<str> = .None
         if is_function {
-            marked = try {
-                attributes(item.text)?
-            } catch {
+            marked = attributes(item.text) catch {
                 Refused.Tool { message } => fail .Tool { message: "$name: $message" },
                 _ => ?,
             }
@@ -149,8 +144,8 @@ fails { Refused } {
         fail .Package { message: "The source files changed while CAAC read them" }
     }
 
-    let Locks { locked, .. } = locks(found, Map.new())?
-    assemble_package(move version, move files, move found, move locked, Map.new(), Map.new())?
+    let closure = caac.closure.locks(found, Map.new())?
+    assemble_package(move version, move files, move found, closure, Map.new())?
 }
 
 priv fn check_problems(listing: Listing, members: Members) fails { Refused } {
@@ -258,8 +253,8 @@ fails { Refused } {
     for name in sorted_names(files) {
         if files.remove(name) is .Some(file) { ordered.push(move file) }
     }
-    let Selection { dependencies, locked, .. } = move selection
-    assemble_package(move version, move ordered, move found, move locked, dependencies, owners)?
+    let Selection { closure, .. } = move selection
+    assemble_package(move version, move ordered, move found, closure, owners)?
 }
 
 /// The nearest workspace in the checkout above the package in `directory`.
@@ -294,8 +289,11 @@ priv fn place(directory: str, root: str, refusal: str) -> Placed needs { std.sys
 /// The reason to read the workspace: the manifest in `directory` has a local dependency.
 priv fn needs_workspace(directory: str) -> Option<str> needs { std.sys.Fs } fails { Refused } {
     let manifest = std.path.join(directory, MANIFEST_FILE)
-    let .Some(bytes) = (try read_source_file(manifest, SOURCE_FILE_LIMIT)).ok() else { return .None }
-    let .Some(text) = (try std.text.from_utf8_slice(bytes.view_of())).ok() else { return .None }
+    let bytes = read_source_file(manifest, SOURCE_FILE_LIMIT) catch {
+        Refused.Package { .. } => return .None,
+        _ => ?,
+    }
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch { std.Malformed { .. } => return .None }
     local_dependency(text)?
 }
 

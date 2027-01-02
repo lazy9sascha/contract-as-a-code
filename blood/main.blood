@@ -27,7 +27,7 @@ priv fn run_command(args: Vec<str>) -> u8
             definitions: package.contract.definitions.len(), public_functions_without_contract: package.without_contract,
             limits: limits() }
         let record = Record { format: FORMAT, contract_sha256: digest,
-            acceptance: Acceptance { status: .Pending, owner: "", contract_sha256: "" }, contract: package.contract }
+            acceptance: Acceptance { status: "pending", owner: "", contract_sha256: "" }, contract: package.contract }
         let bytes = std.json.format_pretty(std.json.encode(record))?
         bytes.push("\n")
         if bytes.len() > ACCEPTED_LIMIT { fail .Record { message: "The contract is larger than the file limit." } }

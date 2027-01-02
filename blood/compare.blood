@@ -82,7 +82,7 @@ priv fn users(name: str, defs: Vec<Definition>, index: Index) -> Option<str> {
 priv fn acceptance_is_current(record: caac.checked.Record) -> bool {
     let a = record.source.acceptance
     let actual: str = record.actual
-    a.status == .Accepted && record.has_owner &&
+    a.status == "accepted" && record.has_owner &&
         a.contract_sha256 == actual && record.source.contract_sha256 == actual
 }
 
@@ -90,6 +90,9 @@ priv fn same_files(before: Vec<LockedFile>, after: Vec<LockedFile>) -> bool {
     if before.len() != after.len() { return false }
     for i in 0..before.len() {
         let file = before[i]
+        for j in 0..i {
+            if before[j].name == file.name { return false }
+        }
         if file.name == after[i].name {
             if file.sha256 != after[i].sha256 { return false }
             continue
@@ -148,6 +151,9 @@ priv fn same_definitions(before: Vec<Definition>, after: Vec<Definition>) -> boo
     if before.len() != after.len() { return false }
     for i in 0..before.len() {
         let d = before[i]
+        for j in 0..i {
+            if before[j].name == d.name { return false }
+        }
         if d.name == after[i].name {
             if !same_definition(d, after[i]) { return false }
             continue
@@ -172,9 +178,8 @@ priv fn compare_acceptance(record: caac.checked.Record) -> Vec<Change>
     let a = record.source.acceptance
     let actual: str = record.actual
     let changes = Vec.new<Change>()
-    if a.status != .Accepted || !record.has_owner {
-        let status = match a.status { .Pending => "pending", .Accepted => "accepted" }
-        changes.push(Change { code: "acceptance-pending", name: "acceptance", old: .Some(status), new: .None,
+    if a.status != "accepted" || !record.has_owner {
+        changes.push(Change { code: "acceptance-pending", name: "acceptance", old: .Some(a.status.clone()), new: .None,
             reason: "The owner must set the status to accepted and give a name." })
     } else if a.contract_sha256 != actual {
         changes.push(Change { code: "acceptance-mismatch", name: "acceptance.contract_sha256",

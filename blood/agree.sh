@@ -184,6 +184,13 @@ if [ "$part" != record ]; then
         compare_check "check-owner-${owner%% *}" "$scratch/accepted/base" "$out" &
         limit
     done
+    # Each text is a status. Only `accepted` accepts the contract.
+    for status in rejected Accepted ''; do
+        out=$scratch/accepted/status-$status.json
+        sed "s/\"status\": \"accepted\"/\"status\": \"$status\"/" "$scratch/accepted/base.json" >"$out" || exit 2
+        compare_check "check-status-${status:-empty}" "$scratch/accepted/base" "$out" &
+        limit
+    done
     wait
 fi
 

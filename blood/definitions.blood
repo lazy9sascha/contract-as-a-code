@@ -78,9 +78,7 @@ fails { Refused } {
             items = shown.items
         }
         .Err(_) => {
-            let shown = try {
-                std.json.decode<BloodShownOne>(text)?
-            } catch {
+            let shown = std.json.decode<BloodShownOne>(text) catch {
                 e => fail .Tool { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
             }
             if !shown.ok { fail .Tool { message: "Blood did not show each definition" } }
@@ -127,7 +125,7 @@ fails { Refused } {
         if outlined.get_view(name) is .Some(item) {
             let agrees = match mapped.get_view(name) {
                 .Some(other) => other.kind == item.kind && other.file == item.file
-                    && lists_agree(name, item.kind, item.sig, other.sig),
+                    && lists_agree(name, item, other.sig),
                 .None => false,
             }
             if !agrees { fail .Tool { message: "The two Blood lists do not agree about $name" } }

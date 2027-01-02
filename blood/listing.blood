@@ -24,14 +24,12 @@ priv fn list_directory(
     let entries = entry_names(directory)?
     let owner = outer.clone()
     for entry in entries.entries {
-        if entry.name == MANIFEST_FILE && entry.kind == std.sys.FileKind.File {
+        if entry.name == MANIFEST_FILE && entry.kind == .File {
             owner = prefix.clone()
             let _ = listing.packages.insert(prefix.clone())
         }
     }
-    try {
-        check_special_names(directory)?
-    } catch {
+    check_special_names(directory) catch {
         error => {
             if prefix.is_empty() { fail error }
             listing.problems.push(Problem { owner: owner.clone(), message: refusal_message(error) })

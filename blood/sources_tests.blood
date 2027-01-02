@@ -25,10 +25,10 @@ test "paths are compared by complete names" {
 }
 
 test "only a file name with the suffix blood in another letter case is a source name" {
-    assert blood_extension("a.blood") == Option.Some("blood")
-    assert blood_extension("a.BLOOD") == Option.Some("BLOOD")
+    assert blood_extension("a.blood") == .Some("blood")
+    assert blood_extension("a.BLOOD") == .Some("BLOOD")
     assert blood_extension("a/.blood").is_none()
-    assert blood_extension("..blood") == Option.Some("blood")
+    assert blood_extension("..blood") == .Some("blood")
     assert blood_extension(".blood").is_none()
     assert blood_extension("blood").is_none()
     assert blood_extension("a.bloody").is_none()

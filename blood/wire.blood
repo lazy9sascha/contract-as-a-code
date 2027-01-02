@@ -6,34 +6,30 @@ priv const FORMAT: str = "caac-code-contract-v1"
 @std.Json(rename_all: "snake_case")
 pub enum Lock { Signature, Definition }
 
-@derive(Copy, std.Eq, std.Json)
-@std.Json(rename_all: "snake_case")
-pub enum AcceptanceStatus { Pending, Accepted }
-
 @derive(std.Json, std.Eq)
 @std.Json(deny_unknown_fields)
-pub struct LockedFile { name: str, sha256: str, text: str }
+pub struct LockedFile { pub name: str, pub sha256: str, pub text: str }
 
 @derive(std.Json, std.Eq)
 @std.Json(deny_unknown_fields)
 pub struct Definition {
-    name: str,
-    @std.Json(omit_empty) package: Option<str>,
-    kind: str, lock: Lock, signature: str,
-    attributes: Option<str>, hash: Option<str>, text: Option<str>, used_by: Option<str>,
+    pub name: str,
+    @std.Json(omit_empty) pub package: Option<str>,
+    pub kind: str, pub lock: Lock, pub signature: str,
+    pub attributes: Option<str>, pub hash: Option<str>, pub text: Option<str>, pub used_by: Option<str>,
 }
 
 @derive(std.Json, std.Eq)
 @std.Json(deny_unknown_fields)
-pub struct Contract { language: str, tool: str, files: Vec<LockedFile>, definitions: Vec<Definition> }
+pub struct Contract { pub language: str, pub tool: str, pub files: Vec<LockedFile>, pub definitions: Vec<Definition> }
 
 @derive(std.Json, std.Eq)
 @std.Json(deny_unknown_fields)
-pub struct Acceptance { status: AcceptanceStatus, owner: str, contract_sha256: str }
+pub struct Acceptance { pub status: str, pub owner: str, pub contract_sha256: str }
 
 @derive(std.Json, std.Eq)
 @std.Json(deny_unknown_fields)
-pub struct Record { format: str, contract_sha256: str, acceptance: Acceptance, contract: Contract }
+pub struct Record { pub format: str, pub contract_sha256: str, pub acceptance: Acceptance, pub contract: Contract }
 
 @derive(std.Json)
 priv struct Change { code: str, name: str, old: Option<str>, new: Option<str>, reason: str }

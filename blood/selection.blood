@@ -4,9 +4,8 @@ namespace caac
 /// package from the workspace root, with `/` at the end.
 priv struct Members { deps: Map<str, Vec<str>>, test_deps: Map<str, Vec<str>> }
 
-/// The packages of the contract, the locks of their definitions, and for each definition of a
-/// different package than the selected one whether its package belongs to the contract.
-priv struct Selection { packages: Vec<str>, dependencies: Map<str, bool>, locked: Map<str, Locked> }
+/// The packages of the contract and the locks of their definitions.
+priv struct Selection { packages: Vec<str>, closure: caac.closure.Locks }
 
 // The functions up to `select_packages` state what its result must contain. Blood accepts them in
 // `ensures` because they only read with loops over slices and ranges.
@@ -59,8 +58,8 @@ priv fn holds_reached_packages(
     marked: [str],
     selection: Selection,
 ) -> bool {
-    for i in 0..selection.locked.len() {
-        let .Some(j) = name_index(found.keys_view(), selection.locked.keys_view()[i]) else { return false }
+    for i in 0..selection.closure.locked.len() {
+        let .Some(j) = name_index(found.keys_view(), selection.closure.locked.keys_view()[i]) else { return false }
         let file = found.values_view()[j].file
         let owner = owner_of(owners, file)
         if has_package(members.deps, owner) && !lists(selection.packages, owner) { return false }
@@ -69,6 +68,35 @@ priv fn holds_reached_packages(
     for i in 0..marked.len() {
         if lists(selection.packages, marked[i]) && !lists_all_of(selection.packages, members.test_deps, marked[i]) {
             return false
+        }
+    }
+    true
+}
+
+priv fn dependencies_of(found: Map<str, Found>, owners: Map<str, str>, selected: str, packages: Vec<str>) -> Map<str, bool> {
+    let dependencies: Map<str, bool> = Map.new()
+    for i in 0..found.len() {
+        let owner = owners.get_view(found.values_view()[i].file) ?? ""
+        if owner != selected { dependencies.insert(found.keys_view()[i].clone(), packages.contains(owner)) }
+    }
+    dependencies
+}
+
+/// The marks of the locks agree with the packages of the contract.
+priv fn holds_dependencies(
+    found: Map<str, Found>,
+    owners: Map<str, str>,
+    selected: str,
+    selection: Selection,
+) -> bool {
+    for i in 0..found.len() {
+        let owner = owner_of(owners, found.values_view()[i].file)
+        match name_index(selection.closure.dependencies.keys_view(), found.keys_view()[i]) {
+            .Some(j) => {
+                let marked = selection.closure.dependencies.values_view()[j]
+                if owner == selected || marked != lists(selection.packages, owner) { return false }
+            }
+            .None => { if owner != selected { return false } }
         }
     }
     true
@@ -92,7 +120,7 @@ priv fn holds_initial_items(
         } else {
             item.kind == "impl" && lists(selection.packages, owner)
         }
-        if needed && name_index(selection.locked.keys_view(), found.keys_view()[i]).is_none() { return false }
+        if needed && name_index(selection.closure.locked.keys_view(), found.keys_view()[i]).is_none() { return false }
     }
     true
 }
@@ -125,21 +153,17 @@ priv fn select_packages(
 ) -> Selection fails { Refused }
     ensures { selection => lists(selection.packages, selected) }
     ensures { selection => holds_deps(members.deps, selection.packages) }
+    ensures { selection => holds_dependencies(found, owners, selected, selection) }
     ensures { selection => holds_reached_packages(found, owners, members, marked, selection) }
     ensures { selection => holds_initial_items(found, owners, selected, selection) }
 {
     let packages: Vec<str> = []
     add_package(members.deps, mut packages, selected)
     while true {
-        let dependencies: Map<str, bool> = Map.new()
-        for i in 0..found.len() {
-            let owner = owners.get_view(found.values_view()[i].file) ?? ""
-            if owner != selected { dependencies.insert(found.keys_view()[i].clone(), packages.contains(owner)) }
-        }
-        let Locks { locked, .. } = locks(found, dependencies)?
+        let closure = caac.closure.locks(found, dependencies_of(found, owners, selected, packages))?
         let size = packages.len()
         let with_tests: Vec<str> = []
-        for name in locked.keys_view() {
+        for name in closure.locked.keys_view() {
             let .Some(item) = found.get_view(name) else { continue }
             let owner: str = (owners.get_view(item.file) ?? "").to_owned()
             add_package(members.deps, mut packages, owner)
@@ -149,7 +173,7 @@ priv fn select_packages(
             if packages.contains(package) { with_tests.push(package.clone()) }
         }
         for package in with_tests { add_test_deps(members, mut packages, package) }
-        if packages.len() == size { return Selection { packages, dependencies, locked } }
+        if packages.len() == size { return Selection { packages, closure } }
     }
     fail .Tool { message: "CAAC cannot select the packages of the contract" }
 }

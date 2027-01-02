@@ -25,9 +25,10 @@ test "strict record shape including nested keys and lock values" {
     assert rejected(json.replace(FORMAT, "other"))
     assert rejected(json.replace(r#""kind":"#, r#""package":null,"package":"p","kind":"#))
     assert rejected(json.replace(r#""hash":null"#, r#""hash":null,"hash":null"#))
-    assert rejected(json.replace("accepted", "unknown"))
-    assert rejected(json.replace("accepted", "Accepted"))
-    assert !rejected(json.replace("accepted", "pending"))
+    for status in ["pending", "unknown", "Accepted", ""] {
+        assert !rejected(json.replace(r#""status":"accepted""#, "\"status\":\"$status\""))
+    }
+    assert rejected(json.replace(r#""status":"accepted""#, r#""status":null"#))
     assert !rejected(json.replace(r#""kind":"fn""#, r#""kind":"future""#))
     assert rejected(json.replace(r#""lock":"signature""#, r#""lock":"body""#))
     assert !rejected(json.replace(r#""lock":"signature""#, r#""lock":"definition""#))

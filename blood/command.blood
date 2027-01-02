@@ -3,7 +3,7 @@ namespace caac
 @derive(Copy, std.Json)
 priv struct BloodChecked { ok: bool }
 
-struct BloodTool { program: str, base: str, deadline: u64 }
+priv struct BloodTool { priv program: str, priv base: str, priv deadline: u64 }
 
 priv const OUTPUT_LIMIT: u64 = 67108864
 priv const TIME_LIMIT_NS: u64 = 300000000000
@@ -32,11 +32,11 @@ priv fn is_release_number(number: str) -> bool {
 priv fn release(version: str) -> Option<str> {
     if !version.starts_with("blood ") || !version.ends_with(")") { return .None }
     let body = version[6..version.len() - 1].clone()
-    let .Some(open) = (try body.find(" (#")).ok() else { return .None }
+    let open = body.find(" (#") catch { std.NotFound {} => return .None }
     let number = body[0..open].clone()
     let builds = body[open + 3..body.len()].clone()
     let mark = ", store vintage #"
-    let .Some(comma) = (try builds.find(mark)).ok() else { return .None }
+    let comma = builds.find(mark) catch { std.NotFound {} => return .None }
     let build = builds[0..comma].clone()
     let vintage = builds[comma + mark.len()..builds.len()].clone()
     if is_release_number(number) && is_hex_id(build) && is_hex_id(vintage) {
@@ -102,30 +102,57 @@ priv fn holds_lone_surrogate(json: str) -> bool {
     false
 }
 
-priv fn path_variable() -> Option<str> needs { std.sys.Env } fails { Refused } {
-    let value = std.sys.Env.var("PATH")
-    if value.is_none() && std.sys.Env.var_bytes("PATH").is_some() {
-        fail .Path { message: "PATH must use UTF-8" }
+priv fn split_path(path: [u8]) -> Vec<Vec<u8>> {
+    let entries: Vec<Vec<u8>> = []
+    let entry: Vec<u8> = []
+    for byte in path {
+        if byte == ':' {
+            entries.push(move entry)
+            entry = []
+        } else {
+            entry.push(byte)
+        }
     }
-    value
+    entries.push(move entry)
+    entries
+}
+
+/// The `PATH` for Blood. `std.sys.Command` holds the environment as `str`, so an entry that is
+/// not UTF-8 is not in it.
+priv fn readable_path(path: [u8]) -> str {
+    let readable: Vec<str> = []
+    for entry in split_path(path) {
+        let text = std.text.from_utf8_slice(entry.view_of()) catch { std.Malformed { .. } => continue }
+        readable.push(text.clone())
+    }
+    std.text.join(readable, ":")
 }
 
 priv fn is_in_checkout(path: str, root: str) -> bool needs { std.sys.Fs } fails { Refused } {
-    try {
-        inside(path, root)?
-    } catch {
+    inside(path, root) catch {
         std.sys.IoError { path: failed, kind } => fail .Path { message: "$failed: ${std.sys.IoKind.message(kind)}" },
         _ => ?,
     }
 }
 
 priv fn find_program(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
-    let path = path_variable()? ?? ""
+    let path: Vec<u8> = match std.sys.Env.var_bytes("PATH") {
+        .Some(bytes) => std.bytes.Bytes.into_vec(move bytes),
+        .None => [],
+    }
     let current = resolved_path(".")?
     let program = ""
-    for directory in path.split(":") {
+    for entry in split_path(path.view_of()) {
+        let directory = std.text.from_utf8_slice(entry.view_of()) catch {
+            std.Malformed { .. } => {
+                if leads_to_a_file(std.path.OsPath.from_bytes(entry.view_of()).join_str("blood")) {
+                    fail .Path { message: "Cannot run a blood command from a PATH entry that is not UTF-8" }
+                }
+                continue
+            }
+        }
         let candidate = std.path.join(directory, "blood")
-        if leads_to_a_file(candidate) {
+        if leads_to_a_file(std.path.OsPath.from_str(candidate)) {
             program = absolute_path(candidate, current)
             break
         }
@@ -149,7 +176,7 @@ priv fn create_private_directory() -> str needs { std.sys.Fs, std.sys.Env } fail
             return path
         } catch {
             std.sys.IoError { kind, .. } => {
-                if kind != std.sys.IoKind.Exists {
+                if kind != .Exists {
                     fail .Path { message: "Cannot create a temporary directory in $parent" }
                 }
             }
@@ -165,16 +192,12 @@ fails { Refused } {
     let base = resolved_path(temporary)?
     if is_in_checkout(base, root)? { fail .Path { message: "Set the temporary directory outside the checkout" } }
     for name in ["source", "home", "temp"] {
-        try {
-            std.sys.Fs.create_dir_mode(std.path.join(base, name), 448)?
-        } catch {
-            e => fail .Package { message: "$e" }
-        }
+        std.sys.Fs.create_dir_mode(std.path.join(base, name), 448) catch { e => fail .Package { message: "$e" } }
     }
     BloodTool { program: program.clone(), base, deadline: std.sys.Clock.now() + TIME_LIMIT_NS }
 }
 
-priv fn run_blood(tool: BloodTool, arguments: Vec<str>) -> std.sys.BytesOutput
+priv fn run_blood(tool: BloodTool, arguments: [str]) -> std.sys.BytesOutput
 needs { std.sys.Env, std.sys.Process, std.sys.Clock }
 fails { Refused } {
     let now = std.sys.Clock.now()
@@ -183,7 +206,7 @@ fails { Refused } {
     for argument in arguments { std.sys.arg(mut command, argument) }
     std.sys.in_dir(mut command, std.path.join(tool.base, "source"))
     let environment: Vec<str> = []
-    if path_variable()? is .Some(path) { environment.push("PATH=$path") }
+    if std.sys.Env.var_bytes("PATH") is .Some(path) { environment.push("PATH=${readable_path(path.view_of())}") }
     environment.push("HOME=${std.path.join(tool.base, "home")}")
     environment.push("TMPDIR=${std.path.join(tool.base, "temp")}")
     environment.push("GIT_CONFIG_NOSYSTEM=1")
@@ -191,11 +214,9 @@ fails { Refused } {
     environment.push("BLOOD_TOOLCHAIN_AUTO=0")
     command.env = .Some(move environment)
     std.sys.timeout(mut command, tool.deadline - now)
-    let output = try {
-        std.sys.run_bytes(command, OUTPUT_LIMIT)?
-    } catch {
+    let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
         std.sys.IoError { kind, path } => {
-            if kind == std.sys.IoKind.TimedOut {
+            if kind == .TimedOut {
                 fail .Tool { message: "Blood used more time than the limit" }
             }
             fail .Tool { message: "Cannot run blood: $path: ${std.sys.IoKind.message(kind)}" }
@@ -226,11 +247,11 @@ fails { Refused } {
     fail .Tool { message: "Blood did not give a known version line: $said $complained" }
 }
 
-priv fn command_name(arguments: Vec<str>) -> str {
-    std.text.join(arguments.view_of()[0..std.num.min(arguments.len(), 2)].to_vec(), " ")
+priv fn command_name(arguments: [str]) -> str {
+    std.text.join(arguments[0..std.num.min(arguments.len(), 2)].to_vec(), " ")
 }
 
-priv fn blood_text(tool: BloodTool, arguments: Vec<str>) -> str
+priv fn blood_text(tool: BloodTool, arguments: [str]) -> str
 needs { std.sys.Env, std.sys.Process, std.sys.Clock }
 fails { Refused } {
     let command = command_name(arguments)
@@ -245,9 +266,7 @@ fails { Refused } {
         }
         fail .Tool { message: "blood $command failed: $details" }
     }
-    let text = try {
-        std.text.from_utf8_slice(output.stdout.view_of())?
-    } catch {
+    let text = std.text.from_utf8_slice(output.stdout.view_of()) catch {
         _ => fail .Tool { message: "blood $command returned unexpected JSON: not UTF-8" }
     }
     if holds_lone_surrogate(text) {
@@ -256,13 +275,11 @@ fails { Refused } {
     text
 }
 
-priv fn blood_json<T: std.Json>(tool: BloodTool, arguments: Vec<str>) -> T
+priv fn blood_json<T: std.Json>(tool: BloodTool, arguments: [str]) -> T
 needs { std.sys.Env, std.sys.Process, std.sys.Clock }
 fails { Refused } {
     let text = blood_text(tool, arguments)?
-    try {
-        std.json.decode<T>(text)?
-    } catch {
+    std.json.decode<T>(text) catch {
         e => fail .Tool { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
     }
 }
