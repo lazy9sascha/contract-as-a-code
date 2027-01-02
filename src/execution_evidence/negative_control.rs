@@ -1,6 +1,6 @@
 use super::{
     FILE_LIMIT, Observation, Receipt, ResultKind, Snapshot, TestRecord, Workspace, digest,
-    execute_receipt, path_inside, prepare_receipt, python_runner::PythonRunner, read_regular,
+    execute_receipt, path_inside, prepare_receipt, python_runner::Summary, read_regular,
     verify_test_logs,
 };
 use serde::{Deserialize, Serialize};
@@ -10,10 +10,9 @@ const LOG_DIRECTORY: &str = "negative-control";
 
 pub(super) fn check_command(
     require_test_failure: Option<bool>,
-    python: Option<PythonRunner>,
+    summary: Option<Summary>,
     exit: i32,
     stdout: &[u8],
-    stderr: &[u8],
     observation_differs: bool,
 ) -> Result<(), String> {
     if require_test_failure == Some(false)
@@ -28,13 +27,11 @@ pub(super) fn check_command(
     if matches!((exit, markers), (0, 0) | (1, 1)) {
         return Ok(());
     }
-    if require_test_failure.is_none()
-        && exit == 1
-        && python.is_some_and(|runner| runner.confirms(exit, stdout, stderr))
+    if require_test_failure.is_none() && exit == 1 && summary.is_some_and(|summary| summary.failed)
     {
         return Ok(());
     }
-    Err("The changed run did not prove a test failure. Check collection, setup and skips. \
+    Err("The changed run did not prove a test failure. Run pytest or python -m unittest directly with a visible summary. Check collection, setup and skips. \
          Emit exactly one CAAC_TEST_FAILED line on stdout with exit 1, use a differing observation \
          with require_test_failure omitted, or accept any nonzero exit with require_test_failure: false.".into())
 }

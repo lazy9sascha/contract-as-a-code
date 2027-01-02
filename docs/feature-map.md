@@ -35,7 +35,7 @@ Substitute paths to your recorded binding, run, and acceptance manifest. Repeat 
 
 Read the verified case count first. A clause with `current-pass` and `1/2 cases verified` has evidence for one case. Find that case under **Evidence** or **Gate**. Compare its input, expected result, and actual result. In HTML, open **Files and hashes** to locate the selected run.
 
-If the receipt includes a **Negative control**, compare the original result with the result from the changed copy. The map shows the changed file and any recorded observation. `detected-regression` means the test caught that change. `false-green-test` means both runs passed, so CAAC blocked the case.
+If the receipt includes a **Negative control**, compare the original result with the result from the changed copy. The map shows the changed file and any recorded observation. `detected-regression` means the changed run met the [binding’s detection rule](execution-evidence.md#check-that-a-test-detects-a-regression). Check the **Test failure** warning. If `negative_control.test_failure_checked` is `false`, any nonzero exit qualifies, including a load error. `false-green-test` means both runs passed, so CAAC blocked the case.
 
 | JSON `check` | What the receipt shows |
 | --- | --- |
@@ -55,7 +55,7 @@ In JSON, read `evidence[]` for a selected binding and `gates[].execution` for a 
 | `current-pass` | At least one selected record shows a passing run on the current revision. All selected gates for the clause pass. |
 | `unverified` | The selected checks contain no execution result for the clause. |
 
-An evidence pair and a gate pair can differ for one command receipt. This occurs when its binding has no [field that shows which test ran](execution-evidence.md#prove-that-a-command-ran-a-test). The evidence pair keeps `current-pass`. The gate pair is `blocked` with `unproven-selection`. A clause that selects both is `blocked`.
+An evidence pair and a gate pair can differ for one command receipt. This occurs when its binding has no [field that shows which test ran](execution-evidence.md#prove-that-a-command-ran-a-test). A negative control with `require_test_failure: false` needs an observation to satisfy the gate. The evidence pair keeps `current-pass`. The gate pair is `blocked` with `unproven-selection`. A clause that selects both is `blocked`.
 
 The summary counts a clause once. Blocked takes precedence over stale, then current pass. Each clause shows the number of verified cases over the number of declared cases. A case counts once when its selected checks show a current pass with no stale or blocked result. Cases with no selected checks remain outside the verification scope. The map lists open decisions separately.
 

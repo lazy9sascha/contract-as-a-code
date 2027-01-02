@@ -96,11 +96,16 @@ impl Binding {
         self.observation.is_some()
     }
 
-    pub(crate) fn detects_empty_selection(&self) -> bool {
+    pub(crate) fn proves_selection(&self) -> bool {
         self.target != "command"
-            || self.negative_control.is_some()
-            || self.observation.is_some()
-            || self.require_test_failure == Some(true)
+            || self.requires_observation()
+            || self
+                .require_test_failure
+                .unwrap_or(self.negative_control.is_some())
+    }
+
+    fn permits_isolated_run(&self) -> bool {
+        self.proves_selection() || self.unchecked_control()
     }
 
     fn unchecked_control(&self) -> bool {
@@ -132,7 +137,7 @@ impl Binding {
             }
             return Ok(Runner::Command { program, args });
         }
-        if self.require_test_failure == Some(true) {
+        if self.require_test_failure.is_some() {
             return Err("Use require_test_failure only with target command".into());
         }
         if self.command.is_some() {
@@ -370,7 +375,7 @@ impl Report {
         self.use_isolation();
         self.block(
             "unproven-selection",
-            "CAAC cannot show which test this command ran. Add negative_control or observation to the binding.",
+            "CAAC cannot show which test this command ran. Add negative_control, observation, or require_test_failure: true to the binding.",
         );
     }
 }
@@ -777,20 +782,19 @@ fn assess_run(
         None => false,
     };
     if let Runner::Command { program, args } = runner {
-        let python = python_runner::PythonRunner::recognize(program, args);
+        let summary = python_runner::PythonRunner::recognize(program, args)
+            .and_then(|runner| runner.summary(stdout, stderr));
         match trial {
             Trial::Baseline => {
-                if exit == 0 && python.is_some_and(|runner| !runner.confirms(exit, stdout, stderr))
-                {
+                if exit == 0 && summary.is_some_and(|summary| !summary.passed) {
                     return Err("The baseline summary must show at least one passed test. Check the test selection and runner output.".into());
                 }
             }
             Trial::NegativeControl => negative_control::check_command(
                 binding.require_test_failure,
-                python,
+                summary,
                 exit,
                 stdout,
-                stderr,
                 differs,
             )?,
         }
@@ -1442,7 +1446,7 @@ fn run_evidence(
     let (binding, _) = read_binding(&workspace.source().join(binding_file))?;
     let zero_trust = workspace.git_environment.is_some();
     let mut receipt = prepare_receipt(binding, binding_path, revisions, zero_trust)?;
-    if zero_trust && !receipt.binding.detects_empty_selection() {
+    if zero_trust && !receipt.binding.permits_isolated_run() {
         let mut report = Report::not_run("The test did not run.");
         report.unproven_selection();
         return Ok(report);
@@ -1506,7 +1510,7 @@ fn reverify_evidence(
     }
 
     let binding = matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?;
-    if !binding.detects_empty_selection() {
+    if !binding.permits_isolated_run() {
         historical.unproven_selection();
         return Ok(historical);
     }
@@ -1552,12 +1556,9 @@ fn reverify_evidence(
             );
         } else {
             match replayed_control {
-                Err(error) if receipt.binding.command.is_some() => {
-                    return Err(format!("Isolated replay failed. {error}"));
-                }
-                Err(_) => checked.block(
+                Err(error) => checked.block(
                     "reverify-failed",
-                    "The negative control did not complete the bound test in the isolated replay.",
+                    format!("Isolated replay failed. {error}"),
                 ),
                 Ok(Some(record)) if record.status == negative_control::Status::FalseGreenTest => {
                     checked.negative_control = Some(record);

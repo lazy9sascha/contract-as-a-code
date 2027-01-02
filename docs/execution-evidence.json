@@ -26,7 +26,7 @@
     "cwd": "Private copy of tracked and nonignored checkout files",
     "host_access": "The command retains the caller's permissions and access to the environment, host files, tools, and network.",
     "nonzero_exit": "failed baseline",
-    "python_baseline": "Recognized pytest and unittest commands need exit zero and at least one passed test, even without a negative control. Skips alone, zero tests and missing summaries cannot pass.",
+    "python_baseline": "For any require_test_failure setting, a readable pytest or unittest summary with zero passed tests blocks an exit-zero baseline. If the final summary is missing or unreadable, use the exit status.",
     "spawn_error": "execution-error",
     "zero_exit_missing_malformed_or_repeated_observation": "execution-error",
     "observation_mismatch": "failed",
@@ -40,6 +40,7 @@
     }
   },
   "cargo_workflow": {
+    "excluded_field": "Omit require_test_failure for Cargo, including false.",
     "run": "caac evidence run BINDING --out NEW_DIRECTORY [--root DIR]",
     "check": "caac evidence check BINDING --out DIRECTORY [--root DIR]",
     "binding_fields": ["contract", "clause", "clause_text", "case", "input", "expected", "test_file", "target", "test"],
@@ -82,7 +83,7 @@
     },
     "verification_mode": {
       "receipt-only": "Check the saved record. Gate, admission, map, and MCP use this mode.",
-      "reverified": "An isolated check attempted a replay. Use verdict and reverified to read the replay outcome."
+      "reverified": "An isolated check attempted a replay. An incomplete control gives reverify-failed with the reason and exit 1."
     },
     "receipt": { "zero_trust": { "env_isolated": true, "clean_checkout_required": true } },
     "replay": "Verify the saved logs, input revisions, and current binding. Run the current bound test once on the baseline and once on the mutation when declared. Preserve the old logs and receipt. Receipts without the isolation fields can be reverified.",
@@ -100,7 +101,7 @@
       "priority": "A dirty checkout, an invalid binding, and a binding mismatch keep their own reports.",
       "unaffected": "Cargo bindings. Evidence run and check without --zero-trust.",
       "receipt_only_consumers": {
-        "gate": "Blocks with unproven-selection, also for a receipt from a run without --zero-trust.",
+        "gate": "Blocks with unproven-selection, including a control with require_test_failure false and no observation, with or without --zero-trust.",
         "admission": "Blocks with basis-not-accepted.",
         "feature_map_evidence_pair": "current-pass",
         "feature_map_gate_pair": "blocked"
@@ -126,12 +127,12 @@
     "statuses": {"detected-regression": 0, "false-green-test": 1},
     "command_failure": {
       "omitted": "A single valid bound JSON observation differs from the contract, the marker rule holds, or a Python summary qualifies.",
-      "true": "Exit 1 with exactly one CAAC_TEST_FAILED line on stdout for a failed test call. The generated pytest binding uses this rule.",
-      "false": "Any nonzero exit qualifies. The report and receipt record negative_control.test_failure_checked as false. Verify and the feature map warn that CAAC skipped the check.",
-      "pytest": "pytest or python -m pytest exits 1. The last stdout summary shows at least one failed test and no errors.",
-      "unittest": "python -m unittest exits 1. The last stderr summary shows at least one test and FAILED with failures or errors. Reject _FailedTest and errors in setUpClass or setUpModule.",
-      "recognition": "Accept executable paths, python, python3, versioned Python names and env PYTHONPATH=src prefixes.",
-      "limits": "CAAC trusts the runner. Test output can imitate a marker or a summary. Read only the last summary line and the preceding unittest count. Per-test unittest setup errors can resemble test body exceptions."
+      "true": "Require exit 1 and exactly one CAAC_TEST_FAILED line on stdout for a nonzero exit, even with a differing observation. Exit zero with no marker and one differing bound observation also qualifies. The generated pytest binding uses this rule.",
+      "false": "Any nonzero exit or a differing observation on exit zero qualifies. The report and receipt record negative_control.test_failure_checked as false. Verify and the feature map warn that CAAC skipped the check.",
+      "pytest": "pytest, py.test or python -m pytest exits 1. The final stdout summary shows at least one failed test and no errors. Ignore ANSI codes and unknown labels. Reject a short summary whose FAILED lines all show [XPASS(strict)] or Failed: Unexpected success.",
+      "unittest": "python -m unittest exits 1. The last stderr summary shows at least one test and FAILED with failures or errors. Require a FAIL: or ERROR: block with a traceback frame in the named test method. Loader, setup, teardown and cleanup errors alone and unexpected successes do not qualify.",
+      "recognition": "Accept executable paths, python, python3, versioned Python names, -mpytest, -munittest and groups such as -Bm. Accept env PYTHONPATH=src or uv run or poetry run directly before pytest or Python.",
+      "limits": "CAAC trusts the runner. Test output can imitate a marker or a summary. Use only the last summary. Missing summaries cannot prove failure. Wrappers that hide a unittest method frame can prevent detection. Pytest and the generated runner can count TestCase setUp, asyncSetUp, tearDown or cleanup errors, missing async plugins, mock patch errors and call-hook errors as failed calls. The generated runner excludes strict XPASS but can count unittest.expectedFailure unexpected successes."
     },
     "execution_error": 2,
     "receipt_fields": ["status", "file", "mutated_sha256", "exit_status", "stdout_sha256", "stderr_sha256", "observation", "test_failure_checked"],

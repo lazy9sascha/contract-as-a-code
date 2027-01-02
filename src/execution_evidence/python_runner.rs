@@ -5,6 +5,11 @@ pub(super) enum PythonRunner {
     Unittest,
 }
 
+pub(super) struct Summary {
+    pub(super) passed: bool,
+    pub(super) failed: bool,
+}
+
 fn executable(program: &str) -> &str {
     let name = Path::new(program)
         .file_name()
@@ -25,127 +30,169 @@ fn python(name: &str) -> bool {
 
 impl PythonRunner {
     pub(super) fn recognize(program: &str, args: &[String]) -> Option<Self> {
-        let (name, args) = if executable(program) == "env" {
-            let index = args.iter().position(|arg| !arg.contains('='))?;
-            (executable(&args[index]), &args[index + 1..])
-        } else {
-            (executable(program), args)
+        let mut args = args.iter().map(String::as_str);
+        let name = match executable(program) {
+            "env" => executable(args.find(|arg| !arg.contains('='))?),
+            "uv" | "poetry" if args.next()? == "run" => executable(args.next()?),
+            name => name,
         };
-        if name == "pytest" {
+        if matches!(name, "pytest" | "py.test") {
             return Some(Self::Pytest);
         }
         if !python(name) {
             return None;
         }
-        let mut options = args.iter().map(String::as_str);
         loop {
-            match options.next()? {
-                "-m" => {
-                    return match options.next()? {
+            let option = args.next()?;
+            match option {
+                "-X" | "-W" => {
+                    args.next()?;
+                }
+                "-3" => (),
+                _ => {
+                    let flags = option.strip_prefix('-')?;
+                    let rest = flags.trim_start_matches(['B', 'E', 'I', 'O', 's', 'S', 'u', 'P']);
+                    if rest.is_empty() && !flags.is_empty() {
+                        continue;
+                    }
+                    let attached = rest.strip_prefix('m')?;
+                    let module = if attached.is_empty() {
+                        args.next()?
+                    } else {
+                        attached
+                    };
+                    return match module {
                         "pytest" => Some(Self::Pytest),
                         "unittest" => Some(Self::Unittest),
                         _ => None,
                     };
                 }
-                "-B" | "-E" | "-I" | "-O" | "-OO" | "-s" | "-S" | "-u" | "-P" | "-3" => (),
-                "-X" | "-W" => {
-                    options.next()?;
-                }
-                _ => return None,
             }
         }
     }
 
-    pub(super) fn confirms(&self, exit: i32, stdout: &[u8], stderr: &[u8]) -> bool {
+    pub(super) fn summary(self, stdout: &[u8], stderr: &[u8]) -> Option<Summary> {
         match self {
-            Self::Pytest => pytest_summary(&String::from_utf8_lossy(stdout), exit),
-            Self::Unittest => unittest_summary(&String::from_utf8_lossy(stderr), exit),
+            Self::Pytest => pytest_summary(&String::from_utf8_lossy(stdout)),
+            Self::Unittest => unittest_summary(&String::from_utf8_lossy(stderr)),
         }
     }
 }
 
-fn pytest_summary(output: &str, exit: i32) -> bool {
-    let Some(last) = output.trim_end().lines().next_back() else {
-        return false;
-    };
-    let summary = last.trim_matches('=').trim();
-    let Some((counts, _)) = summary.split_once(" in ") else {
-        return false;
-    };
+fn without_ansi(output: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let mut plain = String::new();
+    let mut remaining = output;
+    while let Some((prefix, code)) = remaining.split_once("\x1b[") {
+        plain.push_str(prefix);
+        remaining = code.split_once(|c| ('@'..='~').contains(&c))?.1;
+    }
+    if remaining.len() == output.len() {
+        return Some(output.into());
+    }
+    plain.push_str(remaining);
+    Some(plain.into())
+}
+
+fn pytest_summary(output: &str) -> Option<Summary> {
+    let text = without_ansi(output)?;
+    let mut lines = text.trim_end().lines().rev();
+    let (counts, time) = lines.next()?.trim_matches('=').trim().split_once(" in ")?;
+    time.split_whitespace()
+        .next()?
+        .strip_suffix('s')?
+        .parse::<f64>()
+        .ok()?;
     let mut passed = false;
     let mut failed = false;
-    for field in counts.split(", ") {
-        let Some((count, label)) = field.split_once(' ') else {
-            return false;
-        };
-        let Ok(count) = count.parse::<usize>() else {
-            return false;
-        };
-        if count > 0 {
-            match label {
-                "error" | "errors" => return false,
-                "failed" => failed = true,
-                "passed" => passed = true,
-                "skipped" | "deselected" | "xfailed" | "xpassed" | "warning" | "warnings"
-                | "rerun" | "reruns" => (),
-                _ => return false,
+    let mut errors = false;
+    if counts != "no tests ran" {
+        for field in counts.split(", ") {
+            let (count, label) = field.split_once(' ')?;
+            if count.parse::<usize>().ok()? > 0 {
+                match label {
+                    "error" | "errors" => errors = true,
+                    "failed" => failed = true,
+                    "passed" => passed = true,
+                    _ => (),
+                }
             }
         }
     }
-    match exit {
-        0 => passed && !failed,
-        1 => failed,
-        _ => false,
-    }
+    let mut failures = lines
+        .take_while(|line| !line.contains("short test summary info"))
+        .filter(|line| line.starts_with("FAILED "))
+        .peekable();
+    let unexpected_only = failures.peek().is_some()
+        && failures.all(|line| {
+            line.contains("[XPASS(strict)]") || line.ends_with(" - Failed: Unexpected success")
+        });
+    Some(Summary {
+        passed,
+        failed: failed && !errors && !unexpected_only,
+    })
 }
 
-fn unittest_summary(output: &str, exit: i32) -> bool {
+fn unittest_summary(output: &str) -> Option<Summary> {
     let mut lines = output.lines().rev().filter(|line| !line.trim().is_empty());
-    let (Some(result), Some(ran)) = (lines.next(), lines.next()) else {
-        return false;
-    };
-    let Some((number, rest)) = ran.strip_prefix("Ran ").and_then(|s| s.split_once(' ')) else {
-        return false;
-    };
-    let Ok(total) = number.parse::<usize>() else {
-        return false;
-    };
-    if total == 0 || !(rest.starts_with("test in ") || rest.starts_with("tests in ")) {
-        return false;
+    let result = lines.next()?;
+    let (number, rest) = lines.next()?.strip_prefix("Ran ")?.split_once(' ')?;
+    let total = number.parse::<usize>().ok()?;
+    if !(rest.starts_with("test in ") || rest.starts_with("tests in ")) {
+        return None;
     }
-    if result == "OK" {
-        return exit == 0;
-    }
-    let prefix = if exit == 0 { "OK (" } else { "FAILED (" };
-    let Some(counts) = result
-        .strip_prefix(prefix)
-        .and_then(|s| s.strip_suffix(')'))
-    else {
-        return false;
-    };
     let mut passed = total;
     let mut failed = false;
-    for field in counts.split(", ") {
-        let Some((label, number)) = field.split_once('=') else {
-            return false;
-        };
-        let Ok(count) = number.parse::<usize>() else {
-            return false;
-        };
-        match label {
-            "failures" | "errors" => failed |= count > 0,
-            "skipped" | "expected failures" | "unexpected successes" => {
-                passed = passed.saturating_sub(count)
+    if !matches!(result, "OK" | "NO TESTS RAN") {
+        let (status, counts) = result.strip_suffix(')')?.split_once(" (")?;
+        if !matches!(status, "OK" | "FAILED") {
+            return None;
+        }
+        for field in counts.split(", ") {
+            let (label, number) = field.split_once('=')?;
+            let count = number.parse::<usize>().ok()?;
+            match label {
+                "failures" | "errors" => failed |= count > 0 && status == "FAILED",
+                "skipped" | "expected failures" | "unexpected successes" => (),
+                _ => return None,
             }
-            _ => return false,
+            passed = passed.saturating_sub(count);
         }
     }
-    if exit == 0 {
-        return passed > 0 && !failed;
+    Some(Summary {
+        passed: passed > 0,
+        failed: total > 0 && failed && test_method_failed(output),
+    })
+}
+
+fn test_method_failed(output: &str) -> bool {
+    let mut method = None;
+    let mut traceback = false;
+    for line in output.lines() {
+        if let Some(header) = line
+            .strip_prefix("FAIL: ")
+            .or_else(|| line.strip_prefix("ERROR: "))
+        {
+            traceback = false;
+            method = header
+                .split_once(" (")
+                .map(|(name, _)| name)
+                .filter(|name| {
+                    !matches!(
+                        *name,
+                        "setUpClass" | "setUpModule" | "tearDownClass" | "tearDownModule"
+                    )
+                });
+        } else if line == "Traceback (most recent call last):" {
+            traceback = true;
+        } else if traceback
+            && let Some(name) = method
+            && line.starts_with("  File \"")
+            && line
+                .rsplit_once(", in ")
+                .is_some_and(|(_, frame)| frame == name)
+        {
+            return true;
+        }
     }
-    failed
-        && !output.contains("_FailedTest")
-        && !output.lines().any(|line| {
-            line.starts_with("ERROR: setUpClass ") || line.starts_with("ERROR: setUpModule ")
-        })
+    false
 }
