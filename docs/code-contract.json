@@ -64,11 +64,15 @@
     },
     {
       "feature": "Workspace packages",
-      "behavior": "If package.blood of DIR has a local dependency, CAAC reads the Blood workspace. The root is the nearest directory above DIR that contains workspace.blood. It must be in the checkout. Blood gives the dependencies. Lock the definitions of DIR with the rules in this table. A contract package is a package that DIR uses through deps, directly or through a different package. CAAC follows the names of the contract through all packages that it reads, also the packages that are used only through test_deps. If a contract uses a definition in a different package, that package and the packages that it uses through deps become contract packages. In a contract package, lock each impl and each definition that a contract uses. Other definitions there can change. A package stays out of the contract if no contract uses its definitions and no contract package uses it through deps. CAAC compares only the last part of a name, so it can add a package that the contract does not call. Lock the bytes of workspace.blood, of package.lock at the root, and of package.blood in DIR and in each contract package. A file has its path from the workspace root as its name. The report lists functions of DIR only."
+      "behavior": "If package.blood of DIR has a local dependency, CAAC reads the Blood workspace. The root is the nearest directory above DIR that contains workspace.blood. It must be in the checkout. DIR must not be below a directory with the name tests of the workspace. Blood gives the dependencies. Lock the definitions of DIR with the rules in this table. A contract package is a package that DIR uses through deps, directly or through a different package. CAAC follows the names of the contract through all packages that it reads, also the packages that are used only through test_deps. If a contract uses a definition in a different package, that package and the packages that it uses through deps become contract packages. Only a test file can use a package from test_deps. If the contract reaches a definition in a test file of a contract package, all packages in test_deps of that package become contract packages. A batch with the mark .Test can make a different file a test file, so CAAC does the same for each contract package with this mark in package.blood. In a contract package, lock each impl and each definition that a contract uses. Other definitions there can change. A package stays out of the contract if none of these rules adds it. CAAC compares only the last part of a name, so it can add a package that the contract does not call. Lock the bytes of workspace.blood, of package.lock at the root, and of package.blood in DIR and in each contract package. A file has its path from the workspace root as its name. Each definition records the directory of its package from the workspace root, and a definition that moves to a different package blocks. The report lists functions of DIR only."
     },
     {
       "feature": "Package files and tool",
       "behavior": "Lock the bytes of package.blood and package.lock. Lock the version number and the store vintage of Blood, but not the build ID. The build ID is different on each platform. An accepted file thus works on a different platform with the same Blood release. If the version line does not have the known form, stop with exit 2."
+    },
+    {
+      "feature": "Manifest text",
+      "behavior": "CAAC reads package.blood and package.lock as words, punctuation and strings, to find dependencies and the package name. A word in a comment or in a string is not a dependency. CAAC knows line comments, strings and raw strings. Blood has no block comments."
     },
     {
       "feature": "Report",
@@ -80,7 +84,7 @@
     }
   ],
   "codes": [
-    { "code": "contract-changed", "meaning": "A locked definition or a package file changed." },
+    { "code": "contract-changed", "meaning": "A locked definition or a package file changed, or a definition moved to a different package." },
     { "code": "contract-added", "meaning": "The package has a locked definition or a package file that the owner did not accept." },
     { "code": "contract-removed", "meaning": "An accepted definition or package file is not in the package." },
     { "code": "acceptance-pending", "meaning": "The status is not accepted, or the owner has no name." },
@@ -93,12 +97,15 @@
     "The output of Blood is not as expected, or Blood does not show each definition exactly one time.",
     "The lists of definitions or signatures from Blood do not agree. For an impl or a service, this comparison ignores the qualifiers of names, for example std in std.Eq. For other definitions, it permits only the differences that Blood makes in the name of the definition and in the receiver of a method.",
     "DIR is a workspace root.",
+    "DIR has a local dependency and is below a directory with the name tests of the workspace. Blood omits the files there from its list of public definitions.",
+    "CAAC cannot read the text of package.blood or package.lock, for example because of a block comment or a string that does not end.",
+    "Blood repeats a name. The message gives the two files.",
     "The package has a local dependency, and no directory above it in the checkout contains workspace.blood.",
     "Blood does not give DIR for the package name in package.blood, or it gives a dependency a path that is not a package of the workspace.",
-    "package.blood or package.lock has a url that does not start with https, ssh or git@. CAAC reads the complete text for this check and for the local dependency check, also the comments. It can thus refuse a safe dependency.",
+    "package.blood or package.lock has a url that does not start with https, ssh or git@.",
     "A package without a local dependency has dependencies but no package.lock. Or Blood changes package.lock in the private copy.",
-    "The package, or the workspace that CAAC reads, contains a symbolic link to a directory or to a .blood file.",
-    "A file name is different from package.blood, package.lock, workspace.blood or the .blood suffix only in case. Blood can read such a file on storage that ignores case.",
+    "The package contains a symbolic link to a directory or to a .blood file. In a workspace, CAAC refuses a symbolic link, a different letter case or an incorrect line end only in a package that it copies with its sources, in workspace.blood and in package.lock at the root. It ignores them in other directories and does not follow a link. A link that hides a package that DIR uses gives exit 2.",
+    "A file name is different from package.blood, package.lock, workspace.blood or the .blood suffix only in case, in a directory that CAAC does not ignore. Blood can read such a file on storage that ignores case.",
     "A .blood file or package.lock contains a carriage return without a line feed, or a vertical tab. CAAC permits Windows line ends.",
     "The accepted file or the blood command is in the checkout. The record command examines the location again before it writes the file.",
     "The source files are different when CAAC reads them again after Blood runs.",
@@ -111,6 +118,10 @@
     "CAAC does not find a hard link. The accepted file can be a hard link to a file in the checkout. The agent can then change the accepted contract.",
     "CAAC checks a workspace member without a local dependency alone. It does not read workspace.blood or the other members.",
     "In a workspace, a change to workspace.blood or to package.lock at the root blocks, also if it is only about a different member.",
+    "A file:// dependency in the root package.lock gives exit 2, also if only a different member uses it.",
+    "Two packages of a workspace that declare the same namespace and the same name give exit 2, also if the definitions are private. Blood does not give the package of a name.",
+    "A parameter or a field with the same name as a function can lock the function.",
+    "Blood also treats a file with the suffix _test.blood as a test file. CAAC stops with exit 2 if such a file contains a definition.",
     "A different Blood version or store vintage blocks a check. Record the contract again and examine it.",
     "CAAC does not find a changed blood program that has the same version number and store vintage.",
     "CAAC trusts the replies of the blood command. It cannot find a definition that Blood omits from all replies.",

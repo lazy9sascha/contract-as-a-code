@@ -1,0 +1,7 @@
+namespace app
+
+pub fn keep(x: u64) -> u64
+    requires money.ok(x)
+{
+    x
+}

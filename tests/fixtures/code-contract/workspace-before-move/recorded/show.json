@@ -1,0 +1,5 @@
+{"ok": true, "count": 3, "items": [
+{"name": "app.keep", "hash": "a8be57aa8f41802ff6dde410ce502e009810f66415314db2a88b8a25d5e8e1d1", "file": "app/app.blood", "text": "namespace app;\npub fn keep(s: secret.Secret, x: u64) -> secret.Secret\n    requires money.ok(x)\n{\n    s\n}"},
+{"name": "money.ok", "hash": "05db5e60f1c4349fb998406dac00542ebd270b05f918f91651cb84985ea829f0", "file": "money/money.blood", "text": "namespace money;\npub fn ok(x: u64) -> bool { x > 0 }"},
+{"name": "secret.Secret", "hash": "b454f5dc5994fb94595a5272617a98c394f06e60945660bb017d11718268ebc2", "file": "app/secret.blood", "text": "namespace secret;\npub struct Secret { priv cents: u64 }"}
+]}

@@ -1,0 +1,5 @@
+{"skipped": 0, "outline": [
+{"name": "app.keep", "file": "app/app.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "pub fn keep(s: secret.Secret, x: u64) -> secret.Secret requires money.ok(x)"},
+{"name": "secret.Secret", "file": "app/secret.blood", "module": "app", "kind": "struct", "visibility": "pub", "sig": "pub struct secret.Secret"},
+{"name": "money.ok", "file": "money/money.blood", "module": "money", "kind": "fn", "visibility": "pub", "sig": "pub fn ok(x: u64) -> bool"}
+]}

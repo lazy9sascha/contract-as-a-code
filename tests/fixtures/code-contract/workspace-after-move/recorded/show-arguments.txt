@@ -1,0 +1,1 @@
+show app.keep money.ok secret.Secret

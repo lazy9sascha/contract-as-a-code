@@ -1,0 +1,5 @@
+namespace helper
+
+pub trait Sanity { fn verify_val(x: Self) -> bool }
+
+impl Sanity for u64 { fn verify_val(x: u64) -> bool { x > 10 } }

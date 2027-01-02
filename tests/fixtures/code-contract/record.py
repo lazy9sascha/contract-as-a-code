@@ -376,6 +376,73 @@ pub fn spare() -> u64 { 2 }
 UNREAD = "// CAAC does not read this package.\n"
 
 
+TRAIT = """namespace helper
+
+pub trait Sanity { fn verify_val(x: Self) -> bool }
+
+impl Sanity for u64 { fn verify_val(x: u64) -> bool { x > 10 } }
+"""
+SETTLE = """namespace app
+
+pub fn settle(x: u64) -> u64
+    requires ok(x)
+{
+    x
+}
+"""
+OK = """namespace app
+
+fn ok(x: u64) -> bool { x.verify_val() }
+"""
+BATCHES = """    batches: [Batch { name: "checks", marks: [.Test], include: ["app/checks.blood"] }]
+"""
+
+
+def dot_call(file, batches=""):
+    """A contract calls a method of a trait that only a test file can reach."""
+    return {
+        "workspace.blood": 'Workspace {\n    members: ["app", "helper"]\n}\n',
+        "app/package.blood": 'Package {\n    name: "app"\n    test_deps: [Dep { name: "helper" }]\n' + batches + "}\n",
+        "app/app.blood": SETTLE,
+        "app/" + file: OK,
+        "helper/package.blood": 'Package {\n    name: "helper"\n}\n',
+        "helper/helper.blood": TRAIT,
+    }
+
+
+def moved(directory):
+    """A struct that the contract of app uses is in the given package."""
+    return {
+        "workspace.blood": 'Workspace {\n    members: ["app", "money"]\n}\n',
+        "app/package.blood": 'Package {\n    name: "app"\n    deps: [Dep { name: "money" }]\n}\n',
+        "app/app.blood": """namespace app
+
+pub fn keep(s: secret.Secret, x: u64) -> secret.Secret
+    requires money.ok(x)
+{
+    s
+}
+""",
+        "money/package.blood": 'Package {\n    name: "money"\n}\n',
+        "money/money.blood": "namespace money\n\npub fn ok(x: u64) -> bool { x > 0 }\n",
+        directory + "/secret.blood": "namespace secret\n\npub struct Secret { priv cents: u64 }\n",
+    }
+
+
+TESTS_DIRECTORY = {
+    "workspace.blood": 'Workspace {\n    members: ["app", "tests/money"]\n}\n',
+    "app/package.blood": 'Package {\n    name: "app"\n    deps: [Dep { name: "money" }]\n}\n',
+    "app/app.blood": """namespace app
+
+pub fn keep(x: u64) -> u64
+    requires money.ok(x)
+{
+    x
+}
+""",
+    "tests/money/package.blood": 'Package {\n    name: "money"\n}\n',
+    "tests/money/money.blood": "namespace money\n\npub fn ok(x: u64) -> bool { x > 0 }\n",
+}
 LAYER = """namespace p
 
 pub service Store { fn load() -> u64 }
@@ -493,6 +560,11 @@ def record_workspace(blood, name, files, members, unread=()):
 WORKSPACES = [
     ("workspace", WORKSPACE, USED, ("other/",)),
     ("workspace-test-use", TEST_USE, ("app", "helper", "units")),
+    ("workspace-dot-call", dot_call("app_tests.blood"), ("app", "helper")),
+    ("workspace-test-batch", dot_call("checks.blood", BATCHES), ("app", "helper")),
+    ("workspace-before-move", moved("app"), ("app", "money")),
+    ("workspace-after-move", moved("money"), ("app", "money")),
+    ("workspace-tests-directory", TESTS_DIRECTORY, ("app", "money")),
 ]
 
 

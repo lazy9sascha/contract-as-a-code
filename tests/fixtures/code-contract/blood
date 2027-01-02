@@ -10,7 +10,7 @@ refuse() {
 [ -d "$HOME" ] && [ -z "$(ls -A "$HOME")" ] || refuse "HOME is not empty"
 if [ "${2-} ${3-}" = "pkg info" ]; then
     manifests=$(cd "$here/package" && find . -type f \
-        \( -name workspace.blood -o -name package.lock -o -name package.blood \) -exec cksum {} + | sort -k3)
+        \( -name workspace.blood -o -name package.lock -o -iname package.blood \) -exec cksum {} + | sort -k3)
     [ "$(find . -type f -exec cksum {} + | sort -k3)" = "$manifests" ] ||
         refuse "the copy does not contain exactly the recorded manifests"
 else

@@ -1,0 +1,4 @@
+{"ok": true, "count": 2, "items": [
+{"name": "app.keep", "hash": "0e2afc337e5340ff8590797085ac7092f09d0f565da8c7fb76bfed05cc7fd3cb", "file": "app/app.blood", "text": "namespace app;\npub fn keep(x: u64) -> u64\n    requires money.ok(x)\n{\n    x\n}"},
+{"name": "money.ok", "hash": "05db5e60f1c4349fb998406dac00542ebd270b05f918f91651cb84985ea829f0", "file": "tests/money/money.blood", "text": "namespace money;\npub fn ok(x: u64) -> bool { x > 0 }"}
+]}

@@ -45,6 +45,8 @@ enum Lock {
 #[serde(deny_unknown_fields)]
 struct Definition {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package: Option<String>,
     kind: String,
     lock: Lock,
     signature: String,
@@ -131,10 +133,22 @@ impl Contract {
 impl Definition {
     fn differs(&self, other: &Self) -> bool {
         self.kind != other.kind
+            || self.package != other.package
             || self.lock != other.lock
             || self.hash != other.hash
             || self.attributes != other.attributes
             || !blood::same_signature(&self.signature, &other.signature)
+    }
+
+    fn move_to(&self, other: &Self) -> Option<String> {
+        let place = |definition: &Self| definition.package.clone().unwrap_or("(none)".into());
+        (self.package != other.package).then(|| {
+            format!(
+                "The definition moved from the package {} to the package {}.",
+                place(self),
+                place(other)
+            )
+        })
     }
 
     fn describe(&self) -> String {
@@ -245,7 +259,9 @@ fn compare_definitions(accepted: &Contract, package: &Package) -> Result<Vec<Cha
             if !definition.differs(other) {
                 continue;
             }
-            let reason = if definition.attributes != other.attributes {
+            let reason = if let Some(moved) = definition.move_to(other) {
+                Some(moved)
+            } else if definition.attributes != other.attributes {
                 Some("The attributes or the other text before the word fn changed.".into())
             } else if definition.used_by.is_some() && other.used_by.is_none() {
                 Some(NOT_USED.into())
@@ -265,11 +281,13 @@ fn compare_definitions(accepted: &Contract, package: &Package) -> Result<Vec<Cha
                 name,
                 before,
                 Some(other.describe()),
-                if definition.used_by.is_some() {
-                    NOT_USED
-                } else {
-                    "The definition is not public now."
-                },
+                definition.move_to(other).unwrap_or_else(|| {
+                    if definition.used_by.is_some() {
+                        NOT_USED.into()
+                    } else {
+                        "The definition is not public now.".into()
+                    }
+                }),
             ));
         } else {
             changes.push(change(
@@ -781,29 +799,99 @@ mod blood {
         Ok(before.contains('@').then(|| before.to_owned()))
     }
 
-    fn local_dependency(text: &str) -> Option<&'static str> {
-        let count = |word| word_positions(text, word).count();
-        if count("Path") > 0 {
+    const UNREADABLE: &str = "CAAC cannot read the text of package.blood or package.lock";
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Token<'a> {
+        Word(&'a str),
+        Mark(char),
+        Text(&'a str),
+    }
+
+    fn quoted(body: &str) -> Option<&str> {
+        let mut escaped = false;
+        let end = body.char_indices().find_map(|(position, character)| {
+            let closes = character == '"' && !escaped;
+            escaped = character == '\\' && !escaped;
+            closes.then_some(position)
+        })?;
+        Some(&body[..end])
+    }
+
+    fn tokens(text: &str) -> Result<Vec<Token<'_>>, String> {
+        let mut tokens = Vec::new();
+        let mut rest = text;
+        while let Some(character) = rest.chars().next() {
+            let raw = rest.strip_prefix('r').and_then(|after| {
+                let body = after.trim_start_matches('#');
+                Some((after.len() - body.len(), body.strip_prefix('"')?))
+            });
+            let length = if rest.starts_with("//") {
+                rest.find(['\n', '\r']).unwrap_or(rest.len())
+            } else if rest.starts_with("/*") || character == '\'' {
+                return Err(UNREADABLE.into());
+            } else if character == '"' {
+                let value = quoted(&rest[1..]).ok_or(UNREADABLE)?;
+                tokens.push(Token::Text(value));
+                value.len() + 2
+            } else if let Some((hashes, body)) = raw {
+                let end = format!("\"{}", "#".repeat(hashes));
+                let value = &body[..body.find(&end).ok_or(UNREADABLE)?];
+                tokens.push(Token::Text(value));
+                "r\"".len() + hashes + value.len() + end.len()
+            } else if is_word_character(character) {
+                let length = rest
+                    .find(|next| !is_word_character(next))
+                    .unwrap_or(rest.len());
+                tokens.push(Token::Word(&rest[..length]));
+                length
+            } else {
+                if !(character.is_ascii_whitespace() || character == '\u{feff}') {
+                    tokens.push(Token::Mark(character));
+                }
+                character.len_utf8()
+            };
+            rest = &rest[length..];
+        }
+        Ok(tokens)
+    }
+
+    fn count(tokens: &[Token], word: &str) -> usize {
+        tokens
+            .iter()
+            .filter(|token| **token == Token::Word(word))
+            .count()
+    }
+
+    fn local_dependency(text: &str) -> Result<Option<&'static str>, String> {
+        let tokens = tokens(text)?;
+        let count = |word| count(&tokens, word);
+        Ok(if count("Path") > 0 {
             Some("The package has a local path dependency")
         } else if count("Workspace") > 0 || count("Dep") > count("source") {
             Some("The package has a workspace dependency or a dependency without a source")
         } else {
             None
-        }
+        })
+    }
+
+    fn has_test_mark(text: &str) -> Result<bool, String> {
+        Ok(tokens(text)?
+            .windows(2)
+            .any(|pair| pair == [Token::Mark('.'), Token::Word("Test")]))
     }
 
     fn check_remote_urls(text: &str) -> Result<(), String> {
-        let is_remote = |position: usize| {
-            text[position + "url".len()..]
-                .trim_start()
-                .strip_prefix(':')
-                .is_some_and(|value| {
-                    ["\"https://", "\"ssh://", "\"git@"]
-                        .iter()
-                        .any(|scheme| value.trim_start().starts_with(scheme))
-                })
+        let tokens = tokens(text)?;
+        let is_remote = |following: &[Token]| {
+            matches!(following, [Token::Mark(':'), Token::Text(url), ..]
+                if ["https://", "ssh://", "git@"]
+                    .iter()
+                    .any(|scheme| url.starts_with(scheme)))
         };
-        if !word_positions(text, "url").all(is_remote) {
+        if (0..tokens.len())
+            .any(|index| tokens[index] == Token::Word("url") && !is_remote(&tokens[index + 1..]))
+        {
             return Err("The package has a dependency without a remote URL".into());
         }
         Ok(())
@@ -812,11 +900,11 @@ mod blood {
     fn check_dependencies(manifest: &str, lock: Option<&str>) -> Result<(), String> {
         let mut has_dependency = false;
         for text in [Some(manifest), lock].into_iter().flatten() {
-            if let Some(refusal) = local_dependency(text) {
+            if let Some(refusal) = local_dependency(text)? {
                 return Err(refusal.into());
             }
             check_remote_urls(text)?;
-            has_dependency |= word_positions(text, "Dep").count() > 0;
+            has_dependency |= count(&tokens(text)?, "Dep") > 0;
         }
         if has_dependency && lock.is_none() {
             return Err(format!(
@@ -929,10 +1017,15 @@ mod blood {
     }
 
     impl Listed {
+        fn is_package_manifest(&self) -> bool {
+            self.relative
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(MANIFEST))
+        }
+
         fn is_manifest(&self) -> bool {
-            self.relative == WORKSPACE
-                || self.relative == LOCKFILE
-                || self.relative.rsplit('/').next() == Some(MANIFEST)
+            self.relative == WORKSPACE || self.relative == LOCKFILE || self.is_package_manifest()
         }
     }
 
@@ -940,6 +1033,7 @@ mod blood {
     struct Workspace {
         listed: Vec<Listed>,
         packages: BTreeSet<String>,
+        problems: Vec<(String, String)>,
     }
 
     impl Workspace {
@@ -955,17 +1049,26 @@ mod blood {
             prefix: &str,
             owner: &str,
         ) -> Result<(), String> {
-            check_special_names(directory)?;
-            let is_package = directory
-                .join(MANIFEST)
-                .symlink_metadata()
-                .is_ok_and(|metadata| metadata.is_file());
+            let is_package = fs::read_dir(directory)
+                .map_err(|error| error.to_string())?
+                .any(|entry| {
+                    entry.is_ok_and(|entry| {
+                        entry.file_name() == MANIFEST
+                            && entry.file_type().is_ok_and(|kind| kind.is_file())
+                    })
+                });
             let owner = if is_package {
                 self.packages.insert(prefix.to_owned());
                 prefix
             } else {
                 owner
             };
+            if let Err(problem) = check_special_names(directory) {
+                if prefix.is_empty() {
+                    return Err(problem);
+                }
+                self.problems.push((owner.to_owned(), problem));
+            }
             let entries = fs::read_dir(directory).map_err(|error| error.to_string())?;
             for entry in entries {
                 let entry = entry.map_err(|error| error.to_string())?;
@@ -976,15 +1079,19 @@ mod blood {
                     .extension()
                     .filter(|extension| !kind.is_dir() && extension.eq_ignore_ascii_case("blood"));
                 if extension.is_some_and(|extension| extension != "blood") {
-                    return Err(format!("Use the exact suffix .blood: {}", path.display()));
+                    let problem = format!("Use the exact suffix .blood: {}", path.display());
+                    self.problems.push((owner.to_owned(), problem));
+                    continue;
                 }
                 let is_source = extension.is_some() || (prefix.is_empty() && name == LOCKFILE);
                 if kind.is_symlink() {
                     if is_source || path.is_dir() {
-                        return Err(format!(
-                            "The workspace contains a symbolic link: {}",
-                            path.display()
-                        ));
+                        let problem =
+                            format!("The workspace contains a symbolic link: {}", path.display());
+                        if prefix.is_empty() && (name == WORKSPACE || name == LOCKFILE) {
+                            return Err(problem);
+                        }
+                        self.problems.push((owner.to_owned(), problem));
                     }
                     continue;
                 }
@@ -1011,6 +1118,13 @@ mod blood {
             Ok(())
         }
 
+        fn check(&self, is_copied: impl Fn(&str) -> bool) -> Result<(), String> {
+            match self.problems.iter().find(|(owner, _)| is_copied(owner)) {
+                Some((_, problem)) => Err(problem.clone()),
+                None => Ok(()),
+            }
+        }
+
         fn read(
             &self,
             select: impl Fn(&Listed) -> bool,
@@ -1020,7 +1134,10 @@ mod blood {
             for listed in self.listed.iter().filter(|listed| select(listed)) {
                 let bytes = read_regular(&listed.path, FILE_LIMIT)
                     .map_err(|error| format!("{}: {error}", listed.path.display()))?;
-                check_line_ends(&bytes).map_err(|error| format!("{}: {error}", listed.relative))?;
+                if !listed.is_package_manifest() {
+                    check_line_ends(&bytes)
+                        .map_err(|error| format!("{}: {error}", listed.relative))?;
+                }
                 sources.bytes += bytes.len();
                 sources
                     .digests
@@ -1284,6 +1401,7 @@ mod blood {
 
     struct Found {
         file: String,
+        package: Option<String>,
         kind: String,
         signature: String,
         hash: String,
@@ -1366,8 +1484,8 @@ mod blood {
             })
     }
 
-    fn is_test_file(file: &str, owner: &str) -> bool {
-        let mut parts = file.strip_prefix(owner).unwrap_or(file).split('/').rev();
+    fn is_test_file(file: &str) -> bool {
+        let mut parts = file.split('/').rev();
         let name = parts.next().unwrap_or(file);
         parts.any(|directory| directory == "tests")
             || name == "tests.blood"
@@ -1393,21 +1511,27 @@ mod blood {
                 Err(format!("Blood found {name} in an unknown file: {file}"))
             }
         };
+        let repeated = |name: &str, first: &str, second: &str| {
+            format!(
+                "Blood repeated the name {name} in {first} and {second}. CAAC cannot tell the two definitions apart"
+            )
+        };
         let mut outlined = BTreeMap::new();
         for item in outline.outline {
-            if is_ours(&item.name, &item.file)?
-                && let Some(repeated) = outlined.insert(item.name.clone(), item)
-            {
-                return Err(format!("Blood repeated the name {}", repeated.name));
+            if is_ours(&item.name, &item.file)? {
+                let (name, file) = (item.name.clone(), item.file.clone());
+                if let Some(other) = outlined.insert(name.clone(), item) {
+                    return Err(repeated(&name, &other.file, &file));
+                }
             }
         }
         let mut mapped = BTreeMap::new();
         for item in tool.json::<Vec<Mapped>>(&["map", "--all", "--in", "."])? {
-            if is_ours(&item.name, &item.file)?
-                && item.kind != "test"
-                && let Some(repeated) = mapped.insert(item.name.clone(), item)
-            {
-                return Err(format!("Blood repeated the name {}", repeated.name));
+            if is_ours(&item.name, &item.file)? && item.kind != "test" {
+                let (name, file) = (item.name.clone(), item.file.clone());
+                if let Some(other) = mapped.insert(name.clone(), item) {
+                    return Err(repeated(&name, &other.file, &file));
+                }
             }
         }
         for (name, item) in &outlined {
@@ -1422,9 +1546,10 @@ mod blood {
                 return Err(format!("Blood gave an unknown visibility for {name}"));
             }
         }
-        if let Some((name, _)) = mapped.iter().find(|(name, item)| {
-            !outlined.contains_key(*name) && !is_test_file(&item.file, &files[&item.file])
-        }) {
+        if let Some((name, _)) = mapped
+            .iter()
+            .find(|(name, item)| !outlined.contains_key(*name) && !is_test_file(&item.file))
+        {
             return Err(format!("The two Blood lists do not agree about {name}"));
         }
 
@@ -1466,6 +1591,7 @@ mod blood {
                     .ok_or_else(|| format!("Blood did not show {name}"))?;
                 let found = Found {
                     file: item.file,
+                    package: None,
                     kind: item.kind,
                     signature: item.sig,
                     hash: source.hash,
@@ -1571,20 +1697,26 @@ mod blood {
 
     fn run_blood(
         tool: &Tool,
-        owners: &BTreeMap<String, String>,
+        files: &BTreeMap<String, String>,
     ) -> Result<(String, BTreeMap<String, Found>), String> {
         let version = tool.version()?;
         let checked: Checked = tool.json(&["check"])?;
         if !checked.ok {
             return Err("blood check did not pass".into());
         }
-        Ok((version, read_definitions(tool, owners)?))
+        Ok((version, read_definitions(tool, files)?))
     }
 
     pub(super) fn read(directory: &Path, root: &Path) -> Result<Package, String> {
         check_special_names(directory)?;
         if directory.join(WORKSPACE).symlink_metadata().is_ok() {
             return Err("Select one package, not a Blood workspace".into());
+        }
+        if let Ok(bytes) = read_regular(&directory.join(MANIFEST), FILE_LIMIT)
+            && let Ok(manifest) = std::str::from_utf8(&bytes)
+            && let Some(refusal) = local_dependency(manifest)?
+        {
+            return read_workspace(directory, root, refusal);
         }
         let tool = Tool::new(root)?;
         let source = tool.source();
@@ -1598,22 +1730,13 @@ mod blood {
         }
         let read_copy = |name: &str| fs::read(source.join(name)).map_err(|error| error.to_string());
         let mut files = vec![locked_file(MANIFEST, read_copy(MANIFEST)?)?];
-        if let Some(refusal) = local_dependency(&files[0].text) {
-            drop(tool);
-            return read_workspace(directory, root, refusal);
-        }
         if copied.digests.contains_key(LOCKFILE) {
             files.push(locked_file(LOCKFILE, read_copy(LOCKFILE)?)?);
         }
         let lock = files.get(1).map(|file| file.text.as_str());
         check_dependencies(&files[0].text, lock)?;
 
-        let owners = copied
-            .digests
-            .keys()
-            .map(|name| (name.clone(), String::new()))
-            .collect();
-        let (version, found) = run_blood(&tool, &owners)?;
+        let (version, found) = run_blood(&tool, &copied.digests)?;
         check_lock_after(&source, lock)?;
 
         let mut now = Sources::default();
@@ -1627,46 +1750,23 @@ mod blood {
         contract_package(found, locked, &dependencies, version, files)
     }
 
-    fn package_name(manifest: &str) -> Option<&str> {
+    fn package_name(manifest: &str) -> Result<Option<&str>, String> {
+        let tokens = tokens(manifest)?;
         let mut depth = 0_usize;
-        let mut index = 0;
-        while let Some(character) = manifest[index..].chars().next() {
-            let rest = &manifest[index..];
-            if rest.starts_with("//") {
-                index += rest.find('\n').unwrap_or(rest.len());
-                continue;
-            }
-            if character == '"' {
-                let mut escaped = false;
-                let end = rest[1..].char_indices().find_map(|(position, next)| {
-                    let closes = next == '"' && !escaped;
-                    escaped = next == '\\' && !escaped;
-                    closes.then_some(position + 2)
-                })?;
-                index += end;
-                continue;
-            }
-            if is_word_character(character) {
-                let end = rest
-                    .find(|next| !is_word_character(next))
-                    .unwrap_or(rest.len());
-                if depth == 1 && &rest[..end] == "name" {
-                    let value = rest[end..].trim_start().strip_prefix(':')?;
-                    let value = value.trim_start().strip_prefix('"')?;
-                    let close = value.find(['"', '\\'])?;
-                    return value[close..].starts_with('"').then(|| &value[..close]);
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                Token::Mark('{' | '[' | '(') => depth += 1,
+                Token::Mark('}' | ']' | ')') => depth = depth.saturating_sub(1),
+                Token::Word("name") if depth == 1 => {
+                    return Ok(match tokens.get(index + 1..index + 3) {
+                        Some([Token::Mark(':'), Token::Text(name)]) => Some(name),
+                        _ => None,
+                    });
                 }
-                index += end;
-                continue;
-            }
-            match character {
-                '{' | '[' | '(' => depth += 1,
-                '}' | ']' | ')' => depth = depth.checked_sub(1)?,
                 _ => {}
             }
-            index += character.len_utf8();
         }
-        None
+        Ok(None)
     }
 
     fn is_package_name(name: &str) -> bool {
@@ -1710,6 +1810,7 @@ mod blood {
 
     struct Members {
         deps: BTreeMap<String, Vec<String>>,
+        test_deps: BTreeMap<String, Vec<String>>,
     }
 
     impl Members {
@@ -1725,13 +1826,19 @@ mod blood {
         }
     }
 
+    struct Member {
+        prefix: String,
+        deps: Vec<String>,
+        test_deps: Vec<String>,
+    }
+
     fn members(
         tool: &Tool,
         start: &str,
         directory: &str,
         packages: &BTreeSet<String>,
     ) -> Result<Members, String> {
-        let mut found: BTreeMap<String, Option<(String, Vec<String>)>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Option<Member>> = BTreeMap::new();
         let mut queue = VecDeque::from([start.to_owned()]);
         while let Some(name) = queue.pop_front() {
             if found.contains_key(&name) {
@@ -1757,14 +1864,18 @@ mod blood {
                         )
                     })?;
                 queue.extend(info.deps.iter().chain(&info.test_deps).cloned());
-                Some((prefix, info.deps))
+                Some(Member {
+                    prefix,
+                    deps: info.deps,
+                    test_deps: info.test_deps,
+                })
             } else {
                 None
             };
             if name == start
                 && member
                     .as_ref()
-                    .is_none_or(|(prefix, _)| prefix != directory)
+                    .is_none_or(|member| member.prefix != directory)
             {
                 return Err(format!(
                     "blood pkg info {name} does not give the selected directory"
@@ -1772,19 +1883,22 @@ mod blood {
             }
             found.insert(name, member);
         }
-        let deps = found
-            .values()
-            .flatten()
-            .map(|(prefix, deps)| {
-                let deps = deps
-                    .iter()
-                    .filter_map(|name| found.get(name)?.as_ref())
-                    .map(|(prefix, _)| prefix.clone())
-                    .collect();
-                (prefix.clone(), deps)
-            })
-            .collect();
-        Ok(Members { deps })
+        let prefixes = |names: &[String]| {
+            names
+                .iter()
+                .filter_map(|name| found.get(name)?.as_ref())
+                .map(|member| member.prefix.clone())
+                .collect::<Vec<_>>()
+        };
+        let members = || found.values().flatten();
+        Ok(Members {
+            deps: members()
+                .map(|member| (member.prefix.clone(), prefixes(&member.deps)))
+                .collect(),
+            test_deps: members()
+                .map(|member| (member.prefix.clone(), prefixes(&member.test_deps)))
+                .collect(),
+        })
     }
 
     fn read_workspace(directory: &Path, root: &Path, refusal: &str) -> Result<Package, String> {
@@ -1802,6 +1916,11 @@ mod blood {
             .and_then(|path| path.to_str())
             .and_then(package_prefix)
             .ok_or_else(|| format!("Use a UTF-8 path: {}", directory.display()))?;
+        if relative.split('/').any(|name| name == "tests") {
+            return Err(format!(
+                "{relative} is below a directory tests of the workspace. Blood omits the files there from its list of public definitions"
+            ));
+        }
         let tool = Tool::new(root)?;
         let source = tool.source();
         let listed = Workspace::list(workspace)?;
@@ -1838,12 +1957,15 @@ mod blood {
         let name = manifests
             .get(&selected)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(package_name)
+            .map(package_name)
+            .transpose()?
+            .flatten()
             .ok_or_else(|| format!("Give the package a name in {selected}"))?
             .to_owned();
         let members = members(&tool, &name, &relative, &listed.packages)?;
-        let is_copied =
-            |listed: &Listed| listed.is_manifest() || members.deps.contains_key(&listed.owner);
+        let is_member = |package: &str| members.deps.contains_key(package);
+        listed.check(is_member)?;
+        let is_copied = |listed: &Listed| listed.is_manifest() || is_member(&listed.owner);
         listed.read(
             |listed| !listed.is_manifest() && is_copied(listed),
             Some(&source),
@@ -1853,12 +1975,17 @@ mod blood {
             write_below(&source, &unused.relative, PLACEHOLDER_TEXT.as_bytes())?;
         }
         let mut member_manifests = BTreeMap::new();
+        let mut with_test_mark = BTreeSet::new();
         for package in members.deps.keys() {
             let name = format!("{package}{MANIFEST}");
             let bytes = manifests
                 .remove(&name)
                 .ok_or_else(|| format!("CAAC did not copy {name}"))?;
+            check_line_ends(&bytes).map_err(|error| format!("{name}: {error}"))?;
             let manifest = locked_file(&name, bytes)?;
+            if has_test_mark(&manifest.text)? {
+                with_test_mark.insert(package.as_str());
+            }
             check_remote_urls(&manifest.text)?;
             member_manifests.insert(package.as_str(), manifest);
         }
@@ -1872,12 +1999,18 @@ mod blood {
             .filter(|listed| is_copied(listed))
             .map(|listed| (listed.relative.clone(), listed.owner.clone()))
             .collect::<BTreeMap<_, _>>();
-        let (version, mut found) = run_blood(&tool, &owners)?;
+        let (version, mut found) = run_blood(&tool, &copied.digests)?;
+        for item in found.values_mut() {
+            let package = owners[&item.file].trim_end_matches('/');
+            item.package = Some(if package.is_empty() { "." } else { package }.into());
+        }
         check_lock_after(&source, lock.as_deref())?;
 
         let mut now = Sources::default();
         check_special_names(directory)?;
-        Workspace::list(workspace)?.read(is_copied, None, &mut now)?;
+        let listed_again = Workspace::list(workspace)?;
+        listed_again.check(is_member)?;
+        listed_again.read(is_copied, None, &mut now)?;
         if now.digests != copied.digests {
             return Err("The source files changed while CAAC read them".into());
         }
@@ -1895,6 +2028,23 @@ mod blood {
             let size = contract.len();
             for name in locked.keys() {
                 members.add_to(&mut contract, &owners[&found[name].file]);
+            }
+            let users_of_test_deps = locked
+                .keys()
+                .map(|name| &found[name].file)
+                .filter(|file| is_test_file(file))
+                .map(|file| owners[file].as_str())
+                .chain(
+                    with_test_mark
+                        .iter()
+                        .copied()
+                        .filter(|package| contract.contains(*package)),
+                )
+                .collect::<BTreeSet<_>>();
+            for package in users_of_test_deps {
+                for dependency in members.test_deps.get(package).into_iter().flatten() {
+                    members.add_to(&mut contract, dependency);
+                }
             }
             if contract.len() == size {
                 break (dependencies, locked);
@@ -1945,6 +2095,7 @@ mod blood {
             let (lock, used_by) = locked.clone().unwrap_or((Lock::Signature, None));
             let complete = lock == Lock::Definition;
             let definition = Definition {
+                package: found.package,
                 attributes: if is_function {
                     attributes(&found.text).map_err(|error| format!("{name}: {error}"))?
                 } else {
@@ -2027,6 +2178,7 @@ mod blood {
         fn found(name: &str, kind: &str, signature: &str, text: &str) -> (String, Found) {
             let found = Found {
                 file: String::new(),
+                package: None,
                 kind: kind.into(),
                 signature: signature.into(),
                 hash: String::new(),
@@ -2233,14 +2385,14 @@ mod blood {
                 "Package { deps: [Dep { name: \"a\" }] }",
                 "Package { test_deps: [Dep { name: \"a\", source: .Workspace }] }",
             ] {
-                assert!(local_dependency(manifest).is_some(), "{manifest}");
+                assert!(local_dependency(manifest).unwrap().is_some(), "{manifest}");
             }
             for manifest in [
                 "Package { name: \"a\" }",
                 "Package { deps: [Dep { name: \"a\", source: .Blood }] }",
                 "Package { deps: [Dep { name: \"a\", source: .Git { url: \"file:///a\" } }] }",
             ] {
-                assert!(local_dependency(manifest).is_none(), "{manifest}");
+                assert!(local_dependency(manifest).unwrap().is_none(), "{manifest}");
             }
         }
 
@@ -2257,16 +2409,45 @@ mod blood {
                     Some("app"),
                 ),
                 ("Package { version: \"0.1.0\" }", None),
-                ("Package { name: \"a\\\"b\" }", None),
+                ("Package { name: \"a\\\"b\" }", Some("a\\\"b")),
+                (
+                    "Package { windows: r##\"a \"# } name: \"money\"\"##, name: r#\"app\"# }",
+                    Some("app"),
+                ),
+                ("Package { name // the name\n : \"app\" }", Some("app")),
                 ("Package { name: app }", None),
                 ("name: \"app\"", None),
             ] {
-                assert_eq!(package_name(manifest), name, "{manifest}");
+                assert_eq!(package_name(manifest), Ok(name), "{manifest}");
             }
             assert!(is_package_name("money-2.core"));
             for name in ["", "-x", "a b", "a/b", ".."] {
                 assert!(!is_package_name(name), "{name}");
             }
+        }
+
+        #[test]
+        fn a_comment_and_a_string_do_not_add_a_dependency() {
+            for manifest in [
+                "// Dep Path Workspace url\nPackage { name: \"source\" }",
+                "Package { name: \"a\", about: \"Dep { Path } url\" }",
+                "Package { name: \"a\", about: r#\"\" Dep url: \"# }",
+            ] {
+                assert_eq!(check_dependencies(manifest, None), Ok(()), "{manifest}");
+            }
+            let dependency = "// Open source\nPackage { deps: [Dep { name: \"source\" }] }";
+            assert!(local_dependency(dependency).unwrap().is_some());
+            for manifest in [
+                "Package { /* Dep */ }",
+                "Package { name: \"a }",
+                "Package { name: r#\"a\" }",
+                "Package { name: 'a' }",
+            ] {
+                assert!(local_dependency(manifest).is_err(), "{manifest}");
+                assert!(package_name(manifest).is_err(), "{manifest}");
+            }
+            assert!(has_test_mark("marks: [ .Test, .Leaf]").unwrap());
+            assert!(!has_test_mark("// .Test\nmarks: [.Leaf], about: \".Test\"").unwrap());
         }
 
         #[test]
@@ -2284,21 +2465,22 @@ mod blood {
 
         #[test]
         fn a_file_in_a_tests_directory_is_a_test_file() {
-            for (file, owner) in [
-                ("tests/signals.blood", ""),
-                ("audio/tests/deep/signals.blood", "audio/"),
-                ("pages_tests.blood", ""),
-                ("app/tests.blood", "app/"),
-                ("app/check_spec.blood", "app/"),
+            for file in [
+                "tests/signals.blood",
+                "audio/tests/deep/signals.blood",
+                "tests/app/signals.blood",
+                "pages_tests.blood",
+                "app/tests.blood",
+                "app/check_spec.blood",
             ] {
-                assert!(is_test_file(file, owner), "{file}");
+                assert!(is_test_file(file), "{file}");
             }
-            for (file, owner) in [
-                ("signals.blood", ""),
-                ("tests/app/signals.blood", "tests/app/"),
-                ("app/tests_helper.blood", "app/"),
+            for file in [
+                "signals.blood",
+                "app/Tests/signals.blood",
+                "app/tests_helper.blood",
             ] {
-                assert!(!is_test_file(file, owner), "{file}");
+                assert!(!is_test_file(file), "{file}");
             }
         }
 
