@@ -17,6 +17,15 @@ priv fn refusal_message(error: Refused) -> str {
     }
 }
 
+priv fn is_sha256_text(hash: str) -> bool {
+    if hash.len() != 64 { return false }
+    for i in 0..hash.len() {
+        let byte = hash.byte(i)
+        if !std.text.is_ascii_digit(byte) && !(byte >= 'a' && byte <= 'f') { return false }
+    }
+    true
+}
+
 /// A Digest has 64 lowercase hexadecimal digits. The type does not prove that the digest is correct.
 pub type Digest = str where is_sha256_text(self)
 

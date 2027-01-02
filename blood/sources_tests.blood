@@ -1,0 +1,56 @@
+namespace caac
+
+test "line ends that Blood reads differently are errors" {
+    assert line_end_problem(std.bytes.of_str("a\r\nb\u{c}\n").view_of()).is_none()
+    let texts = [
+        "a\rb",
+        "a\r",
+        "a\r\r\nb",
+        "a\u{b}b",
+    ]
+    for text in texts {
+        let bytes = std.bytes.of_str(text)
+        std.test.assert_eq(text, line_end_problem(bytes.view_of()).is_some(), true)
+    }
+}
+
+test "paths are compared by complete names" {
+    assert is_within("/a/b", "/a/b")
+    assert is_within("/a/b/c", "/a/b")
+    assert is_within("/a", "/")
+    assert !is_within("/a/bc", "/a/b")
+    assert !is_within("/a", "/a/b")
+    assert absolute_path("x/./blood", "/c") == "/c/x/blood"
+    assert absolute_path("/u//bin/../blood", "/c") == "/u/bin/../blood"
+}
+
+test "only a file name with the suffix blood in another letter case is a source name" {
+    assert blood_extension("a.blood") == Option.Some("blood")
+    assert blood_extension("a.BLOOD") == Option.Some("BLOOD")
+    assert blood_extension("a/.blood").is_none()
+    assert blood_extension("..blood") == Option.Some("blood")
+    assert blood_extension(".blood").is_none()
+    assert blood_extension("blood").is_none()
+    assert blood_extension("a.bloody").is_none()
+}
+
+test "a source file is read only within its limit and only when it is a regular file" {
+    provide { std.sys.Host } {
+        let scratch = create_private_directory()?
+        let file = std.path.join(scratch, "a")
+        std.sys.write_text(file, "12345")?
+        assert read_source_file(file, 5)?.len() == 5
+        assert (try read_source_file(file, 4)).is_err()
+        assert (try read_source_file(scratch, 100)).is_err()
+        std.sys.Fs.symlink(file, std.path.join(scratch, "link"))?
+        assert (try read_source_file(std.path.join(scratch, "link"), 100)).is_err()
+        std.sys.Fs.remove_tree(scratch)?
+    }
+}
+
+test "a locked file has the digest and the text of its bytes" {
+    let file = locked_file("package.blood", std.bytes.of_str("abc").view_of())?
+    assert file.name == "package.blood" && file.text == "abc"
+    assert file.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert (try locked_file("a", [0xffu8])).is_err()
+}

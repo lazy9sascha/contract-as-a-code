@@ -1,0 +1,51 @@
+namespace caac
+
+test "local dependencies are errors" {
+    let lock: Option<str> = .Some("Lock { deps: [] }")
+    let refused = [
+        "Package { deps: [Dep { name: \"a\", source: .Path { path: \"a\" } }] }",
+        "Package { deps: [Dep { name: \"a\" }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Workspace }] }",
+        "Package { deps: [Dep { name: \"a\" } Dep { name: \"b\", source: .Blood }] }",
+        "Package { deps: [Dep { source: .Git { url // : \"https://a\n: \"file:///a\" } }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"file:///a\" } }] }",
+        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"../a\" } }] }",
+    ]
+    for manifest in refused {
+        std.test.assert_eq(manifest, (try check_dependencies(manifest, lock)).is_err(), true)
+    }
+    check_dependencies("Package { deps: [Dep { source: .Git { url: \"https://a/b\", rev: \"1\" } }] }", lock)?
+    check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", lock)?
+    assert (try check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", .None)).is_err()
+    check_dependencies("Package { name: \"a\" }", .None)?
+}
+
+test "comments, strings and raw identifiers of a manifest are read as Rust reads them" {
+    let found = tokens("// Path url\n name // x\n : r#\"a \" Dep\"# r#Test \u{feff}{")?
+    let expected: Vec<Token> = [
+        .Word("name"), .Mark(':'), .Text("a \" Dep"), .Word("Test"), .Mark('{'),
+    ]
+    assert found == expected
+    assert local_dependency("Package { description: \"Path url Workspace Dep\" }")?.is_none()
+    assert has_test_mark("Batch { kind: .r#Test }")?
+    assert !has_test_mark("Batch { name: \"Test\" } // Test")?
+    for text in ["/* no */", "a: 'b'", "a: \"open", "a: r#\"open\""] {
+        std.test.assert_eq(text, (try tokens(text)).is_err(), true)
+    }
+}
+
+test "the name of a package is the field name of the outer braces" {
+    assert package_name("Package { name: \"app\" }")? == .Some("app")
+    assert package_name("Package { batches: [Batch { name: \"no\" }], name // the name\n : r#\"app\"# }")? == .Some("app")
+    assert package_name("Package { deps: [Dep { name: \"no\" }] }")?.is_none()
+    assert package_name("Package { name: app }")?.is_none()
+}
+
+test "a url must be remote" {
+    for text in ["url: \"https://a\"", "url: \"ssh://a\"", "url: \"git@a\"", "name: \"url\""] {
+        check_remote_urls(text)?
+    }
+    for text in ["url: \"file:///a\"", "url: \"../a\"", "url", "url \"https://a\""] {
+        std.test.assert_eq(text, (try check_remote_urls(text)).is_err(), true)
+    }
+}

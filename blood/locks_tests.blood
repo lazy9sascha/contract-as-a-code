@@ -61,7 +61,7 @@ fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
     let function = found_sample("p.f", "fn", "pub fn p.f$signature", "")
     function.visibility = .Some("pub")
     found.insert("p.f", move function)
-    match locks(found, Map.new())?.lookup("p.f") {
+    match locks(found, Map.new())?.locked.lookup("p.f") {
         .Some(locked) => .Some(locked.lock),
         .None => .None,
     }
@@ -190,7 +190,7 @@ test "a lock follows each name that a signature uses" {
     found.insert("p.b", found_sample("p.b", "fn", "fn p.b() -> u64", "fn b() -> u64 { c() }"))
     found.insert("p.c", found_sample("p.c", "fn", "fn p.c() -> u64", "fn c() -> u64 { 1 }"))
     found.insert("p.d", found_sample("p.d", "fn", "fn p.d() -> u64", "fn d() -> u64 { 1 }"))
-    let result = locks(found, Map.new())?
+    let result = locks(found, Map.new())?.locked
     assert result.len() == 3
     assert !result.contains("p.d")
     let helper = result.lookup("p.c") ?? Locked { lock: .Signature, used_by: .None }
@@ -211,7 +211,7 @@ test "a referenced layer is followed once and an unreferenced layer stays opaque
     found.insert("p.Store.Other", move other)
     found.insert("p.raw", found_sample("p.raw", "fn", "fn p.raw()", "fn raw() { Fixed }"))
     found.insert("p.hidden", found_sample("p.hidden", "fn", "fn p.hidden()", "fn hidden() {}"))
-    let result = locks(found, Map.new())?
+    let result = locks(found, Map.new())?.locked
     let reached = result.get("p.Store.Fixed")?
     assert reached.followed_layer && reached.used_by.is_none()
     assert !result.get("p.Store.Other")?.followed_layer
@@ -232,7 +232,7 @@ test "selected and contract impls follow helpers but inactive dependency impls d
     found.insert("d.unused", move public)
     for key in ["d.Show", "d.display", "d.unused"] { deps.insert(key.clone(), true) }
     deps.insert("t.Hash", false)
-    let result = locks(found, deps)?
+    let result = locks(found, deps)?.locked
     assert result.len() == 4
     assert result.get("p.local")?.used_by == .Some("p.Eq")
     assert result.get("d.display")?.used_by == .Some("d.Show")
@@ -251,7 +251,7 @@ test "a signature follows types and all matching helpers from defaults and claus
         deps.insert(key.clone(), false)
     }
     deps.insert("d.Num", true)
-    let result = locks(found, deps)?
+    let result = locks(found, deps)?.locked
     assert result.get("p.f")?.lock == .Signature
     for key in ["d.Num", "d.value", "e.value", "d.valid", "d.check", "d.n"] {
         assert result.get(key)?.lock == .Definition && result.get(key)?.used_by == .Some("p.f")
@@ -267,7 +267,7 @@ test "functions before a default are excluded and quoted defaults include interp
     for key in ["p.begin", "p.lit", "p.val", "p.finish", "p.unused"] {
         found.insert(key.clone(), found_sample(key, "fn", "", ""))
     }
-    let result = locks(found, Map.new())?
+    let result = locks(found, Map.new())?.locked
     assert result.len() == 5 && !result.contains("p.unused")
     for key in ["p.begin", "p.lit", "p.val", "p.finish"] {
         assert result.get(key)?.used_by == .Some("p.f")
@@ -281,11 +281,27 @@ test "the lock predicates reject a missing seed, an incomplete search and a miss
     let result: Map<str, Locked> = Map.new()
     assert !includes_initial(found, Map.new(), result)
     result.insert("p.Eq", Locked { lock: .Definition, used_by: .None })
-    assert !closed_under_names(found, result)
+    assert !closed_under_names(found, result, open_definitions(found, result).view_of())
     result.insert("p.helper", Locked { lock: .Definition, used_by: .Some("missing") })
     assert !has_reasons(found, Map.new(), result)
     result.insert("p.helper", Locked { lock: .Definition, used_by: .None })
     assert !has_reasons(found, Map.new(), result)
+}
+
+test "the closure predicate rejects an open list that is short or not in order" {
+    let found: Map<str, Found> = Map.new()
+    found.insert("p.Eq", found_sample("p.Eq", "impl", "", "impl Eq {}"))
+    for name in ["p.c", "p.a", "p.b"] { found.insert(name.clone(), found_sample(name, "fn", "", "")) }
+    let result: Map<str, Locked> = Map.new()
+    result.insert("p.Eq", Locked { lock: .Definition, used_by: .None })
+    let open = open_definitions(found, result)
+    assert open == [2, 3, 1]
+    assert closed_under_names(found, result, open.view_of())
+    let wrong_lists: Vec<Vec<u64>> = [[2, 3], [3, 2, 1], [2, 3, 9]]
+    for wrong in wrong_lists {
+        let positions = wrong.clone()
+        assert !closed_under_names(found, result, positions.view_of())
+    }
 }
 
 test "empty words do not match and dotted names end in the final ASCII word" {

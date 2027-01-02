@@ -1,0 +1,65 @@
+namespace caac
+
+test "only a known version line gives a release" {
+    let known = release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)")
+    assert known == Option.Some("blood 0.0.28 (store vintage #b6a0044a)")
+    let versions = [
+        "blood unrecognized",
+        "blood 0.0.28",
+        "blood 0.0.28 (store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3)",
+        "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",
+        "blood 0.0.28 (#43475fb3, store vintage #b6a0044a, debug)",
+        "blood 0.0.28 (#43475fb3, store vintage #)",
+        "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
+    ]
+    for version in versions { std.test.assert_eq(version, release(version).is_none(), true) }
+}
+
+test "a blood message has no control characters and has a limit" {
+    let bytes = std.bytes.of_str("  a\tb\nc\u{85}d  ")
+    assert excerpt(bytes.view_of()) == "a b\nc d"
+    let long = std.bytes.Bytes.new()
+    for _ in 0..2000 { long.push_str("\u{e9}") }
+    assert excerpt(long.view_of()).len() == 2400
+}
+
+fn script_tool(directory: str, script: str) -> BloodTool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let program = std.path.join(directory, "blood")
+    std.sys.write_text(program, "#!/bin/sh\n$script\n")?
+    std.sys.Fs.make_dir_all(std.path.join(directory, "source"))?
+    BloodTool { program: "/bin/sh", base: directory.clone(), deadline: std.sys.Clock.now() + 2000000000 }
+}
+
+test "output and time have limits" {
+    provide { std.sys.Host } {
+        let scratch = create_private_directory()?
+        let tool = script_tool(scratch, "")?
+        assert succeeded(run_blood(tool, ["-c", "exit 0"])?)
+        assert !succeeded(run_blood(tool, ["-c", "exit 3"])?)
+        let environment = run_blood(tool, ["-c", "echo $${BLOOD_TOOLCHAIN_AUTO}$${USER-unset}; cat"])?
+        assert std.text.from_utf8_lossy(environment.stdout.view_of()) == "0unset\n"
+        let slow = try run_blood(tool, ["-c", "exec sleep 20"])
+        match slow {
+            .Err(error) => assert refusal_message(error) == "Blood used more time than the limit",
+            .Ok(_) => std.test.fail_msg("a slow command passed"),
+        }
+        let patient = BloodTool {
+            program: "/bin/sh",
+            base: scratch.clone(),
+            deadline: std.sys.Clock.now() + TIME_LIMIT_NS,
+        }
+        let large = try run_blood(patient, ["-c", "exec yes"])
+        match large {
+            .Err(error) => assert refusal_message(error) == "Blood wrote more output than the limit",
+            .Ok(_) => std.test.fail_msg("a large output passed"),
+        }
+        std.sys.Fs.remove_tree(scratch)?
+    }
+}
+
+test "the name of a command is its first two words" {
+    assert command_name(["check"]) == "check"
+    assert command_name(["pkg", "info", "a"]) == "pkg info"
+}

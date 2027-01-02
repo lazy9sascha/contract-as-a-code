@@ -1,7 +1,8 @@
 namespace caac
 
-/// One definition as Blood shows it. `visibility` is `.None` for a definition of a test file.
-pub struct Found { kind: str, signature: str, hash: str, text: str, visibility: Option<str> }
+/// One definition as Blood shows it. `visibility` is `.None` for a definition of a test file, and
+/// `file` is the name of its source from the start directory.
+pub struct Found { kind: str, signature: str, hash: str, text: str, visibility: Option<str>, file: str = "" }
 
 /// `used_by` names the definition that caused this lock. A selected layer can be locked
 /// before a reference makes CAAC follow its body and set `followed_layer`.
@@ -618,17 +619,6 @@ priv fn matches_at(text: str, at: u64, part: str) -> bool {
     true
 }
 
-priv fn mentions(text: str, word: str) -> bool {
-    if word.is_empty() || word.len() > text.len() { return false }
-    let first = word.byte(0)
-    for i in 0..text.len() - word.len() + 1 {
-        if text.byte(i) != first || (i > 0 && is_name_byte(text.byte(i - 1))) { continue }
-        let end = i + word.len()
-        if (end == text.len() || !is_name_byte(text.byte(end))) && matches_at(text, i, word) { return true }
-    }
-    false
-}
-
 priv fn expression_start(signature: str) -> u64 {
     for i in 0..signature.len() {
         if signature.byte(i) == '=' || matches_at(signature, i, "requires") || matches_at(signature, i, "ensures") {
@@ -638,26 +628,95 @@ priv fn expression_start(signature: str) -> u64 {
     signature.len()
 }
 
-priv fn covers_text(
-    found: Map<str, Found>, locked: Map<str, Locked>, text: str, functions_from: u64,
-) -> bool {
-    let expressions = text[functions_from..text.len()]
-    let quoted = holds_byte(expressions, '"')
+// The contract cannot look a name up in a Map or make a list. It gets the definitions that are not
+// locked completely as a list in the order of their last name part, examines that list, and then
+// searches it for each word of each locked text.
+
+priv fn precedes(left: str, right: str) -> bool {
+    let shared = if left.len() < right.len() { left.len() } else { right.len() }
+    for i in 0..shared {
+        if left.byte(i) != right.byte(i) { return left.byte(i) < right.byte(i) }
+    }
+    left.len() < right.len()
+}
+
+priv fn is_complete(kind: str, entry: Locked) -> bool {
+    entry.lock == .Definition && (kind != "layer" || entry.followed_layer)
+}
+
+/// The first position in `open` whose last name part is not before `word`.
+priv fn first_open(found: Map<str, Found>, open: [u64], word: str) -> u64 {
+    let low: u64 = 0
+    let high = open.len()
+    for _ in 0..64 {
+        if low >= high { break }
+        let middle = low + (high - low) / 2
+        if precedes(last_part(found.keys_view()[open[middle]]), word) { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// Whether an open definition has this last name part. Without `functions`, a function does not count.
+priv fn is_open(found: Map<str, Found>, open: [u64], word: str, functions: bool) -> bool {
+    for at in first_open(found, open, word)..open.len() {
+        if last_part(found.keys_view()[open[at]]) != word { break }
+        if functions || found.values_view()[open[at]].kind != "fn" { return true }
+    }
+    false
+}
+
+priv fn lists_open(found: Map<str, Found>, open: [u64], position: u64) -> bool {
+    let word = last_part(found.keys_view()[position])
+    for at in first_open(found, open, word)..open.len() {
+        if open[at] == position { return true }
+        if last_part(found.keys_view()[open[at]]) != word { break }
+    }
+    false
+}
+
+/// `open` is in the order of the last name parts and contains each definition that is not locked
+/// completely.
+priv fn lists_each_open(found: Map<str, Found>, locked: Map<str, Locked>, open: [u64]) -> bool {
+    for at in 0..open.len() {
+        if open[at] >= found.len() { return false }
+        if at > 0 && precedes(last_part(found.keys_view()[open[at]]), last_part(found.keys_view()[open[at - 1]])) {
+            return false
+        }
+    }
     for i in 0..found.len() {
-        let name = found.keys_view()[i]
-        let word = last_part(name)
-        let kind = found.values_view()[i].kind
-        let implicit = quoted && (word == "begin" || word == "lit" || word == "val" || word == "finish")
-        if !implicit && !mentions(expressions, word) &&
-            (functions_from == 0 || kind == "fn" || !mentions(text, word)) { continue }
-        let .Some(j) = name_index(locked.keys_view(), name) else { return false }
-        let entry = locked.values_view()[j]
-        if entry.lock != .Definition || (kind == "layer" && !entry.followed_layer) { return false }
+        if name_index(locked.keys_view(), found.keys_view()[i]) is .Some(j) {
+            if is_complete(found.values_view()[i].kind, locked.values_view()[j]) { continue }
+        }
+        if !lists_open(found, open, i) { return false }
     }
     true
 }
 
-priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>) -> bool {
+/// No word of `text` from `functions_from` names an open definition. No word before it names an
+/// open definition that is not a function.
+priv fn covers_text(found: Map<str, Found>, open: [u64], text: str, functions_from: u64) -> bool {
+    if holds_byte(text[functions_from..text.len()], '"') {
+        for word in ["begin", "lit", "val", "finish"] {
+            if is_open(found, open, word, true) { return false }
+        }
+    }
+    let start: u64 = 0
+    for end in 0..text.len() + 1 {
+        if end < text.len() && is_name_byte(text.byte(end)) { continue }
+        if end > start {
+            if end > functions_from {
+                let from = if start > functions_from { start } else { functions_from }
+                if is_open(found, open, text[from..end], true) { return false }
+            }
+            if functions_from != 0 && is_open(found, open, text[start..end], false) { return false }
+        }
+        start = end + 1
+    }
+    true
+}
+
+priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>, open: [u64]) -> bool {
+    if !lists_each_open(found, locked, open) { return false }
     for i in 0..locked.len() {
         let name = locked.keys_view()[i]
         let entry = locked.values_view()[i]
@@ -665,12 +724,12 @@ priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>) -> 
         let item = found.values_view()[j]
         if item.kind == "layer" && !entry.followed_layer { continue }
         if entry.lock == .Definition {
-            if !covers_text(found, locked, item.text, 0) { return false }
+            if !covers_text(found, open, item.text, 0) { return false }
         } else {
             for at in 0..item.signature.len() {
                 if matches_at(item.signature, at, name) {
                     let tail = item.signature[at + name.len()..item.signature.len()]
-                    if !covers_text(found, locked, tail, expression_start(tail)) { return false }
+                    if !covers_text(found, open, tail, expression_start(tail)) { return false }
                     break
                 }
             } else { return false }
@@ -679,15 +738,37 @@ priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>) -> 
     true
 }
 
+/// The locks, and the positions in `found` of the definitions that they do not lock completely, in
+/// the order of the last name parts.
+pub struct Locks { locked: Map<str, Locked>, open: Vec<u64> }
+
+priv fn open_definitions(found: Map<str, Found>, locked: Map<str, Locked>) -> Vec<u64> {
+    let by_last_name: Map<str, Vec<u64>> = Map.new()
+    for i in 0..found.len() {
+        if locked.get_view(found.keys_view()[i]) is .Some(entry) {
+            if is_complete(found.values_view()[i].kind, entry) { continue }
+        }
+        by_last_name.push_entry(last_part(found.keys_view()[i]).to_owned(), i)
+    }
+    let open: Vec<u64> = []
+    for word in sorted_names(by_last_name) {
+        if by_last_name.get_view(word) is .Some(positions) {
+            for position in positions { open.push(position) }
+        }
+    }
+    open
+}
+
 /// Dependencies map a definition name to whether its package belongs to the contract.
 /// Names outside this map belong to the selected package.
-pub fn locks(found: Map<str, Found>, dependencies: Map<str, bool>) -> Map<str, Locked> fails { Refused }
-    ensures { locked => includes_initial(found, dependencies, locked) }
-    ensures { locked => closed_under_names(found, locked) }
-    ensures { locked => has_reasons(found, dependencies, locked) }
+pub fn locks(found: Map<str, Found>, dependencies: Map<str, bool>) -> Locks fails { Refused }
+    ensures { result => includes_initial(found, dependencies, result.locked) }
+    ensures { result => closed_under_names(found, result.locked, result.open) }
+    ensures { result => has_reasons(found, dependencies, result.locked) }
 {
     let sorted = sorted_names(found)
     let search = select_first(found, dependencies, sorted)?
     search.follow_names(found, sorted)
-    search.locked
+    let open = open_definitions(found, search.locked)
+    Locks { locked: search.locked, open }
 }

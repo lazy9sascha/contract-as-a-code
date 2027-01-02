@@ -11,7 +11,8 @@
   "feature_map": [
     { "feature": "Accepted file", "behavior": "Use the same format as the Rust program." },
     { "feature": "Report", "behavior": "Give the same JSON fields, codes and exit codes as the Rust program." },
-    { "feature": "Own contracts", "behavior": "Write requires and ensures in the source of the program." },
+    { "feature": "Local packages", "behavior": "Read the workspace when package.blood has a local dependency, with the rules of the Rust program." },
+    { "feature": "Own contracts", "behavior": "Write ensures in the source of the program." },
     { "feature": "Comparison", "behavior": "Run agree.sh to compare the two programs." }
   ],
   "workflow": [
@@ -20,14 +21,26 @@
     "Show each difference and exit 1, or exit 0 if there is no difference."
   ],
   "evidence": {
-    "date": "2027-01-01",
+    "date": "2027-01-02",
     "blood": "0.0.28",
     "platform": "macOS arm64",
-    "agree_comparisons": 120,
+    "agree_comparisons": 177,
     "agree_differences": 0,
-    "official_packages_same_record": 57,
-    "official_packages_refused_by_both": 34
+    "workspace_cases_correct": 28,
+    "official_packages_same_record": 88,
+    "official_packages_refused_by_both": 3,
+    "seconds": {
+      "bsqlite": { "record": { "rust": 17.6, "blood": 15.9 }, "check": { "rust": 17.5, "blood": 16.1 } },
+      "ui": { "record": { "rust": 16.3, "blood": 14.8 }, "check": { "rust": 16.2, "blood": 14.9 } }
+    }
   },
+  "own_contracts": [
+    { "function": "compare_contract", "states": "The list of changes is empty if, and only if, nothing changed.", "does_not_state": "That each change has the correct code, name or reason." },
+    { "function": "locks", "states": "The locks contain each first item, are closed under the names in the locked texts, and have a reason.", "does_not_state": "That Blood gave each definition, or that a name is the definition that Blood calls." },
+    { "function": "select_packages", "states": "The packages contain the selected package, the deps of each one, the package of each locked definition, and the test_deps that a test file or the mark .Test brings. Each impl of these packages is locked.", "does_not_state": "That no other package is in the list, or that the dependencies and the marks that it gets are correct." },
+    { "function": "require_outside", "states": "It returns the path that it got.", "does_not_state": "That the path is outside the checkout." },
+    { "function": "contract_sha256", "states": "The result has 64 lowercase hexadecimal digits.", "does_not_state": "That the digest is correct." }
+  ],
   "limits": [
     "The Rust program is the reference.",
     "The program works only on systems with POSIX paths. Linux is not tested.",

@@ -264,7 +264,7 @@ priv fn compare_definitions(before: Vec<Definition>, package: Package) -> Vec<Ch
     changes
 }
 
-priv fn compare_contract(record: caac.checked.Record, package: Package) -> Vec<Change> fails { Refused }
+pub fn compare_contract(record: caac.checked.Record, package: Package) -> Vec<Change> fails { Refused }
     ensures { changes => changes.is_empty() == accepted_contract_is_unchanged(record, package) }
 {
     let a = record.source.contract
