@@ -123,9 +123,8 @@ fn pytest_summary(output: &str) -> Option<Summary> {
         .filter(|line| line.starts_with("FAILED "))
         .peekable();
     let unexpected_only = failures.peek().is_some()
-        && failures.all(|line| {
-            line.contains("[XPASS(strict)]") || line.ends_with(" - Failed: Unexpected success")
-        });
+        && failures
+            .all(|line| line.contains("[XPASS") || line.ends_with(" - Failed: Unexpected success"));
     Some(Summary {
         passed,
         failed: failed && !errors && !unexpected_only,
@@ -165,34 +164,41 @@ fn unittest_summary(output: &str) -> Option<Summary> {
 }
 
 fn test_method_failed(output: &str) -> bool {
-    let mut method = None;
-    let mut traceback = false;
-    for line in output.lines() {
-        if let Some(header) = line
+    const SEPARATOR: &str =
+        "======================================================================";
+    output.split(SEPARATOR).skip(1).any(|block| {
+        let Some(header) = block.lines().nth(1) else {
+            return false;
+        };
+        let Some((method, _)) = header
             .strip_prefix("FAIL: ")
-            .or_else(|| line.strip_prefix("ERROR: "))
+            .or_else(|| header.strip_prefix("ERROR: "))
+            .and_then(|header| header.split_once(" ("))
+        else {
+            return false;
+        };
+        if header.contains("unittest.loader._FailedTest")
+            || matches!(
+                method,
+                "setUpClass" | "setUpModule" | "tearDownClass" | "tearDownModule"
+            )
         {
-            traceback = false;
-            method = header
-                .split_once(" (")
-                .map(|(name, _)| name)
-                .filter(|name| {
-                    !matches!(
-                        *name,
-                        "setUpClass" | "setUpModule" | "tearDownClass" | "tearDownModule"
-                    )
-                });
-        } else if line == "Traceback (most recent call last):" {
-            traceback = true;
-        } else if traceback
-            && let Some(name) = method
-            && line.starts_with("  File \"")
-            && line
-                .rsplit_once(", in ")
-                .is_some_and(|(_, frame)| frame == name)
-        {
-            return true;
+            return false;
         }
-    }
-    false
+        let Some((_, traceback)) = block.rsplit_once("\nTraceback (most recent call last):") else {
+            return false;
+        };
+        for frame in traceback.lines().filter_map(|line| {
+            let (_, name) = line.strip_prefix("  File \"")?.rsplit_once(", in ")?;
+            Some(name)
+        }) {
+            if matches!(frame, "setUp" | "tearDown" | "asyncSetUp" | "asyncTearDown") {
+                return false;
+            }
+            if frame == method {
+                return true;
+            }
+        }
+        false
+    })
 }

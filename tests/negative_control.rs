@@ -673,6 +673,126 @@ fn unittest_distinguishes_test_failures_and_exceptions_from_loader_and_fixture_e
 }
 
 #[test]
+fn unittest_requires_the_method_in_the_final_traceback_outside_setup_and_teardown() {
+    for changed in [
+        "def test_case(): raise ImportError()\n    test_case()",
+        "calculator.test_case()",
+        "Case.setUp = setUp",
+        "Case.tearDown = tearDown",
+        "Case.asyncSetUp = asyncSetUp",
+        "Case.asyncTearDown = asyncTearDown",
+        "Case.tearDown = chained",
+        r#"print('ERROR: sample (ctx)\nTraceback (most recent call last):\n  File "x.py", line 1, in sample', file=sys.stderr)
+    Case.setUp = setUp"#,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let test = format!(
+            r#"import calculator, sys, unittest
+
+def setUp(self): calculator.test_total()
+def tearDown(self): calculator.test_total()
+async def asyncSetUp(self): calculator.test_total()
+async def asyncTearDown(self): calculator.test_total()
+def chained(self): raise RuntimeError() from self.saved
+
+class Case(unittest.IsolatedAsyncioTestCase):
+    def test_total(self):
+        try:
+            raise ValueError()
+        except ValueError as exc:
+            self.saved = exc
+
+if calculator.total(19, 23) != 42:
+    {changed}
+"#
+        );
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3","-B","-m","unittest","test_case"]}),
+            &test,
+        );
+        fs::write(
+            fixture.root.join(SOURCE),
+            "def total(left, right): return left + right\n\
+             def test_case(): raise ImportError()\n\
+             def test_total(): raise RuntimeError()\n",
+        )
+        .unwrap();
+        expect_unproven(&fixture, &temp.path().join("run"));
+    }
+}
+
+#[test]
+fn unittest_accepts_failures_inside_decorated_methods() {
+    for decorator in [
+        "@patch('calculator.total', wraps=calculator.total)",
+        "@decorated",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let test = format!(
+            r#"import calculator, unittest
+from functools import wraps
+from unittest.mock import patch
+
+def decorated(fn):
+    @wraps(fn)
+    def wrapper(self):
+        fn(self)
+    return wrapper
+
+class Case(unittest.TestCase):
+    {decorator}
+    def test_total(self, mock=None):
+        self.assertEqual(calculator.total(19, 23), 42)
+"#
+        );
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3","-B","-m","unittest","test_case"]}),
+            &test,
+        );
+        let out = temp.path().join("run");
+        report(fixture.evidence("run", &out), 0);
+        report(fixture.evidence("check", &out), 0);
+    }
+}
+
+#[test]
+#[ignore = "requires pytest installed for python3"]
+fn real_pytest_truncated_xpass_is_not_a_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = controlled(
+        temp.path(),
+        json!({"command":["python3","-m","pytest","-q","test_case.py"]}),
+        r#"import pytest
+from calculator import total
+
+class TestCalculator:
+    @pytest.mark.xfail(total(19, 23) != 42, strict=True, reason="bug")
+    def test_add_integers_correctly(self): pass
+"#,
+    );
+    let out = temp.path().join("run");
+    let run = fixture
+        .caac()
+        .env("COLUMNS", "80")
+        .args(["evidence", "run", BINDING, "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let log = fs::read_to_string(out.join("negative-control/test.stdout")).unwrap();
+    let failed = log
+        .lines()
+        .find(|line| line.starts_with("FAILED "))
+        .unwrap();
+    assert!(
+        failed.contains("[XPASS") && !failed.contains("[XPASS(strict)]"),
+        "{failed}"
+    );
+    expect_exit(&run, 2);
+}
+
+#[test]
 #[ignore = "requires pytest installed for python3"]
 fn real_pytest_rejects_collection_setup_skip_and_empty_selection() {
     for (changed, expected) in [
