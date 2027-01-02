@@ -1,0 +1,15 @@
+namespace money
+
+pub const LIMIT: u64 = 1000
+
+pub type Amount = u64 where self <= LIMIT
+
+pub struct Coin { pub cents: u64 }
+
+impl std.Eq for Coin {
+    fn eq(a: Coin, b: Coin) -> bool { a.cents == b.cents }
+}
+
+pub fn holds(coin: Coin, amount: Amount) -> bool { rules.accepts(amount) && coin.cents <= LIMIT }
+
+pub fn unused_total(coin: Coin) -> u64 { coin.cents + 1 }

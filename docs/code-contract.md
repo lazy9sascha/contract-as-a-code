@@ -1,6 +1,6 @@
 # Code contract (experimental)
 
-The contract in Blood code is the source. CAAC reads it from one Blood package, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check can pass. In some functions, the body is a part of the contract. The feature table shows these functions. A Markdown contract and a test are not necessary.
+The contract in Blood code is the source. CAAC reads it from one Blood package and the workspace packages that it uses, compares it with the contract that the owner accepted, and blocks a change to it. An agent can change a function body, and the check can pass. In some functions, the body is a part of the contract. The feature table shows these functions. A Markdown contract and a test are not necessary.
 
 > This feature is a prototype. The commands and the file format can change. The tests used Blood 0.0.28 on macOS arm64 and Linux arm64. Blood is pre-alpha software.
 
@@ -59,9 +59,10 @@ pub fn page_count(rows: Rows) -> u64
 | Other definitions | Lock the signature and the Blood hash of each type, struct, enum, constant, trait, service, impl and layer. A change in the body of an impl or a layer blocks, although it can be only a change of the implementation. |
 | Helper functions | Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters. |
 | Private functions | Do not lock a private function if no locked definition uses its name. A new function with a name that a contract uses blocks. This includes the name of a field in a locked struct, although a field is not a function. It also includes a name that is only in a comment or a string of a locked definition. |
+| Workspace packages | If package.blood of DIR has a local dependency, CAAC reads the Blood workspace. The root is the nearest directory above DIR that contains workspace.blood. It must be in the checkout. Blood gives the dependencies. Lock the definitions of DIR with the rules in this table. In a package that DIR uses through deps, directly or through a different package, lock each impl and each definition that a contract uses. Other definitions there can change. A package that DIR uses only through test_deps is not in the contract. Lock the bytes of workspace.blood, of package.lock at the root, and of package.blood in DIR and in each package that it uses through deps. A file has its path from the workspace root as its name. The report lists functions of DIR only. |
 | Package files and tool | Lock the bytes of package.blood and package.lock. Lock the version number and the store vintage of Blood, but not the build ID. The build ID is different on each platform. An accepted file thus works on a different platform with the same Blood release. If the version line does not have the known form, stop with exit 2. |
 | Report | Show the old text, the new text and the reason for each change. List each public function without requires and ensures. This list does not block. |
-| Private copy | Copy only the .blood files and package.lock to a temporary directory. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
+| Private copy | Copy only the .blood files and package.lock to a temporary directory. For a workspace, copy each package.blood, workspace.blood, package.lock of the root, and the sources of DIR and of the packages that it uses, also through test_deps. Write only a comment in place of each other .blood file. Run Blood there with an empty HOME and a cleared environment. PATH stays. CAAC does not write in the checkout. |
 
 ## Workflow
 
@@ -73,7 +74,10 @@ flowchart TD
   owner -->|Yes| accepted[Accepted contract]
   accepted --> check[caac code check]
   agent[Agent changes the code] --> check
-  check --> read{Can CAAC read the complete contract?}
+  check --> local{Local dependency?}
+  local -->|Yes| members[Read the workspace packages that DIR uses]
+  local -->|No| read{Can CAAC read the complete contract?}
+  members --> read
   read -->|No| error[Exit 2: error]
   read -->|Yes| same{Same contract?}
   same -->|Yes| pass[Exit 0: passed]
@@ -100,9 +104,12 @@ CAAC stops with exit 2 in these cases:
 - The version line of Blood does not have the known form.
 - The output of Blood is not as expected, or Blood does not show each definition exactly one time.
 - The lists of definitions or signatures from Blood do not agree. For an impl or a service, this comparison ignores the qualifiers of names, for example std in std.Eq. For other definitions, it permits only the differences that Blood makes in the name of the definition and in the receiver of a method.
-- The package is a workspace, or it has a local path or workspace dependency. CAAC reads the complete text of package.blood and package.lock for this check, also the comments. It can thus refuse a safe dependency.
-- The package has dependencies but no package.lock, or Blood changes package.lock in the private copy.
-- The package contains a symbolic link to a directory or to a .blood file.
+- DIR is a workspace root.
+- The package has a local dependency, and no directory above it in the checkout contains workspace.blood.
+- Blood does not give DIR for the package name in package.blood, or it gives a dependency a path that is not a package of the workspace.
+- package.blood or package.lock has a url that does not start with https, ssh or git@. CAAC reads the complete text for this check and for the local dependency check, also the comments. It can thus refuse a safe dependency.
+- A package without a local dependency has dependencies but no package.lock. Or Blood changes package.lock in the private copy.
+- The package, or the workspace that CAAC reads, contains a symbolic link to a directory or to a .blood file.
 - A file name is different from package.blood, package.lock, workspace.blood or the .blood suffix only in case. Blood can read such a file on storage that ignores case.
 - A .blood file or package.lock contains a carriage return without a line feed, or a vertical tab. CAAC permits Windows line ends.
 - The accepted file or the blood command is in the checkout. The record command examines the location again before it writes the file.
@@ -112,15 +119,17 @@ CAAC stops with exit 2 in these cases:
 ## Limits
 
 - CAAC does not prove that a function body obeys the contract. Blood checks requires and ensures when the program runs, also in a release build. An incorrect body can pass for some inputs.
-- A dependency makes network access necessary, because HOME is empty. CAAC does not isolate the network or the file system from Blood. Use a blood command that you trust.
+- A remote dependency makes network access necessary, because HOME is empty. CAAC does not isolate the network or the file system from Blood. Use a blood command that you trust.
 - CAAC does not check who wrote the name of the owner. The accepted file is not signed.
 - CAAC does not find a hard link. The accepted file can be a hard link to a file in the checkout. The agent can then change the accepted contract.
-- CAAC checks a workspace member without dependencies alone. It does not read workspace.blood or the other members. A member that uses a different member gives exit 2.
+- CAAC checks a workspace member without a local dependency alone. It does not read workspace.blood or the other members.
+- In a workspace, a change to workspace.blood or to package.lock at the root blocks, also if it is only about a different member.
+- A contract can call a function in a test file, and this function can use a package from test_deps. CAAC does not lock the definitions of that package. A change there does not block.
 - A different Blood version or store vintage blocks a check. Record the contract again and examine it.
 - CAAC does not find a changed blood program that has the same version number and store vintage.
 - CAAC trusts the replies of the blood command. It cannot find a definition that Blood omits from all replies.
 - CAAC compares the source files two times, before and after Blood runs. It does not find a change that somebody reverses between the two times.
-- A new or changed public function in a test file does not block, if no contract uses it.
+- A new or changed public function in a test file does not block, if no contract uses it. A test file is tests.blood, a file with the suffix _tests.blood or _spec.blood, or a file in a directory with the name tests.
 - An interrupt can leave the temporary copy of the sources and a Blood process. Remove the copy and stop the process.
 - Blood finds in the body which parts of a mut parameter change. A change in the body can then stop a caller that was correct, although the signature is the same. CAAC does not find this change.
 - CAAC reads only Blood code.

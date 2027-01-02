@@ -1,0 +1,16 @@
+[
+{"name": "app.helper can sample", "kind": "test", "file": "app/app_tests.blood", "sig": "test app.helper can sample"},
+{"name": "app.settle", "kind": "fn", "file": "app/app.blood", "sig": "pub fn app.settle(coin: money.Coin, amount: money.Amount) -> money.Coin requires money.holds(coin, amount) ensures { paid => paid == coin }"},
+{"name": "helper.sample", "kind": "fn", "file": "helper/helper.blood", "sig": "pub fn helper.sample() -> u64"},
+{"name": "money.Amount", "kind": "refined", "file": "money/money.blood", "sig": "pub type money.Amount = u64 where self <= LIMIT"},
+{"name": "money.Coin", "kind": "struct", "file": "money/money.blood", "sig": "pub struct money.Coin"},
+{"name": "money.Eq_for_Coin", "kind": "impl", "file": "money/money.blood", "sig": "impl std.Eq for money.Coin"},
+{"name": "money.LIMIT", "kind": "const", "file": "money/money.blood", "sig": "pub const money.LIMIT: u64"},
+{"name": "money.a sample is small", "kind": "test", "file": "money/tests/samples.blood", "sig": "test money.a sample is small"},
+{"name": "money.holds", "kind": "fn", "file": "money/money.blood", "sig": "pub fn money.holds(coin: Coin, amount: Amount) -> bool"},
+{"name": "money.sample_cents", "kind": "fn", "file": "money/tests/samples.blood", "sig": "pub fn money.sample_cents() -> u64"},
+{"name": "money.unused_total", "kind": "fn", "file": "money/money.blood", "sig": "pub fn money.unused_total(coin: Coin) -> u64"},
+{"name": "rules.accepts", "kind": "fn", "file": "rules/rules.blood", "sig": "pub fn rules.accepts(value: u64) -> bool"},
+{"name": "bind.Eq_for_TooLarge", "kind": "impl", "file": "std/bind/pack.blood", "sig": "impl std.Eq for bind.TooLarge"},
+{"name": "bind.Eq_for_VarintStatus", "kind": "impl", "file": "std/bind/scalars.blood", "sig": "impl std.Eq for bind.VarintStatus"}
+]

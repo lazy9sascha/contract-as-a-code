@@ -228,6 +228,93 @@ VARIANTS = {
 }
 
 
+WORKSPACE = {
+    "workspace.blood": """Workspace {
+    members: ["app", "money", "rules", "helper", "other"]
+}
+""",
+    "package.lock": "Lock {\n  deps: []\n}\n",
+    "app/package.blood": """Package {
+    name: "app"
+    version: "0.1.0"
+    deps: [Dep { name: "money" }]
+    test_deps: [Dep { name: "helper" }]
+}
+""",
+    "app/app.blood": """namespace app
+
+pub fn settle(coin: money.Coin, amount: money.Amount) -> money.Coin
+    requires money.holds(coin, amount)
+    ensures { paid => paid == coin }
+{
+    coin
+}
+""",
+    "app/app_tests.blood": """namespace app
+
+test "helper can sample" { assert helper.sample() == 26 }
+""",
+    "money/package.blood": """Package {
+    name: "money"
+    version: "0.1.0"
+    deps: [Dep { name: "rules" }]
+}
+""",
+    "money/money.blood": """namespace money
+
+pub const LIMIT: u64 = 1000
+
+pub type Amount = u64 where self <= LIMIT
+
+pub struct Coin { pub cents: u64 }
+
+impl std.Eq for Coin {
+    fn eq(a: Coin, b: Coin) -> bool { a.cents == b.cents }
+}
+
+pub fn holds(coin: Coin, amount: Amount) -> bool { rules.accepts(amount) && coin.cents <= LIMIT }
+
+pub fn unused_total(coin: Coin) -> u64 { coin.cents + 1 }
+""",
+    "money/tests/samples.blood": """namespace money
+
+pub fn sample_cents() -> u64 { 5 }
+
+test "a sample is small" { assert sample_cents() < LIMIT }
+""",
+    "rules/package.blood": """Package {
+    name: "rules"
+    version: "0.1.0"
+}
+""",
+    "rules/rules.blood": """namespace rules
+
+pub fn accepts(value: u64) -> bool { value <= 1000 }
+""",
+    "helper/package.blood": """Package {
+    name: "helper"
+    version: "0.1.0"
+}
+""",
+    "helper/helper.blood": """namespace helper
+
+pub fn sample() -> u64 { 26 }
+""",
+    "other/package.blood": """Package {
+    name: "other"
+    version: "0.1.0"
+    src: "lib"
+}
+""",
+    "other/lib/other.blood": """namespace other
+
+pub fn marker() -> u64 { 9 }
+""",
+}
+USED = ("app", "money", "rules", "helper")
+UNREAD = "// CAAC does not read this package.\n"
+
+
 def sources(changes):
     files = dict(BASE)
     for name, old, new in changes:
@@ -247,15 +334,22 @@ def dump(path, value, key=None):
     path.write_text(text + "\n", encoding="utf-8")
 
 
-def record(blood, name, changes):
+def write_tree(root, files):
+    for file, text in files.items():
+        path = root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def record(blood, name, files, members=()):
+    """Record the replies to a private copy that contains the files."""
     target = HERE / name
-    shutil.rmtree(target, ignore_errors=True)
     recorded = target / "recorded"
+    shutil.rmtree(recorded, ignore_errors=True)
     recorded.mkdir(parents=True)
     package = target / "package"
-    package.mkdir()
-    for file, text in sources(changes).items():
-        (package / file).write_text(text, encoding="utf-8")
+    shutil.rmtree(package, ignore_errors=True)
+    write_tree(package, files)
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch).resolve()
         (scratch / "home").mkdir()
@@ -271,6 +365,8 @@ def record(blood, name, changes):
             return result.stdout
 
         (recorded / "version.txt").write_text(run("-V"), encoding="utf-8")
+        for member in members:
+            (recorded / f"info-{member}.json").write_text(run("--json", "pkg", "info", member), encoding="utf-8")
         check = json.loads(run("--json", "check"))
         dump(recorded / "check.json", {key: check[key] for key in ("ok", "stage", "packages", "diagnostics")}, "diagnostics")
         outline = json.loads(run("--json", "map", "--outline"))
@@ -280,8 +376,8 @@ def record(blood, name, changes):
             "skipped": outline["skipped"],
         }, "outline")
         everything = json.loads(run("--json", "map", "--all", "--in", "."))
-        ours = [item for item in everything if item["file"] in BASE]
-        others = [item for item in everything if item["file"] not in BASE][:2]
+        ours = [item for item in everything if item["file"] in files]
+        others = [item for item in everything if item["file"] not in files][:2]
         keys = ("name", "kind", "file", "sig")
         dump(recorded / "all.json", [{key: item[key] for key in keys} for item in ours + others])
         names = sorted(item["name"] for item in ours if item["kind"] != "test")
@@ -289,8 +385,25 @@ def record(blood, name, changes):
         (recorded / "show-arguments.txt").write_text(" ".join(["show", *names]) + "\n", encoding="utf-8")
 
 
+def record_variant(blood, name, changes):
+    record(blood, name, sources(changes))
+
+
+def record_workspace(blood):
+    """The checkout has the complete workspace. CAAC reads only the packages that app uses."""
+    checkout = HERE / "workspace" / "checkout"
+    shutil.rmtree(checkout, ignore_errors=True)
+    write_tree(checkout, WORKSPACE)
+    copy = {
+        file: UNREAD if file.startswith("other/") and not file.endswith("package.blood") else text
+        for file, text in WORKSPACE.items()
+    }
+    record(blood, "workspace", copy, USED)
+
+
 if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = [pool.submit(record, sys.argv[1], *variant) for variant in VARIANTS.items()]
+        jobs = [pool.submit(record_variant, sys.argv[1], *variant) for variant in VARIANTS.items()]
+        jobs.append(pool.submit(record_workspace, sys.argv[1]))
     for job in jobs:
         job.result()

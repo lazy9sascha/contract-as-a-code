@@ -1,0 +1,5 @@
+namespace money
+
+pub fn sample_cents() -> u64 { 5 }
+
+test "a sample is small" { assert sample_cents() < LIMIT }
