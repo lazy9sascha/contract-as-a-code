@@ -10,6 +10,11 @@
     "python3": "3.15.3",
     "pytest": "9.2.0"
   },
+  "updated_binding": {
+    "command": "env PYTHONPATH=src python3 -B -m unittest -v tests.test_misc.TestMiscellaneous.test_load",
+    "proof": "The final stderr summary reports one test and OK on the baseline, then one test and FAILED (failures=1) on the mutation. The loader succeeded.",
+    "result": "The revised CAAC build reported detected-regression, reverified true and a passing verify for Route B."
+  },
   "steps": [
     {
       "step": 1,
@@ -39,7 +44,7 @@
       "step": 5,
       "command": "env PYTHONPATH=src python3 -B -m unittest tests.test_misc.TestMiscellaneous.test_load",
       "status": "ok",
-      "note": "The binding uses target command with this argument list and test_file tests/test_misc.py. The bound run exits 0 and the test log reports OK."
+      "note": "The original binding used target command with this argument list and test_file tests/test_misc.py. The bound run exits 0 and the test log reports OK."
     },
     {
       "step": 6,

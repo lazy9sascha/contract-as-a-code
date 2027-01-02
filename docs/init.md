@@ -20,12 +20,40 @@ CAAC lists up to 4,096 tracked Python paths. It selects regular `test_*.py` or `
 
 CAAC rejects populated Git submodules before writing either file. Verification cannot capture their contents. Use a separate checkout with uninitialized submodules if the test can run without them.
 
-CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to a possible test and its first direct assertion, if present. CAAC looks for module-level `test_*` functions and `test_*` methods in `Test*` classes without a declared `__init__` or `__new__`. Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
+CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to a possible test and its first direct assertion, if present. CAAC first looks for a module-level `test_*` function, or a `test_*` method in a `Test*` class without a declared `__init__` or `__new__`. Only if there is none, CAAC looks for a `test_*` method in a class that derives from `unittest.TestCase` or `unittest.IsolatedAsyncioTestCase`, directly or through classes in the same file. Such a class can have any name and can declare `__init__`.
+
+CAAC does not select such a `TestCase` class in these cases, and the error names the class and the reason:
+
+- CAAC finds no `TestCase` base in the file, and a base class comes from another module. This refusal applies only to `TestCase` classes. A `Test*` class with such a base works as before.
+- The class is in conditional code, or only conditional code binds its base name. `if` and `try` blocks are examples of conditional code.
+- A direct statement `__test__ = False` is in the class body. Classes that derive from it can still qualify.
+- A later `del`, import, assignment, function or class at module level takes the class name.
+
+CAAC reads only the selected file and does not run it. These are limits of that reading. CAAC does not see `__test__ = False` on a method, or `__test__ = False` that a class inherits. It does not see other forms of these statements, such as `__test__ = (False)` or a loop variable that takes the class name. It does not accept a base class that gets a new name through an assignment.
+
+Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
 
 1. Inspect the test, its assertions and the command in `caac-evidence.example.json`.
 2. Confirm the intended behavior with the owner. Replace the `OPEN:` line with the decision.
 3. Update the binding if you change the clause or case. Keep their text identical in both files.
 4. Activate a virtual environment with pytest and the project dependencies on `PATH`. Verification clears `PYTHONPATH` and uses a temporary home directory. Check that `python3` imports the intended checkout code. If needed, configure [pytest's pythonpath](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) in a tracked file with pytest 7 or later. Adding `src/` can hide a module of the same name at the checkout root.
+
+   If the project has a `src` directory, the first `caac verify` can fail with `ModuleNotFoundError`, because CAAC clears `PYTHONPATH`. Add `src` to `pythonpath` in the tracked settings file that pytest already uses. If there is none, create `pytest.ini`.
+
+   ```ini
+   # pytest.ini or tox.ini. In setup.cfg, the section is [tool:pytest].
+   [pytest]
+   pythonpath = src
+   ```
+
+   ```toml
+   # pyproject.toml
+   [tool.pytest.ini_options]
+   pythonpath = ["src"]
+   ```
+
+   `caac init --from-project` prints this hint if the project has the directory `src` and no tracked pytest settings file contains the word `pythonpath`. The settings files are `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini` and `setup.cfg` in the checkout root. CAAC does not read a settings file larger than 1 MiB.
+
 5. Lint the draft. Commit the two files and verify from a clean checkout.
 
 ```sh

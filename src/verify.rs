@@ -13,6 +13,7 @@ pub struct Outcome {
 pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
     let temporary = crate::output::private_tempdir("caac-verify-").map_err(|e| e.to_string())?;
     let run = temporary.path().join("run");
+    let mut control_warning = None;
     for (action, step) in [(Action::Run, "Run"), (Action::Check, "Replay")] {
         let report = match execute_with_isolation(action, root, binding, &run, true) {
             Ok(report) => report,
@@ -25,6 +26,10 @@ pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
             }
             Err(error) => return Err(error),
         };
+        control_warning = report
+            .negative_control
+            .as_ref()
+            .and_then(|control| control.warning());
         let code = report.exit_code();
         if code != 0 {
             let reason = if report.is_stale() {
@@ -39,6 +44,10 @@ pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
                 message.push_str(&format!("[{diagnostic}] "));
             }
             message.push_str(reason);
+            if let Some(warning) = control_warning {
+                message.push(' ');
+                message.push_str(warning);
+            }
             if report.result == ResultKind::Failed
                 && report.reason.is_none()
                 && let Some(observed) = report.observation
@@ -72,7 +81,7 @@ pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
         Format::Html,
         &temporary.path().join("map.html"),
     )?;
-    let message = if current {
+    let mut message = if current {
         format!(
             "PASS {} — {} (reverified). The map checks the saved receipt.",
             selected.clause, selected.case
@@ -80,6 +89,10 @@ pub fn run(root: &Path, binding: &str) -> Result<Outcome, String> {
     } else {
         "Blocked. The evidence was no longer current when CAAC created the map.".into()
     };
+    if let Some(warning) = control_warning {
+        message.push(' ');
+        message.push_str(warning);
+    }
     Ok(Outcome {
         code: i32::from(!current),
         message,

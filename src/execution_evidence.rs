@@ -1,4 +1,5 @@
 mod negative_control;
+mod python_runner;
 
 use crate::{
     candidate::digest, checker, observation_compare::json_values_match, source_intake::read_regular,
@@ -16,7 +17,8 @@ const CARGO_FORMAT: &str = "caac-cargo-evidence-v1";
 const COMMAND_FORMAT: &str = "caac-command-evidence-v1";
 const FILE_LIMIT: usize = 128 * 1024 * 1024;
 const OBSERVATION_PREFIX: &[u8] = b"CAAC_OBSERVATION ";
-const BINDING_MISMATCH: &str = "Receipt does not match the checkout's evidence binding";
+const BINDING_MISMATCH: &str =
+    "Receipt does not match the checkout's evidence binding. Run the evidence again.";
 const BINDING_MISMATCH_CODE: &str = "evidence-binding-mismatch";
 
 pub enum Action {
@@ -47,8 +49,12 @@ pub(crate) struct Binding {
         skip_serializing_if = "Option::is_none"
     )]
     command: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    require_test_failure: bool,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    require_test_failure: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observation: Option<ObservationFormat>,
     #[serde(
@@ -90,11 +96,22 @@ impl Binding {
         self.observation.is_some()
     }
 
-    pub(crate) fn detects_empty_selection(&self) -> bool {
+    pub(crate) fn proves_selection(&self) -> bool {
         self.target != "command"
-            || self.negative_control.is_some()
-            || self.observation.is_some()
-            || self.require_test_failure
+            || self.requires_observation()
+            || self
+                .require_test_failure
+                .unwrap_or(self.negative_control.is_some())
+    }
+
+    fn permits_isolated_run(&self) -> bool {
+        self.proves_selection() || self.unchecked_control()
+    }
+
+    fn unchecked_control(&self) -> bool {
+        self.target == "command"
+            && self.negative_control.is_some()
+            && self.require_test_failure == Some(false)
     }
 
     pub(crate) fn bound_paths(&self) -> impl Iterator<Item = &str> {
@@ -120,7 +137,7 @@ impl Binding {
             }
             return Ok(Runner::Command { program, args });
         }
-        if self.require_test_failure {
+        if self.require_test_failure.is_some() {
             return Err("Use require_test_failure only with target command".into());
         }
         if self.command.is_some() {
@@ -358,7 +375,7 @@ impl Report {
         self.use_isolation();
         self.block(
             "unproven-selection",
-            "CAAC cannot show which test this command ran. Add negative_control or observation to the binding.",
+            "CAAC cannot show which test this command ran. Add negative_control, observation, or require_test_failure: true to the binding.",
         );
     }
 }
@@ -748,46 +765,59 @@ fn assess_run(
     trial: Trial,
     exit_status: Option<i32>,
     stdout: &[u8],
+    stderr: &[u8],
 ) -> Result<(ResultKind, Option<Observation>), String> {
-    let exit_status = exit_status.ok_or("The test process terminated without an exit code.")?;
+    let exit = exit_status.ok_or("The test process terminated without an exit code.")?;
     let result = match runner {
-        Runner::Cargo { test, .. } => assess_test(test, exit_status, stdout)?,
-        Runner::Command { .. } if exit_status == 0 => ResultKind::Passed,
+        Runner::Cargo { test, .. } => assess_test(test, exit, stdout)?,
+        Runner::Command { .. } if exit == 0 => ResultKind::Passed,
         Runner::Command { .. } => ResultKind::Failed,
     };
-    if matches!(trial, Trial::NegativeControl) && binding.require_test_failure {
-        let reported = stdout
-            .split(|byte| *byte == b'\n')
-            .filter(|line| *line == b"CAAC_TEST_FAILED")
-            .count();
-        if !matches!((exit_status, reported), (0, 0) | (1, 1)) {
-            return Err("Negative control needs a completed test call. Check collection, setup, and skipped tests.".into());
+    let observation = match read_observation(binding, stdout) {
+        Err(_) if matches!(runner, Runner::Command { .. }) && exit != 0 => None,
+        other => other?,
+    };
+    let differs = match &observation {
+        Some(value) => !json_values_match(&value.expected, &value.actual)?,
+        None => false,
+    };
+    if let Runner::Command { program, args } = runner {
+        let summary = python_runner::PythonRunner::recognize(program, args)
+            .and_then(|runner| runner.summary(stdout, stderr));
+        match trial {
+            Trial::Baseline => {
+                if exit == 0 && summary.is_some_and(|summary| !summary.passed) {
+                    return Err("The baseline summary must show at least one passed test. Check the test selection and runner output.".into());
+                }
+            }
+            Trial::NegativeControl => negative_control::check_command(
+                binding.require_test_failure,
+                summary,
+                exit,
+                stdout,
+                differs,
+            )?,
         }
     }
+    Ok((
+        if differs { ResultKind::Failed } else { result },
+        observation,
+    ))
+}
+
+fn read_observation(binding: &Binding, stdout: &[u8]) -> Result<Option<Observation>, String> {
     let Some(expected) = expected_observation(binding)? else {
-        return Ok((result, None));
+        return Ok(None);
     };
     let mut observations = stdout
         .split(|byte| *byte == b'\n')
         .filter_map(|line| line.strip_prefix(OBSERVATION_PREFIX));
-    let actual: Result<Box<RawValue>, String> = match (observations.next(), observations.next()) {
+    let actual = match (observations.next(), observations.next()) {
         (Some(line), None) => serde_json::from_slice(line)
-            .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}")),
-        _ => Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
+            .map_err(|error| format!("Invalid CAAC_OBSERVATION JSON: {error}"))?,
+        _ => return Err("Expected exactly one CAAC_OBSERVATION line. See test.stdout.".into()),
     };
-    let actual = match actual {
-        Ok(value) => value,
-        Err(_) if matches!(runner, Runner::Command { .. }) && result == ResultKind::Failed => {
-            return Ok((result, None));
-        }
-        Err(error) => return Err(error),
-    };
-    let result = if json_values_match(&expected, &actual)? {
-        result
-    } else {
-        ResultKind::Failed
-    };
-    Ok((result, Some(Observation { expected, actual })))
+    Ok(Some(Observation { expected, actual }))
 }
 
 fn test_binary(
@@ -899,8 +929,14 @@ fn run_test(
         stderr_sha256: digest(&test.stderr),
         exit_status: test.status.code(),
     });
-    let (result, observation) =
-        assess_run(binding, &runner, trial, test.status.code(), &test.stdout)?;
+    let (result, observation) = assess_run(
+        binding,
+        &runner,
+        trial,
+        test.status.code(),
+        &test.stdout,
+        &test.stderr,
+    )?;
     receipt.observation = observation;
     Ok(result)
 }
@@ -980,7 +1016,15 @@ fn verify_test_logs(
     }
     let stdout = read_regular(&out.join("test.stdout"), FILE_LIMIT)?;
     let stderr = read_regular(&out.join("test.stderr"), FILE_LIMIT)?;
-    let (result, observation) = assess_run(binding, &runner, trial, record.exit_status, &stdout)?;
+    let (result, observation) = assess_run(
+        binding,
+        &runner,
+        trial,
+        record.exit_status,
+        &stdout,
+        &stderr,
+    )
+    .map_err(|error| format!("{error} Run the evidence again."))?;
     let observation_matches = match (observation.as_ref(), recorded_observation) {
         (Some(computed), Some(recorded)) => computed.matches(recorded)?,
         (None, None) => true,
@@ -1402,7 +1446,7 @@ fn run_evidence(
     let (binding, _) = read_binding(&workspace.source().join(binding_file))?;
     let zero_trust = workspace.git_environment.is_some();
     let mut receipt = prepare_receipt(binding, binding_path, revisions, zero_trust)?;
-    if zero_trust && !receipt.binding.detects_empty_selection() {
+    if zero_trust && !receipt.binding.permits_isolated_run() {
         let mut report = Report::not_run("The test did not run.");
         report.unproven_selection();
         return Ok(report);
@@ -1466,7 +1510,7 @@ fn reverify_evidence(
     }
 
     let binding = matching_binding(&receipt, &workspace.source())?.ok_or(BINDING_MISMATCH)?;
-    if !binding.detects_empty_selection() {
+    if !binding.permits_isolated_run() {
         historical.unproven_selection();
         return Ok(historical);
     }
@@ -1512,9 +1556,9 @@ fn reverify_evidence(
             );
         } else {
             match replayed_control {
-                Err(_) => checked.block(
+                Err(error) => checked.block(
                     "reverify-failed",
-                    "The negative control did not complete the bound test in the isolated replay.",
+                    format!("Isolated replay failed. {error}"),
                 ),
                 Ok(Some(record)) if record.status == negative_control::Status::FalseGreenTest => {
                     checked.negative_control = Some(record);

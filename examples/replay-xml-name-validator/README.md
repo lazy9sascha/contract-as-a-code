@@ -77,7 +77,7 @@ mkdir -p "$WORK/$NAME-map"
 "$CAAC" map --contract CONTRACT.md --evidence-binding caac-evidence.json --evidence-run "$WORK/$NAME-run/run" --format html --output "$WORK/$NAME-map/map.html"
 ```
 
-The bound command selects one test, `"0:a" is recognized as an invalid name`. The baseline log reports `tests 1`, `pass 1`, `fail 0`.
+The bound command selects one test, `"0:a" is recognized as an invalid name`. The baseline log reports `tests 1`, `pass 1`, `fail 0`. Keep both Node reporters in the binding. The spec reporter prints the results. The second reporter prints one `CAAC_TEST_FAILED` line if a test fails with an assertion error. An import error alone cannot produce that marker.
 
 ## Route B: prove that the filter binds the case
 
@@ -125,7 +125,7 @@ The run after the removal exits 1 with `result: failed`, `verdict: blocked`, `co
 
 ## Route C: the same removal without a negative control
 
-A command binding without `negative_control`, `observation` or `require_test_failure` cannot show that its filter selected a test. `--zero-trust` blocks such a binding.
+A command binding without `negative_control`, `observation` or `require_test_failure: true` cannot show that its filter selected a test. `--zero-trust` blocks such a binding.
 
 ```sh
 python3 - <<'PY'
@@ -165,7 +165,8 @@ python3 - <<'PY'
 import json
 from pathlib import Path
 binding = json.loads(Path("caac-evidence.json").read_text(encoding="utf-8"))
-binding["command"] = ["node", "--test", "test/test.js"]
+index = binding["command"].index("--test-name-pattern")
+del binding["command"][index:index + 2]
 Path("caac-evidence-all-tests.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
 PY
 git add caac-evidence-all-tests.json

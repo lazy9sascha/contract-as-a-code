@@ -7,8 +7,8 @@
     "cargo": ["test", "cargo_target", "test_file"],
     "command": ["program", "test_file"],
     "negative_control": {
-      "fields": ["status", "file", "observation.actual"],
-      "detected-regression": "The test caught the change in the copy.",
+      "fields": ["status", "file", "observation.actual", "test_failure_checked"],
+      "detected-regression": "The changed run met the binding rule. When test_failure_checked is false the map warns that any nonzero exit qualifies.",
       "false-green-test": "Both runs passed, so CAAC blocked the case."
     },
     "sharing": "The map omits command arguments. Review paths, inputs, and observed values before sharing.",
@@ -37,7 +37,7 @@
     "overwrite": false
   },
   "unprotected_command_receipt": {
-    "applies_to": "a command receipt whose binding has no negative_control, observation, or require_test_failure: true",
+    "applies_to": "a command receipt without an observation, require_test_failure: true or a checked negative control. A control with require_test_failure: false alone cannot satisfy the gate.",
     "evidence_pair": "current-pass",
     "gate_pair": "blocked with unproven-selection",
     "clause_with_both_pairs": "blocked"
