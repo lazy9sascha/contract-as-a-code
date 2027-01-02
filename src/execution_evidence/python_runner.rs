@@ -124,20 +124,39 @@ fn pytest_summary(output: &str) -> Option<Summary> {
     })
 }
 
+fn pytest_output_title(line: &str) -> Option<&str> {
+    let line = line.trim_end();
+    if !(line.starts_with('=') && line.ends_with('=')) {
+        return None;
+    }
+    Some(line.trim_matches('=').trim())
+}
+
 fn pytest_test_failed(output: &str) -> bool {
-    let lines = output.lines().collect::<Vec<_>>();
-    let Some(failures) = lines.iter().rposition(|line| {
-        line.starts_with('=') && line.ends_with('=') && line.trim_matches('=').trim() == "FAILURES"
-    }) else {
-        return false;
-    };
-    let Some(end) = lines[failures + 1..]
+    let lines = output.trim_end().lines().collect::<Vec<_>>();
+    let Some(failures) = lines
         .iter()
-        .position(|line| line.starts_with('=') && line.ends_with('='))
-        .map(|end| failures + 1 + end)
+        .position(|line| pytest_output_title(line) == Some("FAILURES"))
     else {
         return false;
     };
+    let mut end = lines.len() - 1;
+    if let Some(summary) = lines
+        .iter()
+        .rposition(|line| pytest_output_title(line) == Some("short test summary info"))
+        .filter(|summary| *summary > failures)
+    {
+        end = end.min(summary);
+    }
+    if let Some(xfailures) = lines[failures + 1..]
+        .iter()
+        .position(|line| pytest_output_title(line) == Some("XFAILURES"))
+    {
+        end = end.min(failures + 1 + xfailures);
+    }
+    if end <= failures {
+        return false;
+    }
     let section = &lines[failures + 1..end];
     let mut start = 0;
     while start < section.len() {
@@ -232,7 +251,10 @@ fn pytest_frame_divider(line: &str) -> bool {
 }
 
 fn native_frame_name(line: &str) -> Option<&str> {
-    let (_, name) = line.strip_prefix("  File \"")?.rsplit_once(", in ")?;
+    let frame = line
+        .strip_prefix("  |   File \"")
+        .or_else(|| line.strip_prefix("  File \""))?;
+    let (_, name) = frame.rsplit_once(", in ")?;
     Some(name)
 }
 
@@ -250,12 +272,13 @@ fn pytest_short_frame_name(line: &str) -> Option<&str> {
 
 fn pytest_long_frame_name(line: &str) -> Option<&str> {
     let source = line
-        .strip_prefix("    ")
-        .or_else(|| line.strip_prefix(">   "))?;
+        .strip_prefix('>')
+        .unwrap_or(line)
+        .trim_start_matches(' ');
     let rest = source
         .strip_prefix("def ")
         .or_else(|| source.strip_prefix("async def "))?;
-    let end = rest.find('(')?;
+    let end = rest.find(['(', '[', ' '])?;
     if end == 0 {
         return None;
     }
