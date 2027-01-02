@@ -1,0 +1,95 @@
+namespace caac
+
+/// A file of a workspace. `relative` is its name from the workspace root, and `owner` is the
+/// directory of its package from there, with `/` at the end. The root is "".
+priv struct Listed { relative: str, path: str, owner: str }
+
+/// A file that CAAC refuses, if it reads the package `owner`.
+priv struct Problem { owner: str, message: str }
+
+priv struct Listing { listed: Vec<Listed>, packages: Set<str>, problems: Vec<Problem> }
+
+priv fn list_workspace(root: str) -> Listing needs { std.sys.Fs } fails { Refused } {
+    let listing = Listing { listed: Vec.new(), packages: Set.new(), problems: Vec.new() }
+    list_directory(root, "", "", mut listing)?
+    listing
+}
+
+priv fn list_directory(
+    directory: str,
+    prefix: str,
+    outer: str,
+    mut listing: Listing,
+) needs { std.sys.Fs } fails { Refused } {
+    let entries = entry_names(directory)?
+    let owner = outer.clone()
+    for entry in entries.entries {
+        if entry.name == MANIFEST_FILE && entry.kind == .File {
+            owner = prefix.clone()
+            let _ = listing.packages.insert(prefix.clone())
+        }
+    }
+    check_special_names(directory) catch {
+        error => {
+            if prefix.is_empty() { fail error }
+            listing.problems.push(Problem { owner: owner.clone(), message: refusal_message(error) })
+        }
+    }
+    for name in entries.invalid {
+        let (found, shown) = unreadable_use(directory, name)?
+        match found {
+            .WrongSuffix => listing.problems.push(Problem { owner: owner.clone(), message: wrong_suffix(shown) }),
+            .Link => listing.problems.push(Problem {
+                owner: owner.clone(), message: "The workspace contains a symbolic link: $shown",
+            }),
+            .Source | .Directory => fail .Package { message: "Use a UTF-8 file name: $shown" },
+            .Skip => {}
+        }
+    }
+    for entry in entries.entries {
+        let path = std.path.join(directory, entry.name)
+        let relative = "$prefix${entry.name}"
+        match entry_use(entry.name, entry.kind, path, prefix.is_empty()) {
+            .WrongSuffix => listing.problems.push(Problem { owner: owner.clone(), message: wrong_suffix(path) }),
+            .Link => {
+                let message = "The workspace contains a symbolic link: $path"
+                if prefix.is_empty() && (entry.name == WORKSPACE_FILE || entry.name == LOCK_FILE) {
+                    fail .Package { message }
+                }
+                listing.problems.push(Problem { owner: owner.clone(), message })
+            }
+            .Skip => {}
+            .Directory => list_directory(path, "$relative/", owner, mut listing)?,
+            .Source => {
+                if listing.listed.len() >= SOURCE_COUNT_LIMIT {
+                    fail .Package { message: "The workspace is larger than the source limit" }
+                }
+                listing.listed.push(Listed { relative, path, owner: owner.clone() })
+            }
+        }
+    }
+}
+
+priv fn is_package_manifest(relative: str) -> bool {
+    let parts = relative.split("/")
+    std.text.eq_ignore_ascii_case(parts[parts.len() - 1], MANIFEST_FILE)
+}
+
+/// A file that CAAC reads for each package of the workspace.
+priv fn is_manifest(relative: str) -> bool {
+    relative == WORKSPACE_FILE || relative == LOCK_FILE || is_package_manifest(relative)
+}
+
+/// Reads one file of the workspace, and writes it below `copy` when it is given.
+priv fn take_listed(file: Listed, copy: Option<str>, mut sources: Sources)
+needs { std.sys.Fs }
+fails { Refused } {
+    let bytes = read_source_file(file.path, SOURCE_FILE_LIMIT)?
+    if !is_package_manifest(file.relative) {
+        if line_end_problem(bytes.view_of()) is .Some(problem) {
+            fail .Package { message: "${file.relative}: $problem" }
+        }
+    }
+    add_source(mut sources, file.relative, bytes.view_of(), "workspace")?
+    if copy is .Some(directory) { write_copy(std.path.join(directory, file.relative), bytes.view_of())? }
+}

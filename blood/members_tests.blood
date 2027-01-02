@@ -1,0 +1,18 @@
+namespace caac
+
+test "a package name is simple" {
+    for name in ["app", "ui.desktop", "a-b_c", "0"] { assert is_package_name(name) }
+    for name in ["", ".a", "-a", "a/b", "a b", "a\\u0062"] { assert !is_package_name(name) }
+}
+
+test "the directory of a package stays below the workspace root" {
+    assert package_prefix("app") == .Some("app/")
+    assert package_prefix("./a//b/") == .Some("a/b/")
+    assert package_prefix("") == .Some("")
+    for path in ["/a", "../a", "a/../b"] { assert package_prefix(path).is_none() }
+}
+
+test "the package field of a definition is the directory of its package" {
+    assert directory_of("") == "."
+    assert directory_of("pkg/app/") == "pkg/app"
+}

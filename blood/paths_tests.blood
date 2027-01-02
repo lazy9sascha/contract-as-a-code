@@ -1,8 +1,9 @@
 namespace caac
 
-priv fn path_refused(path: str, root: str) -> bool needs { std.sys.Fs } {
-    try { require_outside(path, root)?; false } catch {
-        Refused { .. } | std.sys.IoError { .. } => true,
+priv fn path_refused(path: str, root: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    try { let _ = caac.paths.require_outside(path, root)?; false } catch {
+        Refused.Path { .. } | std.sys.IoError { .. } => true,
+        _ => ?,
     }
 }
 
@@ -19,7 +20,7 @@ test "checkout selects the outermost git marker and resolves directory links" {
         assert directory == dir && root == "$base/project"
         assert checkout(base)?.1 == base
         let rejected = try { let _ = checkout("$base/project/.git")?; false } catch {
-            Refused { .. } => true, _ => ?,
+            Refused.Path { .. } => true, _ => ?,
         }
         assert rejected
     }
@@ -41,12 +42,12 @@ test "outside paths reject internal links including traversal before dot dot" {
         for path in [root.clone(), "$root/file", "$root/missing/file", "$root/sub/../file",
                      "$base/in/file", "$base/in/../file", "$root/out/file", "$root/out/../file",
                      "$base/ok", "$base/broken/file", "$base/cycle/file", "$base/..", "$base/"] {
-            assert path_refused(path, root)
+            assert path_refused(path, root)?
         }
-        require_outside("$root/../file", root)?
-        require_outside("$base/project2/new", root)?
-        require_outside("$base/ok/new", root)?
-        require_outside("$base/in/../../file", root)?
+        let _ = caac.paths.require_outside("$root/../file", root)?
+        let _ = caac.paths.require_outside("$base/project2/new", root)?
+        let _ = caac.paths.require_outside("$base/ok/new", root)?
+        let _ = caac.paths.require_outside("$base/in/../../file", root)?
     }
 }
 
@@ -55,10 +56,14 @@ test "publish never replaces an existing file or link" {
         let temp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move temp)
         let path = temp.join("contracts/file")?
-        write_new(path, "first")?
-        assert (try write_new(path, "second")).is_err()
+        let root = temp.join("checkout")?
+        std.sys.Fs.make_dir_all(root)?
+        let output = caac.paths.require_outside(path, root)?
+        let link = caac.paths.require_outside("$path-link", root)?
+        caac.paths.write_new(output, "first")?
+        assert (try caac.paths.write_new(output, "second")).is_err()
         std.sys.Fs.symlink(path, "$path-link")?
-        assert (try write_new("$path-link", "third")).is_err()
+        assert (try caac.paths.write_new(link, "third")).is_err()
         assert std.sys.Fs.read_text(path)? == "first"
     }
 }
@@ -66,9 +71,9 @@ test "publish never replaces an existing file or link" {
 test "relative destinations start in the working directory" {
     provide { std.sys.Host } {
         let cwd = std.path.resolve(".")?
-        assert path_refused("accepted.json", cwd)
-        assert path_refused("./missing/new.json", cwd)
-        assert path_refused("accepted.json", "/")
-        if cwd != "/" { require_outside("../accepted.json", cwd)? }
+        assert path_refused("accepted.json", cwd)?
+        assert path_refused("./missing/new.json", cwd)?
+        assert path_refused("accepted.json", "/")?
+        if cwd != "/" { let _ = caac.paths.require_outside("../accepted.json", cwd)? }
     }
 }

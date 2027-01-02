@@ -87,6 +87,19 @@ compare_refusal() {
     } >"$out.difference"
 }
 
+# The directory of a fixture that the Rust tests select.
+selected() {
+    case $1 in
+        workspace*) echo "$fixtures/$1/checkout/app" ;;
+        *) echo "$fixtures/$1/package" ;;
+    esac
+}
+names=
+for directory in "$fixtures"/*/package; do
+    name=${directory#"$fixtures"/}
+    names="$names ${name%/package}"
+done
+
 running=0
 total=0
 limit() {
@@ -101,13 +114,12 @@ limit() {
 mkdir "$scratch/result" "$scratch/accepted" || exit 2
 
 if [ "$part" != check ]; then
-    for directory in "$fixtures"/*/package examples/blood-contract/pages; do
-        name=${directory#"$fixtures"/}
-        name=${name%/package}
-        [ "$directory" = examples/blood-contract/pages ] && name=example-pages
-        compare_record "record-$name" "$directory" &
+    for name in $names; do
+        compare_record "record-$name" "$(selected "$name")" &
         limit
     done
+    compare_record record-example-pages examples/blood-contract/pages &
+    limit
     wait
     running=0
 
@@ -135,10 +147,18 @@ if [ "$part" != check ]; then
 fi
 
 if [ "$part" != record ]; then
-    for base in base view-base; do
-        cp -R "$fixtures/$base/package" "$scratch/accepted/$base" || exit 2
+    # A workspace is in this checkout, so that both programs find it above the package.
+    bases='base view-base workspace workspace-test-use workspace-before-move'
+    for base in $bases; do
+        case $base in
+            workspace*) directory=$(selected "$base") ;;
+            *)
+                directory=$scratch/accepted/$base
+                cp -R "$(selected "$base")" "$directory" || exit 2
+                ;;
+        esac
         record=$scratch/accepted/$base.json
-        "$rust" code record "$scratch/accepted/$base" --out "$record.pending" >/dev/null || exit 2
+        "$rust" code record "$directory" --out "$record.pending" >/dev/null || exit 2
         sha=$(sed -n 's/^  "contract_sha256": "\([0-9a-f]*\)",$/\1/p' "$record.pending")
         [ -n "$sha" ] || { echo "No contract SHA-256 for $base" >&2; exit 2; }
         sed -e 's/^    "status": "pending",$/    "status": "accepted",/' \
@@ -146,12 +166,14 @@ if [ "$part" != record ]; then
             -e "s/^    \"contract_sha256\": \"\"\$/    \"contract_sha256\": \"$sha\"/" \
             "$record.pending" >"$record" || exit 2
     done
-    for directory in "$fixtures"/*/package; do
-        name=${directory#"$fixtures"/}
-        name=${name%/package}
-        case $name in base | view-base) continue ;; esac
-        for base in base view-base; do
-            compare_check "check-$name-against-$base" "$directory" "$scratch/accepted/$base.json" &
+    for name in $names; do
+        case $name in
+            base | view-base) continue ;;
+            workspace*) against=$bases ;;
+            *) against='base view-base' ;;
+        esac
+        for base in $against; do
+            compare_check "check-$name-against-$base" "$(selected "$name")" "$scratch/accepted/$base.json" &
             limit
         done
     done
@@ -160,6 +182,13 @@ if [ "$part" != record ]; then
         out=$scratch/accepted/${owner%% *}.json
         sed "s/\"owner\": \"Package owner\"/\"owner\": \"${owner#* }\"/" "$scratch/accepted/base.json" >"$out" || exit 2
         compare_check "check-owner-${owner%% *}" "$scratch/accepted/base" "$out" &
+        limit
+    done
+    # Each text is a status. Only `accepted` accepts the contract.
+    for status in rejected Accepted ''; do
+        out=$scratch/accepted/status-$status.json
+        sed "s/\"status\": \"accepted\"/\"status\": \"$status\"/" "$scratch/accepted/base.json" >"$out" || exit 2
+        compare_check "check-status-${status:-empty}" "$scratch/accepted/base" "$out" &
         limit
     done
     wait

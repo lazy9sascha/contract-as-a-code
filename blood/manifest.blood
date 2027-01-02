@@ -1,0 +1,152 @@
+namespace caac
+
+@derive(std.Eq)
+priv enum Token { Word(str), Mark(u32), Text(str) }
+
+priv fn unreadable_manifest() -> Refused {
+    .Package { message: "CAAC cannot read the text of package.blood or package.lock" }
+}
+
+/// The text before the quote that closes a string that starts before `from`.
+priv fn quoted(text: str, from: u64) -> str fails { Refused } {
+    let escaped = false
+    for at in from..text.len() {
+        let byte = text.byte(at)
+        if byte == '"' && !escaped { return text[from..at].clone() }
+        escaped = byte == '\\' && !escaped
+    }
+    fail unreadable_manifest()
+}
+
+priv fn starts_at(text: str, at: u64, part: str) -> bool {
+    text.len() - at >= part.len() && matches_at(text, at, part)
+}
+
+/// The words, punctuation marks and strings of a manifest or a lock file, without its comments.
+priv fn tokens(text: str) -> Vec<Token> fails { Refused } {
+    let found: Vec<Token> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        if starts_at(text, at, "//") {
+            while at < text.len() && text.byte(at) != '\n' && text.byte(at) != '\r' { at += 1 }
+            continue
+        }
+        if starts_at(text, at, "/*") || byte == '\'' { fail unreadable_manifest() }
+        if byte == '"' {
+            let value = quoted(text, at + 1)?
+            at += value.len() + 2
+            found.push(.Text(value))
+            continue
+        }
+        if byte == 'r' {
+            let open = at + 1
+            while open < text.len() && text.byte(open) == '#' { open += 1 }
+            if open < text.len() && text.byte(open) == '"' {
+                let end = "\""
+                for _ in at + 1..open { end.push("#") }
+                let from = open + 1
+                let close = text.find_from(end, from) catch { std.NotFound {} => fail unreadable_manifest() }
+                found.push(.Text(text[from..close].clone()))
+                at = close + end.len()
+                continue
+            }
+        }
+        if is_name_byte(byte) {
+            if starts_at(text, at, "r#") && at + 2 < text.len() && is_name_byte(text.byte(at + 2)) { at += 2 }
+            let end = at
+            while end < text.len() && is_name_byte(text.byte(end)) { end += 1 }
+            found.push(.Word(text[at..end].clone()))
+            at = end
+            continue
+        }
+        let next = std.text.decode_char(text, at)
+        let code: u32 = next.c
+        if !(std.text.is_ascii_space(byte) && byte != 11) && code != 0xFEFF { found.push(.Mark(code)) }
+        at += next.len
+    }
+    found
+}
+
+priv fn count_word(found: [Token], word: str) -> u64 {
+    let count: u64 = 0
+    for token in found {
+        if token is .Word(name) && name == word { count += 1 }
+    }
+    count
+}
+
+/// Why Blood can read a dependency of this text from a path on this computer.
+priv fn local_dependency(text: str) -> Option<str> fails { Refused } {
+    let found = tokens(text)?
+    if count_word(found, "Path") > 0 {
+        .Some("The package has a local path dependency")
+    } else if count_word(found, "Workspace") > 0 || count_word(found, "Dep") > count_word(found, "source") {
+        .Some("The package has a workspace dependency or a dependency without a source")
+    } else {
+        .None
+    }
+}
+
+priv fn is_remote_url(found: [Token], after: u64) -> bool {
+    if after + 1 >= found.len() || found[after] != .Mark(':') { return false }
+    match found[after + 1] {
+        .Text(url) => url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@"),
+        _ => false,
+    }
+}
+
+priv fn check_remote_urls(text: str) fails { Refused } {
+    let found = tokens(text)?
+    for index in 0..found.len() {
+        if found[index] is .Word(word) && word == "url" && !is_remote_url(found, index + 1) {
+            fail .Package { message: "The package has a dependency without a remote URL" }
+        }
+    }
+}
+
+/// Refuses the dependencies of a package that CAAC reads alone.
+priv fn check_dependencies(manifest: str, lock: Option<str>) fails { Refused } {
+    let texts: Vec<str> = [manifest.clone()]
+    if lock is .Some(text) { texts.push(text.clone()) }
+    let has_dependency = false
+    for text in texts {
+        if local_dependency(text)? is .Some(refusal) { fail .Package { message: refusal.clone() } }
+        check_remote_urls(text)?
+        if count_word(tokens(text)?, "Dep") > 0 { has_dependency = true }
+    }
+    if has_dependency && lock.is_none() {
+        fail .Package { message: "The package has dependencies. Run blood pkg lock to create $LOCK_FILE" }
+    }
+}
+
+priv fn has_test_mark(manifest: str) -> bool fails { Refused } {
+    count_word(tokens(manifest)?, "Test") > 0
+}
+
+/// The field `name` of `Package { .. }`.
+priv fn package_name(manifest: str) -> Option<str> fails { Refused } {
+    let found = tokens(manifest)?
+    let depth: u64 = 0
+    for index in 0..found.len() {
+        match found[index] {
+            .Mark(mark) => {
+                if mark == '{' || mark == '[' || mark == '(' {
+                    depth += 1
+                } else if (mark == '}' || mark == ']' || mark == ')') && depth > 0 {
+                    depth -= 1
+                }
+            }
+            .Word(word) => {
+                if word == "name" && depth == 1 {
+                    if index + 2 < found.len() && found[index + 1] == .Mark(':') {
+                        if found[index + 2] is .Text(name) { return .Some(name.clone()) }
+                    }
+                    return .None
+                }
+            }
+            .Text(_) => {}
+        }
+    }
+    .None
+}

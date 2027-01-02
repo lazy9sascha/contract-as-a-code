@@ -1,0 +1,73 @@
+namespace caac
+
+priv const FORMAT: str = "caac-code-contract-v1"
+
+@derive(Copy, std.Eq, std.Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Lock { Signature, Definition }
+
+@derive(std.Json, std.Eq)
+@std.Json(deny_unknown_fields)
+pub struct LockedFile { pub name: str, pub sha256: str, pub text: str }
+
+@derive(std.Json, std.Eq)
+@std.Json(deny_unknown_fields)
+pub struct Definition {
+    pub name: str,
+    @std.Json(omit_empty) pub package: Option<str>,
+    pub kind: str, pub lock: Lock, pub signature: str,
+    pub attributes: Option<str>, pub hash: Option<str>, pub text: Option<str>, pub used_by: Option<str>,
+}
+
+@derive(std.Json, std.Eq)
+@std.Json(deny_unknown_fields)
+pub struct Contract { pub language: str, pub tool: str, pub files: Vec<LockedFile>, pub definitions: Vec<Definition> }
+
+@derive(std.Json, std.Eq)
+@std.Json(deny_unknown_fields)
+pub struct Acceptance { pub status: str, pub owner: str, pub contract_sha256: str }
+
+@derive(std.Json, std.Eq)
+@std.Json(deny_unknown_fields)
+pub struct Record { pub format: str, pub contract_sha256: str, pub acceptance: Acceptance, pub contract: Contract }
+
+@derive(std.Json)
+priv struct Change { code: str, name: str, old: Option<str>, new: Option<str>, reason: str }
+
+@derive(std.Json)
+priv struct Recorded {
+    status: str, experimental: bool, contract_sha256: str, definitions: u64,
+    public_functions_without_contract: Vec<str>, limits: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct Report {
+    status: str, experimental: bool, accepted_contract_sha256: str, changes: Vec<Change>,
+    public_functions_without_contract: Vec<str>, limits: Vec<str>,
+}
+
+priv fn decode_record(source: str) -> Record fails { std.json.Bad, Refused } {
+    if holds_lone_surrogate(source) {
+        fail .Record { message: "Invalid code contract file: lone surrogate escape" }
+    }
+    let record = std.json.decode<Record>(source)?
+    if record.format != FORMAT { fail .Record { message: "Use the code contract format $FORMAT" } }
+    record
+}
+
+namespace caac.checked
+
+/// Bind the computed digest and Unicode owner check to the record before evaluating total predicates.
+pub struct Record {
+    priv source: caac.Record,
+    priv actual: caac.Digest,
+    priv has_owner: bool,
+}
+
+pub fn prepare(move source: caac.Record) -> Record {
+    let actual = caac.contract_sha256(source.contract)
+    let has_owner = for c in source.acceptance.owner.chars() {
+        if !std.text.is_whitespace(c) { break true }
+    } else { false }
+    Record { source, actual, has_owner }
+}

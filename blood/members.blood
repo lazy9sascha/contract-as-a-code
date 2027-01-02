@@ -1,0 +1,95 @@
+namespace caac
+
+@derive(std.Json)
+priv struct BloodInfo {
+    ok: bool,
+    name: str,
+    source: BloodInfoSource,
+    @std.Json(omit_empty) deps: Vec<str>,
+    @std.Json(omit_empty) test_deps: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct BloodInfoSource { kind: str, path: Option<str> }
+
+/// A dependency that is a package of the workspace.
+priv struct Member { prefix: str, deps: Vec<str>, test_deps: Vec<str> }
+
+priv fn is_package_name(name: str) -> bool {
+    if name.is_empty() || !is_name_byte(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        if !is_name_byte(byte) && byte != '-' && byte != '.' { return false }
+    }
+    true
+}
+
+/// The directory of a package as a name prefix, if the path stays below the workspace root.
+priv fn package_prefix(path: str) -> Option<str> {
+    if path.starts_with("/") { return .None }
+    let prefix = ""
+    for part in path.split("/") {
+        if part == ".." { return .None }
+        if part != "" && part != "." {
+            prefix.push(part)
+            prefix.push("/")
+        }
+    }
+    .Some(prefix)
+}
+
+priv fn prefixes(found: Map<str, Option<Member>>, names: Vec<str>) -> Vec<str> {
+    let listed: Vec<str> = []
+    for name in names {
+        if found.get_view(name) is .Some(entry) {
+            if entry is .Some(member) { listed.push(member.prefix.clone()) }
+        }
+    }
+    listed
+}
+
+/// Asks Blood for the package `start` and for each package of the workspace that it uses.
+priv fn read_members(tool: BloodTool, start: str, directory: str, packages: Set<str>) -> Members
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let found: Map<str, Option<Member>> = Map.new()
+    let queue: std.VecDeque<str> = std.VecDeque.new()
+    queue.push_back(start.clone())
+    while queue.pop_front() is .Some(name) {
+        if found.contains(name) { continue }
+        if !is_package_name(name) { fail .Package { message: "Use a simple package name: $name" } }
+        let info: BloodInfo = blood_json<BloodInfo>(tool, ["pkg", "info", name.clone()])?
+        if !info.ok || info.name != name { fail .Tool { message: "blood pkg info did not describe $name" } }
+        let member: Option<Member> = .None
+        if info.source.kind == "workspace" {
+            let prefix: Option<str> = match info.source.path {
+                .Some(path) => package_prefix(path),
+                .None => .None,
+            }
+            let outside = "Blood gave a path for $name that is not a package of the workspace"
+            let .Some(listed) = prefix else { fail .Package { message: outside } }
+            if !packages.contains(listed) { fail .Package { message: outside } }
+            for used in info.deps { queue.push_back(used.clone()) }
+            for used in info.test_deps { queue.push_back(used.clone()) }
+            member = .Some(Member { prefix: listed.clone(), deps: info.deps, test_deps: info.test_deps })
+        }
+        if name == start {
+            let selected = match member {
+                .Some(at) => at.prefix == directory,
+                .None => false,
+            }
+            if !selected { fail .Package { message: "blood pkg info $name does not give the selected directory" } }
+        }
+        found.insert(name, move member)
+    }
+    let members = Members { deps: Map.new(), test_deps: Map.new() }
+    for name in sorted_names(found) {
+        if found.get_view(name) is .Some(entry) {
+            if entry is .Some(member) {
+                members.deps.insert(member.prefix.clone(), prefixes(found, member.deps))
+                members.test_deps.insert(member.prefix.clone(), prefixes(found, member.test_deps))
+            }
+        }
+    }
+    members
+}

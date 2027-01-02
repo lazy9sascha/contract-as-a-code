@@ -1,0 +1,248 @@
+namespace caac
+
+priv const MANIFEST_FILE: str = "package.blood"
+priv const LOCK_FILE: str = "package.lock"
+priv const WORKSPACE_FILE: str = "workspace.blood"
+priv const SOURCE_FILE_LIMIT: u64 = 8388608
+priv const SOURCE_TOTAL_LIMIT: u64 = 134217728
+priv const SOURCE_COUNT_LIMIT: u64 = 20000
+
+/// The SHA-256 of each file that CAAC read, by its name from the start directory.
+priv struct Sources { priv digests: Map<str, str>, priv bytes: u64 }
+
+/// What CAAC does with a directory entry.
+@derive(Copy)
+priv enum EntryUse { WrongSuffix, Link, Skip, Directory, Source }
+
+priv fn is_within(path: str, parent: str) -> bool {
+    path == parent || std.path.is_under_in(.Posix, path, parent)
+}
+
+priv fn absolute_path(path: str, current: str) -> str {
+    let joined = std.path.join(current, path)
+    let result = ""
+    for part in joined.split("/") {
+        if part != "" && part != "." {
+            result.push("/")
+            result.push(part)
+        }
+    }
+    if result.is_empty() { "/" } else { result }
+}
+
+priv fn blood_extension(name: str) -> Option<str> {
+    match std.path.extension_view_in(.Posix, name) {
+        .Some(extension) => {
+            if std.text.eq_ignore_ascii_case(extension, "blood") { .Some(extension.to_owned()) } else { .None }
+        }
+        .None => .None,
+    }
+}
+
+pub fn sorted_names<V>(map: Map<str, V>) -> Vec<str> {
+    let sorted = map.keys_view().to_vec()
+    sorted.sort()
+    sorted
+}
+
+priv fn holds_control_byte(bytes: [u8], control: u8) -> bool {
+    for byte in bytes {
+        if byte == control { return true }
+    }
+    false
+}
+
+/// Blood does not read a lone carriage return or a vertical tab as CAAC reads it.
+priv fn line_end_problem(bytes: [u8]) -> Option<str> {
+    for index in 0..bytes.len() {
+        if bytes[index] == '\r' && (index + 1 == bytes.len() || bytes[index + 1] != '\n') {
+            return .Some("The file has a carriage return without a line feed")
+        }
+    }
+    if holds_control_byte(bytes, 11) { .Some("The file has a vertical tab") } else { .None }
+}
+
+priv fn bytes_sha256(bytes: [u8]) -> str {
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+priv fn locked_file(name: str, bytes: [u8]) -> LockedFile fails { Refused } {
+    let text = std.text.from_utf8_slice(bytes) catch {
+        _ => fail .Package { message: "$name must use UTF-8" }
+    }
+    LockedFile { name: name.clone(), sha256: bytes_sha256(bytes), text }
+}
+
+priv fn entry_names(directory: str) -> std.os.DirListing needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.list_lossless(directory) catch {
+        e => fail .Package { message: "$e" }
+    }
+}
+
+/// Whether the directory has an entry at this path. It does not follow a link.
+priv fn has_entry(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.lstat(path)).is_ok()
+}
+
+priv fn leads_to_a_directory(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    let found = std.sys.Fs.stat_follow_os(path) catch { std.sys.IoError { .. } => return false }
+    found.kind == .Dir
+}
+
+priv fn leads_to_a_file(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+    let found = std.sys.Fs.stat_follow_os(path) catch { std.sys.IoError { .. } => return false }
+    found.kind == .File
+}
+
+priv fn resolved_path(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.resolve(path) catch {
+        e => fail .Path { message: "$e" }
+    }
+}
+
+priv fn check_special_names(directory: str) needs { std.sys.Fs } fails { Refused } {
+    let listing = entry_names(directory)?
+    for expected in [MANIFEST_FILE, LOCK_FILE, WORKSPACE_FILE] {
+        let has_alias = false
+        let has_exact = false
+        for entry in listing.entries {
+            if entry.name == expected {
+                has_exact = true
+            } else if std.text.eq_ignore_ascii_case(entry.name, expected) {
+                has_alias = true
+            }
+        }
+        if has_alias || (!has_exact && has_entry(std.path.join(directory, expected))) {
+            fail .Package { message: "The package has a file name that is almost $expected. Use the exact name" }
+        }
+    }
+}
+
+priv fn metadata_is_the_same(left: std.sys.Stat, right: std.sys.Stat) -> bool {
+    left.len == right.len && left.modified == right.modified && left.changed == right.changed
+        && left.dev == right.dev && left.inode == right.inode && left.inode_hi == right.inode_hi
+        && left.mode == right.mode
+}
+
+priv fn read_source_file(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    let bytes = std.bytes.Bytes.new()
+    try {
+        if std.sys.Fs.stat(path)?.kind != .File {
+            fail .Package { message: "$path: Not a regular file: $path" }
+        }
+        let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let before = std.sys.Fs.stat_fd(fd)?
+        if before.kind != .File {
+            fail .Package { message: "$path: Not a regular file: $path" }
+        }
+        if before.len > limit {
+            fail .Package { message: "$path: File exceeds $limit byte intake limit: $path" }
+        }
+        let _ = std.sys.Fs.read_at(fd, 0, before.len + 1, mut bytes)?
+        let after = std.sys.Fs.stat_fd(fd)?
+        let named = std.sys.Fs.stat(path)?
+        if bytes.len() > limit || !metadata_is_the_same(before, after) || !metadata_is_the_same(after, named)
+            || named.kind != .File || bytes.len() != after.len
+        {
+            fail .Package { message: "$path: Source changed during capture: $path" }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail .Package { message: "$path: ${std.sys.IoKind.message(kind)}" },
+        _ => ?,
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// Writes a file of the private copy and the directories above it.
+priv fn write_copy(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Refused } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+        let fd: std.os.Fd = std.sys.Fs.open(path, .Truncate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, bytes)?
+    } catch {
+        e => fail .Package { message: "$e" }
+    }
+}
+
+/// Adds a file to the sources. `whole` names what the limit applies to.
+priv fn add_source(mut sources: Sources, relative: str, bytes: [u8], whole: str) fails { Refused } {
+    sources.bytes += bytes.len()
+    sources.digests.insert(relative.clone(), bytes_sha256(bytes))
+    if sources.bytes > SOURCE_TOTAL_LIMIT || sources.digests.len() > SOURCE_COUNT_LIMIT {
+        fail .Package { message: "The $whole is larger than the source limit" }
+    }
+}
+
+priv fn entry_use(name: str, kind: std.sys.FileKind, path: str, at_top: bool) -> EntryUse needs { std.sys.Fs } {
+    let is_directory = kind == .Dir
+    let extension: Option<str> = if is_directory { .None } else { blood_extension(name) }
+    if extension is .Some(text) {
+        if text != "blood" { return .WrongSuffix }
+    }
+    let is_source = extension.is_some() || (at_top && name == LOCK_FILE)
+    if kind == .Symlink {
+        return if is_source || leads_to_a_directory(std.path.OsPath.from_str(path)) { .Link } else { .Skip }
+    }
+    if name == ".git" || !(is_directory || is_source) { return .Skip }
+    if is_directory { .Directory } else { .Source }
+}
+
+/// What CAAC does with an entry whose name is not UTF-8. `Source` means that CAAC must read it.
+priv fn unreadable_use(directory: str, name: Vec<u8>) -> (EntryUse, str) needs { std.sys.Fs } fails { Refused } {
+    let path = std.path.OsPath.from_str(directory).join(name.view_of())
+    let found_entry = std.sys.Fs.stat_os(path) catch { e => fail .Package { message: "$e" } }
+    let kind = found_entry.kind
+    let lossy = std.text.from_utf8_lossy(name.view_of())
+    let shown = std.path.join(directory, lossy)
+    let found: Option<str> = if kind == .Dir { .None } else { blood_extension(lossy) }
+    if found is .Some(text) {
+        if text != "blood" { return (.WrongSuffix, shown) }
+    }
+    if kind == .Symlink {
+        let used = found.is_some() || leads_to_a_directory(path)
+        return (if used { .Link } else { .Skip }, shown)
+    }
+    let used = kind == .Dir || found.is_some()
+    (if used { .Source } else { .Skip }, shown)
+}
+
+priv fn wrong_suffix(path: str) -> str { "Use the exact suffix .blood: $path" }
+
+/// Reads the sources of one package below `source`, and writes them below `copy` when it is given.
+priv fn read_sources(
+    source: str,
+    copy: Option<str>,
+    prefix: str,
+    mut sources: Sources,
+) needs { std.sys.Fs } fails { Refused } {
+    let listing = entry_names(source)?
+    for name in listing.invalid {
+        let (found, shown) = unreadable_use(source, name)?
+        match found {
+            .WrongSuffix => fail .Package { message: wrong_suffix(shown) },
+            .Link => fail .Package { message: "The package contains a symbolic link: $shown" },
+            .Source | .Directory => fail .Package { message: "Use a UTF-8 file name: $shown" },
+            .Skip => {}
+        }
+    }
+    for entry in listing.entries {
+        let path = std.path.join(source, entry.name)
+        let relative = "$prefix${entry.name}"
+        match entry_use(entry.name, entry.kind, path, prefix.is_empty()) {
+            .WrongSuffix => fail .Package { message: wrong_suffix(path) },
+            .Link => fail .Package { message: "The package contains a symbolic link: $path" },
+            .Skip => {}
+            .Directory => read_sources(path, copy, "$relative/", mut sources)?,
+            .Source => {
+                let bytes = read_source_file(path, SOURCE_FILE_LIMIT)?
+                if line_end_problem(bytes.view_of()) is .Some(problem) {
+                    fail .Package { message: "$relative: $problem" }
+                }
+                add_source(mut sources, relative, bytes.view_of(), "package")?
+                if copy is .Some(directory) { write_copy(std.path.join(directory, relative), bytes.view_of())? }
+            }
+        }
+    }
+}

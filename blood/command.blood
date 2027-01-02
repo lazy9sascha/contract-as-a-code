@@ -1,0 +1,285 @@
+namespace caac
+
+@derive(Copy, std.Json)
+priv struct BloodChecked { ok: bool }
+
+priv struct BloodTool { priv program: str, priv base: str, priv deadline: u64 }
+
+priv const OUTPUT_LIMIT: u64 = 67108864
+priv const TIME_LIMIT_NS: u64 = 300000000000
+priv const EXCERPT_CHARACTERS: u64 = 1200
+
+priv fn is_hex_id(id: str) -> bool {
+    for i in 0..id.len() {
+        if !std.text.is_ascii_hexdigit(id.byte(i)) { return false }
+    }
+    !id.is_empty()
+}
+
+priv fn is_release_number(number: str) -> bool {
+    let parts = number.split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            if !std.text.is_ascii_digit(part.byte(i)) { return false }
+        }
+    }
+    true
+}
+
+/// The build of the compiler differs between platforms, so the contract keeps only the release.
+priv fn release(version: str) -> Option<str> {
+    if !version.starts_with("blood ") || !version.ends_with(")") { return .None }
+    let body = version[6..version.len() - 1].clone()
+    let open = body.find(" (#") catch { std.NotFound {} => return .None }
+    let number = body[0..open].clone()
+    let builds = body[open + 3..body.len()].clone()
+    let mark = ", store vintage #"
+    let comma = builds.find(mark) catch { std.NotFound {} => return .None }
+    let build = builds[0..comma].clone()
+    let vintage = builds[comma + mark.len()..builds.len()].clone()
+    if is_release_number(number) && is_hex_id(build) && is_hex_id(vintage) {
+        .Some("blood $number (store vintage #$vintage)")
+    } else {
+        .None
+    }
+}
+
+/// The start of a Blood message without control characters.
+priv fn excerpt(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
+    let shown = ""
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < text.len() && count < EXCERPT_CHARACTERS {
+        let next = std.text.decode_char(text, at)
+        let code: u32 = next.c
+        if code != 10 && (code < 32 || (code >= 127 && code <= 159)) {
+            shown.push(" ")
+        } else {
+            shown.push(text[at..at + next.len])
+        }
+        at += next.len
+        count += 1
+    }
+    trim_like_rust(shown)
+}
+
+priv fn code_unit_escape(text: str, at: u64) -> Option<u64> {
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' { return .None }
+    let unit: u64 = 0
+    for i in at + 2..at + 6 {
+        let byte = text.byte(i)
+        if !std.text.is_ascii_hexdigit(byte) { return .None }
+        let digit = if std.text.is_ascii_digit(byte) { byte - '0' } else { std.text.ascii_lower(byte) - 'a' + 10 }
+        unit = unit * 16 + digit.to_u64()
+    }
+    .Some(unit)
+}
+
+/// serde_json refuses a surrogate escape that has no partner, and std.json reads it as U+FFFD.
+/// A backslash is valid JSON only in a string, so the scan does not find the strings.
+priv fn holds_lone_surrogate(json: str) -> bool {
+    let at: u64 = 0
+    while at < json.len() {
+        if json.byte(at) != '\\' {
+            at += 1
+            continue
+        }
+        let .Some(unit) = code_unit_escape(json, at) else {
+            at += 2
+            continue
+        }
+        if unit < 0xD800 || unit > 0xDFFF {
+            at += 6
+            continue
+        }
+        let .Some(low) = code_unit_escape(json, at + 6) else { return true }
+        if unit >= 0xDC00 || low < 0xDC00 || low > 0xDFFF { return true }
+        at += 12
+    }
+    false
+}
+
+priv fn split_path(path: [u8]) -> Vec<Vec<u8>> {
+    let entries: Vec<Vec<u8>> = []
+    let entry: Vec<u8> = []
+    for byte in path {
+        if byte == ':' {
+            entries.push(move entry)
+            entry = []
+        } else {
+            entry.push(byte)
+        }
+    }
+    entries.push(move entry)
+    entries
+}
+
+/// The `PATH` for Blood. `std.sys.Command` holds the environment as `str`, so an entry that is
+/// not UTF-8 is not in it.
+priv fn readable_path(path: [u8]) -> str {
+    let readable: Vec<str> = []
+    for entry in split_path(path) {
+        let text = std.text.from_utf8_slice(entry.view_of()) catch { std.Malformed { .. } => continue }
+        readable.push(text.clone())
+    }
+    std.text.join(readable, ":")
+}
+
+priv fn is_in_checkout(path: str, root: str) -> bool needs { std.sys.Fs } fails { Refused } {
+    inside(path, root) catch {
+        std.sys.IoError { path: failed, kind } => fail .Path { message: "$failed: ${std.sys.IoKind.message(kind)}" },
+        _ => ?,
+    }
+}
+
+priv fn find_program(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let path: Vec<u8> = match std.sys.Env.var_bytes("PATH") {
+        .Some(bytes) => std.bytes.Bytes.into_vec(move bytes),
+        .None => [],
+    }
+    let current = resolved_path(".")?
+    let program = ""
+    for entry in split_path(path.view_of()) {
+        let directory = std.text.from_utf8_slice(entry.view_of()) catch {
+            std.Malformed { .. } => {
+                if leads_to_a_file(std.path.OsPath.from_bytes(entry.view_of()).join_str("blood")) {
+                    fail .Path { message: "Cannot run a blood command from a PATH entry that is not UTF-8" }
+                }
+                continue
+            }
+        }
+        let candidate = std.path.join(directory, "blood")
+        if leads_to_a_file(std.path.OsPath.from_str(candidate)) {
+            program = absolute_path(candidate, current)
+            break
+        }
+    }
+    if program.is_empty() { fail .Tool { message: "Install Blood and add it to PATH" } }
+    let resolved = resolved_path(program)?
+    let key = std.path.join(resolved_path(std.path.parent(program) ?? "/")?, "blood")
+    if is_in_checkout(key, root)? || is_in_checkout(resolved, root)? {
+        fail .Path { message: "Use a blood command from outside the checkout: $program" }
+    }
+    program
+}
+
+priv fn create_private_directory() -> str needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let parent = std.sys.temp_dir()
+    for attempt in 0..100 {
+        let seed = std.sys.Fs.temp_seed("caac-code-")
+        let path = std.path.join(parent, "caac-code-${seed.0}-${seed.1}-$attempt")
+        try {
+            std.sys.Fs.create_dir_mode(path, 448)?
+            return path
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .Exists {
+                    fail .Path { message: "Cannot create a temporary directory in $parent" }
+                }
+            }
+        }
+    }
+    fail .Path { message: "Cannot create a temporary directory in $parent" }
+}
+
+/// Makes the directories of the private copy in `temporary`, which must be outside the checkout.
+priv fn private_tool(program: str, temporary: str, root: str) -> BloodTool
+needs { std.sys.Fs, std.sys.Clock }
+fails { Refused } {
+    let base = resolved_path(temporary)?
+    if is_in_checkout(base, root)? { fail .Path { message: "Set the temporary directory outside the checkout" } }
+    for name in ["source", "home", "temp"] {
+        std.sys.Fs.create_dir_mode(std.path.join(base, name), 448) catch { e => fail .Package { message: "$e" } }
+    }
+    BloodTool { program: program.clone(), base, deadline: std.sys.Clock.now() + TIME_LIMIT_NS }
+}
+
+priv fn run_blood(tool: BloodTool, arguments: [str]) -> std.sys.BytesOutput
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let now = std.sys.Clock.now()
+    if now >= tool.deadline { fail .Tool { message: "Blood used more time than the limit" } }
+    let command = std.sys.command(tool.program)
+    for argument in arguments { std.sys.arg(mut command, argument) }
+    std.sys.in_dir(mut command, std.path.join(tool.base, "source"))
+    let environment: Vec<str> = []
+    if std.sys.Env.var_bytes("PATH") is .Some(path) { environment.push("PATH=${readable_path(path.view_of())}") }
+    environment.push("HOME=${std.path.join(tool.base, "home")}")
+    environment.push("TMPDIR=${std.path.join(tool.base, "temp")}")
+    environment.push("GIT_CONFIG_NOSYSTEM=1")
+    environment.push("GIT_TERMINAL_PROMPT=0")
+    environment.push("BLOOD_TOOLCHAIN_AUTO=0")
+    command.env = .Some(move environment)
+    std.sys.timeout(mut command, tool.deadline - now)
+    let output = std.sys.run_bytes(command, OUTPUT_LIMIT) catch {
+        std.sys.IoError { kind, path } => {
+            if kind == .TimedOut {
+                fail .Tool { message: "Blood used more time than the limit" }
+            }
+            fail .Tool { message: "Cannot run blood: $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    if output.truncated { fail .Tool { message: "Blood wrote more output than the limit" } }
+    if output.timed_out { fail .Tool { message: "Blood used more time than the limit" } }
+    output
+}
+
+priv fn succeeded(output: std.sys.BytesOutput) -> bool {
+    match output.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+priv fn blood_version(tool: BloodTool) -> str
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let output = run_blood(tool, ["-V"])?
+    let line = trim_like_rust(std.text.from_utf8_lossy(output.stdout.view_of()))
+    if release(line) is .Some(version) {
+        if succeeded(output) { return version.clone() }
+    }
+    let said = excerpt(output.stdout.view_of())
+    let complained = excerpt(output.stderr.view_of())
+    fail .Tool { message: "Blood did not give a known version line: $said $complained" }
+}
+
+priv fn command_name(arguments: [str]) -> str {
+    std.text.join(arguments[0..std.num.min(arguments.len(), 2)].to_vec(), " ")
+}
+
+priv fn blood_text(tool: BloodTool, arguments: [str]) -> str
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let command = command_name(arguments)
+    let complete: Vec<str> = ["--json"]
+    for argument in arguments { complete.push(argument.clone()) }
+    let output = run_blood(tool, complete)?
+    if !succeeded(output) {
+        let details = if output.stdout.is_empty() {
+            excerpt(output.stderr.view_of())
+        } else {
+            excerpt(output.stdout.view_of())
+        }
+        fail .Tool { message: "blood $command failed: $details" }
+    }
+    let text = std.text.from_utf8_slice(output.stdout.view_of()) catch {
+        _ => fail .Tool { message: "blood $command returned unexpected JSON: not UTF-8" }
+    }
+    if holds_lone_surrogate(text) {
+        fail .Tool { message: "blood $command returned unexpected JSON: lone surrogate escape" }
+    }
+    text
+}
+
+priv fn blood_json<T: std.Json>(tool: BloodTool, arguments: [str]) -> T
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let text = blood_text(tool, arguments)?
+    std.json.decode<T>(text) catch {
+        e => fail .Tool { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
+    }
+}

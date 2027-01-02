@@ -1,146 +1,8 @@
 namespace caac
 
-test "line ends that Blood reads differently are errors" {
-    assert line_end_problem(std.bytes.of_str("a\r\nb\u{c}\n").view_of()).is_none()
-    let texts = [
-        "a\rb",
-        "a\r",
-        "a\r\r\nb",
-        "a\u{b}b",
-    ]
-    for text in texts {
-        let bytes = std.bytes.of_str(text)
-        std.test.assert_eq(text, line_end_problem(bytes.view_of()).is_some(), true)
-    }
-}
+priv struct Fixture { priv base: str, priv outline: str, priv mapped: str, priv shown: str, priv after_check: str }
 
-test "local dependencies are errors" {
-    let lock: Option<str> = .Some("Lock { deps: [] }")
-    let refused = [
-        "Package { deps: [Dep { name: \"a\", source: .Path { path: \"a\" } }] }",
-        "Package { deps: [Dep { name: \"a\" }] }",
-        "Package { deps: [Dep { name: \"a\", source: .Workspace }] }",
-        "Package { deps: [Dep { name: \"a\" } Dep { name: \"b\", source: .Blood }] }",
-        "Package { deps: [Dep { source: .Git { url // : \"https://a\n: \"file:///a\" } }] }",
-        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"file:///a\" } }] }",
-        "Package { deps: [Dep { name: \"a\", source: .Git { url: \"../a\" } }] }",
-    ]
-    for manifest in refused {
-        std.test.assert_eq(manifest, (try check_dependencies(manifest, lock)).is_err(), true)
-    }
-    assert check_dependencies("Package { deps: [Dep { source: .Git { url: \"https://a/b\", rev: \"1\" } }] }", lock)?
-    assert check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", lock)?
-    assert (try check_dependencies("Package { deps: [Dep { name: \"a\", source: .Blood }] }", .None)).is_err()
-    assert !check_dependencies("Package { name: \"a\" }", .None)?
-}
-
-test "only a known version line gives a release" {
-    let known = release("blood 0.0.28 (#43475fb3, store vintage #b6a0044a)")
-    assert known == Option.Some("blood 0.0.28 (store vintage #b6a0044a)")
-    let versions = [
-        "blood unrecognized",
-        "blood 0.0.28",
-        "blood 0.0.28 (store vintage #b6a0044a)",
-        "blood 0.0.28 (#43475fb3)",
-        "blood 0.0.28-dev (#43475fb3, store vintage #b6a0044a)",
-        "blood 0.0.28 (#43475fb3-dirty, store vintage #b6a0044a)",
-        "blood 0.0.28 (#43475fb3, store vintage #b6a0044a, debug)",
-        "blood 0.0.28 (#43475fb3, store vintage #)",
-        "blood 0.0. (#43475fb3, store vintage #b6a0044a)",
-    ]
-    for version in versions { std.test.assert_eq(version, release(version).is_none(), true) }
-}
-
-test "a blood message has no control characters and has a limit" {
-    let bytes = std.bytes.of_str("  a\tb\nc\u{85}d  ")
-    assert excerpt(bytes.view_of()) == "a b\nc d"
-    let long = std.bytes.Bytes.new()
-    for _ in 0..2000 { long.push_str("\u{e9}") }
-    assert excerpt(long.view_of()).len() == 2400
-}
-
-test "paths are compared by complete names" {
-    assert is_within("/a/b", "/a/b")
-    assert is_within("/a/b/c", "/a/b")
-    assert is_within("/a", "/")
-    assert !is_within("/a/bc", "/a/b")
-    assert absolute_path("x/./blood", "/c") == "/c/x/blood"
-    assert absolute_path("/u//bin/../blood", "/c") == "/u/bin/../blood"
-    assert parent_path("/u/bin/blood") == "/u/bin"
-    assert parent_path("/blood") == "/"
-}
-
-test "only a file name with the suffix blood in another letter case is a source name" {
-    assert blood_extension("a.blood") == Option.Some("blood")
-    assert blood_extension("a.BLOOD") == Option.Some("BLOOD")
-    assert blood_extension("..blood") == Option.Some("blood")
-    assert blood_extension(".blood").is_none()
-    assert blood_extension("blood").is_none()
-    assert blood_extension("a.bloody").is_none()
-}
-
-test "the test files of Blood have their own names" {
-    for file in ["tests.blood", "a/pages_tests.blood", "x_spec.blood"] { assert is_test_file(file) }
-    for file in ["pages.blood", "mytests.blood", "tests/pages.blood"] { assert !is_test_file(file) }
-}
-
-test "a clause in a string is not a clause" {
-    assert has_clause("fn f(a: u64) requires a > 0")
-    assert has_clause("fn f(a: str = \"x\") ensures { r => r }")
-    assert !has_clause("fn f(a: str = \"requires\") -> str")
-}
-
-test "a source file is read only within its limit and only when it is a regular file" {
-    provide { std.sys.Host } {
-        let scratch = create_private_directory()?
-        let file = child_path(scratch, "a")
-        std.sys.write_text(file, "12345")?
-        assert read_source_file(file, 5)?.len() == 5
-        assert (try read_source_file(file, 4)).is_err()
-        assert (try read_source_file(scratch, 100)).is_err()
-        std.sys.Fs.symlink(file, child_path(scratch, "link"))?
-        assert (try read_source_file(child_path(scratch, "link"), 100)).is_err()
-        std.sys.Fs.remove_tree(scratch)?
-    }
-}
-
-fn script_tool(directory: str, script: str) -> BloodTool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let program = child_path(directory, "blood")
-    std.sys.write_text(program, "#!/bin/sh\n$script\n")?
-    std.sys.Fs.make_dir_all(child_path(directory, "source"))?
-    BloodTool { program: "/bin/sh", base: directory.clone(), deadline: std.sys.Clock.now() + 2000000000 }
-}
-
-test "output and time have limits" {
-    provide { std.sys.Host } {
-        let scratch = create_private_directory()?
-        let tool = script_tool(scratch, "")?
-        assert succeeded(run_blood(tool, ["-c", "exit 0"])?)
-        assert !succeeded(run_blood(tool, ["-c", "exit 3"])?)
-        let environment = run_blood(tool, ["-c", "echo $${BLOOD_TOOLCHAIN_AUTO}$${USER-unset}; cat"])?
-        assert std.text.from_utf8_lossy(environment.stdout.view_of()) == "0unset\n"
-        let slow = try run_blood(tool, ["-c", "exec sleep 20"])
-        match slow {
-            .Err(Refused { message }) => assert message == "Blood used more time than the limit",
-            .Ok(_) => std.test.fail_msg("a slow command passed"),
-        }
-        let patient = BloodTool {
-            program: "/bin/sh",
-            base: scratch.clone(),
-            deadline: std.sys.Clock.now() + TIME_LIMIT_NS,
-        }
-        let large = try run_blood(patient, ["-c", "exec yes"])
-        match large {
-            .Err(Refused { message }) => assert message == "Blood wrote more output than the limit",
-            .Ok(_) => std.test.fail_msg("a large output passed"),
-        }
-        std.sys.Fs.remove_tree(scratch)?
-    }
-}
-
-struct Fixture { base: str, outline: str, mapped: str, shown: str, after_check: str }
-
-fn plain_fixture(base: str) -> Fixture {
+priv fn plain_fixture(base: str) -> Fixture {
     Fixture {
         base: base.clone(),
         outline: r#"{"outline":[{"name":"p.one","kind":"fn","file":"lib.blood","visibility":"pub","sig":"pub fn one() -> u64"}],"skipped":0}"#,
@@ -152,7 +14,7 @@ fn plain_fixture(base: str) -> Fixture {
 
 /// Writes a checkout `Repo` with a package, a temporary directory and a `blood` command inside it,
 /// and a second `blood` command and temporary directory outside it.
-fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn write_fixture(fixture: Fixture) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let base = fixture.base
     for directory in ["Repo/.git", "Repo/pkg", "Repo/bin", "Repo/tmp", "tool", "temp"] {
         std.sys.Fs.make_dir_all("$base/$directory")?
@@ -184,7 +46,7 @@ esac
 }
 
 /// The result of `read_package` with `PATH` and `TMPDIR` set to the given directories.
-fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
+priv fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
 {
     provide { std.sys.Env.Test } {
@@ -194,12 +56,12 @@ fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
             let _ = read_package(directory, root)?
             "accepted"
         } catch {
-            Refused { message } => message.clone(),
+            error => refusal_message(error),
         }
     }
 }
 
-fn read_fixture(fixture: Fixture) -> str
+priv fn read_fixture(fixture: Fixture) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { std.sys.IoError, std.sys.Nonzero }
 {

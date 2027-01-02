@@ -1,0 +1,62 @@
+namespace caac
+
+priv fn rejected(source: str) -> bool needs { std.test.Asserts } {
+    try { let _ = decode_record(source)?; false } catch {
+        std.json.Bad { .. } | Refused.Record { .. } => true,
+        error => { std.test.fail_msg(refusal_message(error)); false },
+    }
+}
+
+test "strict record shape including nested keys and lock values" {
+    let record = sample_record()
+    let json = std.json.encode(record)
+    assert decode_record(json)? == record
+    let extra = json.replace(r#""format":"#, r#""extra":0,"format":"#)
+    assert rejected(extra)
+    for key in ["owner", "tool", "sha256", "kind"] {
+        let field = "\"$key\":"
+        assert rejected(json.replace(field, "\"extra\":0,$field"))
+        assert rejected(json.replace(field, "$field\"x\",$field"))
+    }
+    for field in [r#""format":"caac-code-contract-v1","#, r#""owner":"owner","#,
+                  r#""tool":"v1","#, r#""sha256":"digest","#, r#""kind":"fn","#] {
+        assert rejected(json.replace(field, ""))
+    }
+    assert rejected(json.replace(FORMAT, "other"))
+    assert rejected(json.replace(r#""kind":"#, r#""package":null,"package":"p","kind":"#))
+    assert rejected(json.replace(r#""hash":null"#, r#""hash":null,"hash":null"#))
+    for status in ["pending", "unknown", "Accepted", ""] {
+        assert !rejected(json.replace(r#""status":"accepted""#, "\"status\":\"$status\""))
+    }
+    assert rejected(json.replace(r#""status":"accepted""#, r#""status":null"#))
+    assert !rejected(json.replace(r#""kind":"fn""#, r#""kind":"future""#))
+    assert rejected(json.replace(r#""lock":"signature""#, r#""lock":"body""#))
+    assert !rejected(json.replace(r#""lock":"signature""#, r#""lock":"definition""#))
+}
+
+test "a lone surrogate escape in the accepted file is refused" {
+    let json = std.json.encode(sample_record())
+    for escape in [r#"\uD800"#, r#"\udc00"#, r#"\uD800A"#, r#"\uDC00\uD800"#, r#"\uD800\uD800"#, r#" \uD800 "#,
+                   r#"\\\uD800"#] {
+        std.test.assert_eq(escape, rejected(json.replace(r#""owner":"owner""#, "\"owner\":\"$escape\"")), true)
+    }
+    for escape in [r#"\uD83D\uDE00"#, r#"\ud83d\ude00"#, r#"\\uD800"#, r#"\u0041"#] {
+        std.test.assert_eq(escape, rejected(json.replace(r#""owner":"owner""#, "\"owner\":\"$escape\"")), false)
+    }
+}
+
+test "contract digests match the compact JSON fixtures with and without a package" {
+    let r = sample_record()
+    let digest: str = contract_sha256(r.contract)
+    assert digest == "758651071760e64fab10964c65ae0e5abb1b9234dbf7e1d72234c171103b64ad"
+    assert !std.json.encode(r).contains(r#""package":"#)
+    r.contract.definitions[0].package = .Some("p")
+    let json = std.json.encode(r)
+    assert json.contains(r#""name":"f","package":"p","kind":"fn""#)
+    assert decode_record(json)? == r
+    let with_package: str = contract_sha256(r.contract)
+    assert with_package == "06786dee56935cd5a7a398e6f8d6e643616418e6ce26d754f736b1d5d7db66e8"
+    assert !is_sha256_text(digest[1..digest.len()])
+    assert !is_sha256_text(digest.replace("a", "A"))
+    assert !is_sha256_text(digest.replace("a", "g"))
+}

@@ -1,65 +1,15 @@
 namespace caac
 
-priv const FORMAT: str = "caac-code-contract-v1"
 priv const NOT_USED: str = "No contract uses this definition now."
 
-@derive(std.Json)
-priv struct Change { code: str, name: str, old: Option<str>, new: Option<str>, reason: str }
-
-priv fn check_fields(object: std.json.Cursor, allowed: Vec<str>) fails { std.json.Bad, Refused }
-    requires !allowed.is_empty()
-{
-    let fields = object
-    let seen = Set.new<str>()
-    while fields.next_field()? is .Some(field) {
-        let key = field.key_str()?
-        if !allowed.contains(key) || !seen.insert(key.clone()) {
-            fail Refused { message: "Invalid code contract file: unknown or repeated field: $key" }
-        }
-    }
-}
-
-priv fn decode_record(source: str) -> Record fails { std.json.Bad, Refused }
-    ensures { r => r.format == FORMAT }
-{
-    if holds_lone_surrogate(source) {
-        fail Refused { message: "Invalid code contract file: lone surrogate escape" }
-    }
-    let record = std.json.decode<Record>(source)?
-    let top = std.json.Cursor.new(source)
-    check_fields(top, ["format", "contract_sha256", "acceptance", "contract"])?
-    check_fields(top.field("acceptance")?, ["status", "owner", "contract_sha256"])?
-    let contract = top.field("contract")?
-    check_fields(contract, ["language", "tool", "files", "definitions"])?
-    let files = contract.field("files")?
-    while files.next_elem()? is .Some(file) {
-        check_fields(file, ["name", "sha256", "text"])?
-    }
-    let defs = contract.field("definitions")?
-    while defs.next_elem()? is .Some(definition) {
-        check_fields(definition, ["name", "kind", "lock", "signature", "attributes", "hash", "text", "used_by"])?
-    }
-    if record.format != FORMAT { fail Refused { message: "Use the code contract format $FORMAT" } }
-    for d in record.contract.definitions {
-        if d.lock != "signature" && d.lock != "definition" {
-            fail Refused { message: "Invalid code contract file: invalid lock: ${d.lock}" }
-        }
-    }
-    record
-}
-
-priv fn joins_tokens(a: u8, b: u8) -> bool
-    ensures { joined => joined || (a != '.' && b != '.') }
-{
-    let operators = std.bytes.of_str("=<>!&|+-*/%^?:$$~#@")
+priv fn joins_tokens(a: u8, b: u8) -> bool {
+    let operators = "=<>!&|+-*/%^?:$$~#@"
     a == '.' || b == '.' ||
         ((a == '_' || std.text.is_ascii_alnum(a)) && (b == '_' || std.text.is_ascii_alnum(b))) ||
-        (operators.contains(a) && operators.contains(b))
+        (holds_byte(operators, a) && holds_byte(operators, b))
 }
 
-priv fn without_spaces(signature: str) -> Vec<u8>
-    ensures { bytes => bytes.len() <= signature.len() }
-{
+priv fn without_spaces(signature: str) -> Vec<u8> {
     let out = Vec.new<u8>()
     let spaced = false
     for i in 0..signature.len() {
@@ -75,50 +25,37 @@ priv fn without_spaces(signature: str) -> Vec<u8>
     out
 }
 
-priv fn same_signature(a: str, b: str) -> bool
-    ensures { same => same || a != b }
-{
+priv fn same_signature(a: str, b: str) -> bool {
     a == b || (!a.contains("\"") && !a.contains("'") && !b.contains("\"") && !b.contains("'") &&
         without_spaces(a) == without_spaces(b))
 }
 
-priv fn Definition.differs(a: Definition, b: Definition) -> bool
-    ensures { changed => changed || (a.kind == b.kind && a.lock == b.lock) }
-{
-    a.kind != b.kind || a.lock != b.lock || a.hash != b.hash || a.attributes != b.attributes ||
+priv fn Definition.differs(a: Definition, b: Definition) -> bool {
+    a.kind != b.kind || a.package != b.package || a.lock != b.lock || a.hash != b.hash || a.attributes != b.attributes ||
         !same_signature(a.signature, b.signature)
 }
 
-priv fn trim_trailing(s: str) -> str
-    ensures { trimmed => trimmed.len() <= s.len() }
-{
-    let end = s.len()
-    while end > 0 {
-        let pos = s.floor_char_boundary(end - 1)
-        if !std.text.is_whitespace(std.text.decode_char(s, pos).c) { break }
-        end = pos
-    }
-    s[0..end]
+priv fn Definition.move_to(a: Definition, b: Definition) -> Option<str> {
+    if a.package == b.package { return .None }
+    let before = a.package ?? "(none)"
+    let after = b.package ?? "(none)"
+    .Some("The definition moved from the package $before to the package $after.")
 }
 
-priv fn Definition.describe(d: Definition) -> str
-    ensures { description => match d.text { .Some(body) => description == body, .None => description.len() >= d.signature.len() } }
-{
+priv fn Definition.describe(d: Definition) -> str {
     if d.text is .Some(body) { return body.clone() }
-    if d.attributes is .Some(prefix) { return "${trim_trailing(prefix)}\n${d.signature}" }
+    if d.attributes is .Some(prefix) { return "${trim_end_like_rust(prefix)}\n${d.signature}" }
     d.signature.clone()
 }
 
 priv struct Index { positions: Map<str, u64>, sorted: Vec<u64> }
 
-priv fn index_names<T>(items: Vec<T>, name: T -> str) -> Index fails { Refused }
-    ensures { index => index.sorted.len() == items.len() && index.positions.len() == items.len() }
-{
+priv fn index_names<T>(items: Vec<T>, name: T -> str) -> Index fails { Refused } {
     let positions = Map.new<str, u64>()
     let sorted = Vec.new<u64>()
     for i in 0..items.len() {
         let key = name(items[i])
-        if positions.contains(key) { fail Refused { message: "The contract repeats the name $key" } }
+        if positions.contains(key) { fail .Record { message: "The contract repeats the name $key" } }
         positions.insert(move key, i)
         sorted.push(i)
     }
@@ -127,9 +64,7 @@ priv fn index_names<T>(items: Vec<T>, name: T -> str) -> Index fails { Refused }
     Index { positions, sorted }
 }
 
-priv fn users(name: str, defs: Vec<Definition>, index: Index) -> Option<str>
-    requires defs.len() == index.positions.len()
-{
+priv fn users(name: str, defs: Vec<Definition>, index: Index) -> Option<str> {
     let chain = Vec.new<str>()
     let seen = Set.new<str>()
     let current = name.clone()
@@ -144,13 +79,106 @@ priv fn users(name: str, defs: Vec<Definition>, index: Index) -> Option<str>
     .Some("The contract uses this definition through $path.")
 }
 
-priv fn compare_acceptance(record: Record) -> Vec<Change>
-    ensures { changes => changes.len() <= 2 }
+priv fn acceptance_is_current(record: caac.checked.Record) -> bool {
+    let a = record.source.acceptance
+    let actual: str = record.actual
+    a.status == "accepted" && record.has_owner &&
+        a.contract_sha256 == actual && record.source.contract_sha256 == actual
+}
+
+priv fn same_files(before: Vec<LockedFile>, after: Vec<LockedFile>) -> bool {
+    if before.len() != after.len() { return false }
+    for i in 0..before.len() {
+        let file = before[i]
+        for j in 0..i {
+            if before[j].name == file.name { return false }
+        }
+        if file.name == after[i].name {
+            if file.sha256 != after[i].sha256 { return false }
+            continue
+        }
+        for other in after {
+            if file.name == other.name && file.sha256 == other.sha256 { break }
+        } else { return false }
+    }
+    true
+}
+
+priv fn same_option(a: Option<str>, b: Option<str>) -> bool {
+    match a {
+        .Some(x) => match b { .Some(y) => x == y, .None => false },
+        .None => b.is_none(),
+    }
+}
+
+priv fn next_nonspace(s: str, start: u64) -> u64 {
+    for i in start..s.len() {
+        let b = s.byte(i)
+        if b != 32 && b != 9 && b != 10 && b != 12 && b != 13 { return i }
+    }
+    s.len()
+}
+
+priv fn equivalent_signature(a: str, b: str) -> bool {
+    if a == b { return true }
+    let j: u64 = 0
+    let previous: u8 = 0
+    let spaced = false
+    for i in 0..a.len() {
+        let byte = a.byte(i)
+        if byte == 34 || byte == 39 { return false }
+        if byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13 {
+            spaced = true
+            continue
+        }
+        let k = next_nonspace(b, j)
+        if k == b.len() || b.byte(k) != byte { return false }
+        if j > 0 && spaced != (k > j) && joins_tokens(previous, byte) { return false }
+        previous = byte
+        spaced = false
+        j = k + 1
+    }
+    next_nonspace(b, j) == b.len()
+}
+
+priv fn same_definition(a: Definition, b: Definition) -> bool {
+    a.kind == b.kind && a.lock == b.lock && same_option(a.package, b.package) &&
+        same_option(a.hash, b.hash) && same_option(a.attributes, b.attributes) &&
+        equivalent_signature(a.signature, b.signature)
+}
+
+priv fn same_definitions(before: Vec<Definition>, after: Vec<Definition>) -> bool {
+    if before.len() != after.len() { return false }
+    for i in 0..before.len() {
+        let d = before[i]
+        for j in 0..i {
+            if before[j].name == d.name { return false }
+        }
+        if d.name == after[i].name {
+            if !same_definition(d, after[i]) { return false }
+            continue
+        }
+        for other in after {
+            if d.name == other.name && same_definition(d, other) { break }
+        } else { return false }
+    }
+    true
+}
+
+priv fn accepted_contract_is_unchanged(record: caac.checked.Record, package: Package) -> bool {
+    let a = record.source.contract
+    let b = package.contract
+    acceptance_is_current(record) && a.language == b.language && a.tool == b.tool &&
+        same_files(a.files, b.files) && same_definitions(a.definitions, b.definitions)
+}
+
+priv fn compare_acceptance(record: caac.checked.Record) -> Vec<Change>
+    ensures { changes => changes.is_empty() == acceptance_is_current(record) }
 {
-    let a = record.acceptance
-    let actual = contract_sha256(record.contract)
+    let a = record.source.acceptance
+    let actual: str = record.actual
     let changes = Vec.new<Change>()
-    if a.status != "accepted" || trim_trailing(a.owner).is_empty() {
+    if a.status != "accepted" || !record.has_owner {
         changes.push(Change { code: "acceptance-pending", name: "acceptance", old: .Some(a.status.clone()), new: .None,
             reason: "The owner must set the status to accepted and give a name." })
     } else if a.contract_sha256 != actual {
@@ -158,16 +186,16 @@ priv fn compare_acceptance(record: Record) -> Vec<Change>
             old: .Some(a.contract_sha256.clone()), new: .Some(actual.clone()),
             reason: "The owner did not accept the contract that is in the file." })
     }
-    if record.contract_sha256 != actual {
+    if record.source.contract_sha256 != actual {
         changes.push(Change { code: "acceptance-mismatch", name: "contract_sha256",
-            old: .Some(record.contract_sha256.clone()), new: .Some(actual),
+            old: .Some(record.source.contract_sha256.clone()), new: .Some(actual.clone()),
             reason: "The contract in the file changed after CAAC recorded it." })
     }
     changes
 }
 
 priv fn compare_files(before: Vec<LockedFile>, after: Vec<LockedFile>) -> Vec<Change> fails { Refused }
-    ensures { changes => changes.len() <= before.len() + after.len() }
+    ensures { changes => changes.is_empty() == same_files(before, after) }
 {
     let changes = Vec.new<Change>()
     let old_files = index_names(before) { f => f.name.clone() }?
@@ -197,7 +225,7 @@ priv fn compare_files(before: Vec<LockedFile>, after: Vec<LockedFile>) -> Vec<Ch
 }
 
 priv fn compare_definitions(before: Vec<Definition>, package: Package) -> Vec<Change> fails { Refused }
-    ensures { changes => changes.len() <= before.len() + package.contract.definitions.len() }
+    ensures { changes => changes.is_empty() == same_definitions(before, package.contract.definitions) }
 {
     let after = package.contract.definitions
     let old_defs = index_names(before) { d => d.name.clone() }?
@@ -210,7 +238,9 @@ priv fn compare_definitions(before: Vec<Definition>, package: Package) -> Vec<Ch
         if new_defs.positions.lookup(name) is .Some(j) {
             let other = after[j]
             if !d.differs(other) { continue }
-            let reason = if d.attributes != other.attributes {
+            let reason = if d.move_to(other) is .Some(moved) {
+                moved
+            } else if d.attributes != other.attributes {
                 "The attributes or the other text before the word fn changed."
             } else if d.used_by.is_some() && other.used_by.is_none() {
                 NOT_USED
@@ -222,7 +252,8 @@ priv fn compare_definitions(before: Vec<Definition>, package: Package) -> Vec<Ch
         } else if unlocked.positions.lookup(name) is .Some(j) {
             changes.push(Change { code: "contract-changed", name: name.clone(),
                 old: .Some(d.describe()), new: .Some(package.unlocked[j].describe()),
-                reason: if d.used_by.is_some() { NOT_USED } else { "The definition is not public now." } })
+                reason: d.move_to(package.unlocked[j]) ??
+                    if d.used_by.is_some() { NOT_USED } else { "The definition is not public now." } })
         } else {
             changes.push(Change { code: "contract-removed", name: name.clone(), old: .Some(d.describe()), new: .None,
                 reason: users(name, before, old_defs) ?? "The definition is not in the package." })
@@ -238,13 +269,13 @@ priv fn compare_definitions(before: Vec<Definition>, package: Package) -> Vec<Ch
     changes
 }
 
-priv fn compare_contract(record: Record, package: Package) -> Vec<Change> fails { Refused }
-    ensures { changes => !changes.is_empty() || record.contract.tool == package.contract.tool }
+pub fn compare_contract(record: caac.checked.Record, package: Package) -> Vec<Change> fails { Refused }
+    ensures { changes => changes.is_empty() == accepted_contract_is_unchanged(record, package) }
 {
-    let a = record.contract
+    let a = record.source.contract
     let b = package.contract
     if a.language != b.language {
-        fail Refused { message: "The accepted contract is for ${a.language}, not ${b.language}" }
+        fail .Record { message: "The accepted contract is for ${a.language}, not ${b.language}" }
     }
     let changes = compare_acceptance(record)
     if a.tool != b.tool {

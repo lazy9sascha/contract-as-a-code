@@ -1,0 +1,14 @@
+namespace caac
+
+test "the test files of Blood have their own names" {
+    for file in ["tests.blood", "a/pages_tests.blood", "x_spec.blood", "tests/pages.blood", "a/tests/b/pages.blood"] { assert is_test_file(file) }
+    for file in ["pages.blood", "mytests.blood", "tests", "a/mytests/pages.blood"] { assert !is_test_file(file) }
+}
+
+test "a clause in a string is not a clause" {
+    assert has_clause("fn f(a: u64) requires a > 0")
+    assert has_clause("fn f(a: str = \"x\") ensures { r => r }")
+    assert !has_clause("fn f(a: str = \"requires\") -> str")
+    assert !has_clause("fn f(r#requires: u64)")
+    assert has_clause("fn f(r#requires: u64) requires r#requires > 0")
+}

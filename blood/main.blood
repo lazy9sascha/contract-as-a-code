@@ -2,21 +2,7 @@ namespace caac
 
 priv const ACCEPTED_LIMIT: u64 = 67108864
 
-@derive(std.Json)
-priv struct Recorded {
-    status: str, experimental: bool, contract_sha256: str, definitions: u64,
-    public_functions_without_contract: Vec<str>, limits: Vec<str>,
-}
-
-@derive(std.Json)
-priv struct Report {
-    status: str, experimental: bool, accepted_contract_sha256: str, changes: Vec<Change>,
-    public_functions_without_contract: Vec<str>, limits: Vec<str>,
-}
-
-priv fn limits() -> Vec<str>
-    ensures { lines => lines.len() == 2 }
-{
+priv fn limits() -> Vec<str> {
     ["CAAC did not prove that the function bodies obey the contract.",
      "Blood checks requires and ensures at run time. An incorrect body can pass for some inputs."]
 }
@@ -28,15 +14,15 @@ priv fn run_command(args: Vec<str>) -> u8
     if args.len() != 4 || !((args[0] == "record" && args[2] == "--out") ||
         (args[0] == "check" && args[2] == "--accepted")) ||
         args[1].starts_with("-") || args[3].starts_with("-") {
-        fail Refused { message: "Use record DIR --out FILE or check DIR --accepted FILE" }
+        fail .Usage { message: "Use record DIR --out FILE or check DIR --accepted FILE" }
     }
     let (directory, root) = checkout(args[1])?
     let path = args[3]
-    require_outside(path, root)?
+    let _ = caac.paths.require_outside(path, root)?
     if args[0] == "record" {
-        if std.sys.Fs.exists(path)? { fail Refused { message: "File already exists: $path" } }
+        if std.sys.Fs.exists(path)? { fail .Path { message: "File already exists: $path" } }
         let package = read_package(directory, root)?
-        let digest = contract_sha256(package.contract)
+        let digest: str = contract_sha256(package.contract)
         let recorded = Recorded { status: "recorded", experimental: true, contract_sha256: digest.clone(),
             definitions: package.contract.definitions.len(), public_functions_without_contract: package.without_contract,
             limits: limits() }
@@ -44,19 +30,20 @@ priv fn run_command(args: Vec<str>) -> u8
             acceptance: Acceptance { status: "pending", owner: "", contract_sha256: "" }, contract: package.contract }
         let bytes = std.json.format_pretty(std.json.encode(record))?
         bytes.push("\n")
-        if bytes.len() > ACCEPTED_LIMIT { fail Refused { message: "The contract is larger than the file limit." } }
-        require_outside(path, root)?
-        write_new(path, bytes)?
+        if bytes.len() > ACCEPTED_LIMIT { fail .Record { message: "The contract is larger than the file limit." } }
+        let output = caac.paths.require_outside(path, root)?
+        caac.paths.write_new(output, bytes)?
         std.sys.Stdio.write_out("${std.json.encode_pretty(recorded)}\n")?
         return 0
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, ACCEPTED_LIMIT)?
     let record = decode_record(bytes.to_str()?)?
     let package = read_package(directory, root)?
-    let changes = compare_contract(record, package)?
+    let accepted = record.acceptance.contract_sha256.clone()
+    let changes = compare_contract(caac.checked.prepare(move record), package)?
     let passed = changes.is_empty()
     let report = Report { status: if passed { "passed" } else { "blocked" }, experimental: true,
-        accepted_contract_sha256: record.acceptance.contract_sha256, changes,
+        accepted_contract_sha256: accepted, changes,
         public_functions_without_contract: package.without_contract, limits: limits() }
     std.sys.Stdio.write_out("${std.json.encode_pretty(report)}\n")?
     if passed { 0 } else { 1 }
@@ -69,10 +56,10 @@ pub fn main() -> u8 {
             for arg in std.os.args_bytes() { args.push(arg.to_str()?) }
             run_command(args)?
         } catch {
-            Refused { message } => { std.sys.Stdio.eprintln("ERROR: $message"); 2 },
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("ERROR: $path: ${kind.message()}"); 2 },
             std.Malformed { .. } => { std.sys.Stdio.eprintln("ERROR: Invalid UTF-8"); 2 },
             std.json.Bad { .. } => { std.sys.Stdio.eprintln("ERROR: Invalid code contract file"); 2 },
+            error => { std.sys.Stdio.eprintln("ERROR: ${refusal_message(error)}"); 2 },
         }
     }
 }

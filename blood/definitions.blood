@@ -1,0 +1,171 @@
+namespace caac
+
+@derive(std.Json)
+priv struct BloodOutline { outline: Vec<BloodOutlined>, skipped: u64 }
+
+@derive(std.Json)
+priv struct BloodOutlined { name: str, kind: str, file: str, visibility: str, sig: str }
+
+@derive(std.Json)
+priv struct BloodMapped { name: str, kind: str, file: str, sig: str }
+
+@derive(std.Json)
+priv struct BloodShownMany { ok: bool, count: u64, items: Vec<BloodSource> }
+
+@derive(std.Json)
+priv struct BloodShownOne { ok: bool, @std.Json(flatten) item: BloodSource }
+
+@derive(std.Json)
+priv struct BloodSource { name: str, hash: str, text: str }
+
+priv const SHOW_BATCH: u64 = 200
+
+/// A file below a directory `tests`, or a file with the name of a test file. A contract calls this,
+/// so it must not make a string.
+priv fn is_test_file(file: str) -> bool {
+    let start: u64 = 0
+    for i in 0..file.len() {
+        if file.byte(i) == '/' {
+            if file[start..i] == "tests" { return true }
+            start = i + 1
+        }
+    }
+    let name: view str = file[start..file.len()]
+    name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
+}
+
+priv fn has_clause(signature: str) -> bool {
+    let parts = signature.split("\"")
+    for index in 0..parts.len() {
+        if index % 2 != 0 { continue }
+        let part = parts[index]
+        for word in ["requires", "ensures"] {
+            for at in word_positions(part, word) {
+                if !part[0..at].ends_with("r#") { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_ours(name: str, file: str, files: Map<str, str>, home: str) -> bool fails { Refused } {
+    if files.contains(file) { return true }
+    if file.starts_with("std/") || is_within(file, home) { return false }
+    fail .Tool { message: "Blood found $name in an unknown file: $file" }
+}
+
+priv fn require_name(name: str) fails { Refused } {
+    if name.is_empty() { fail .Tool { message: "Blood gave a definition without a name" } }
+}
+
+priv fn repeated_name(name: str, first: str, second: str) -> Refused {
+    .Tool { message: "Blood repeated the name $name in $first and $second. CAAC cannot tell the two definitions apart" }
+}
+
+priv fn shown_definitions(tool: BloodTool, batch: Vec<str>) -> Vec<BloodSource>
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let arguments: Vec<str> = ["show"]
+    for name in batch { arguments.push(name.clone()) }
+    let text = blood_text(tool, arguments)?
+    let items: Vec<BloodSource> = []
+    let many = try std.json.decode<BloodShownMany>(text)
+    match move many {
+        .Ok(shown) => {
+            if !shown.ok || shown.count != shown.items.len() {
+                fail .Tool { message: "Blood did not show each definition" }
+            }
+            items = shown.items
+        }
+        .Err(_) => {
+            let shown = std.json.decode<BloodShownOne>(text) catch {
+                e => fail .Tool { message: "blood ${command_name(arguments)} returned unexpected JSON: $e" }
+            }
+            if !shown.ok { fail .Tool { message: "Blood did not show each definition" } }
+            items.push(shown.item)
+        }
+    }
+    let names = [item.name.clone() for item in items]
+    names.sort()
+    if names != batch { fail .Tool { message: "Blood did not show each definition one time" } }
+    items
+}
+
+/// The definitions of the sources in `files`, as `blood map` and `blood show` give them.
+priv fn read_definitions(tool: BloodTool, files: Map<str, str>) -> Map<str, Found>
+needs { std.sys.Env, std.sys.Process, std.sys.Clock }
+fails { Refused } {
+    let outline: BloodOutline = blood_json<BloodOutline>(tool, ["map", "--outline"])?
+    if outline.skipped != 0 {
+        fail .Tool { message: "Blood skipped ${outline.skipped} definitions" }
+    }
+    let home = std.path.join(tool.base, "home")
+    let outlined: Map<str, BloodOutlined> = Map.new()
+    for item in move outline.outline {
+        if is_ours(item.name, item.file, files, home)? {
+            require_name(item.name)?
+            if outlined.get_view(item.name) is .Some(other) {
+                fail repeated_name(item.name, other.file, item.file)
+            }
+            outlined.insert(item.name.clone(), move item)
+        }
+    }
+    let mapped: Map<str, BloodMapped> = Map.new()
+    let everything: Vec<BloodMapped> = blood_json<Vec<BloodMapped>>(tool, ["map", "--all", "--in", "."])?
+    for item in move everything {
+        if is_ours(item.name, item.file, files, home)? && item.kind != "test" {
+            require_name(item.name)?
+            if mapped.get_view(item.name) is .Some(other) {
+                fail repeated_name(item.name, other.file, item.file)
+            }
+            mapped.insert(item.name.clone(), move item)
+        }
+    }
+    for name in sorted_names(outlined) {
+        if outlined.get_view(name) is .Some(item) {
+            let agrees = match mapped.get_view(name) {
+                .Some(other) => other.kind == item.kind && other.file == item.file
+                    && lists_agree(name, item, other.sig),
+                .None => false,
+            }
+            if !agrees { fail .Tool { message: "The two Blood lists do not agree about $name" } }
+            if item.visibility != "pub" && item.visibility != "priv" {
+                fail .Tool { message: "Blood gave an unknown visibility for $name" }
+            }
+        }
+    }
+    let names = sorted_names(mapped)
+    for name in names {
+        if mapped.get_view(name) is .Some(item) {
+            if !outlined.contains(name) && !is_test_file(item.file) {
+                fail .Tool { message: "The two Blood lists do not agree about $name" }
+            }
+        }
+    }
+
+    let sources: Map<str, BloodSource> = Map.new()
+    let start: u64 = 0
+    while start < names.len() {
+        let end = std.num.min(start + SHOW_BATCH, names.len())
+        for item in move shown_definitions(tool, names.view_of()[start..end].to_vec())? {
+            if !is_sha256_text(item.hash) || trim_like_rust(item.text).is_empty() {
+                fail .Tool { message: "Blood did not give the content of ${item.name}" }
+            }
+            sources.insert(item.name.clone(), move item)
+        }
+        start = end
+    }
+    let found: Map<str, Found> = Map.new()
+    for name in names {
+        let .Some(item) = mapped.remove(name) else { continue }
+        let .Some(source) = sources.remove(name) else { fail .Tool { message: "Blood did not show $name" } }
+        let visibility: Option<str> = match outlined.get_view(name) {
+            .Some(listed) => .Some(listed.visibility.clone()),
+            .None => .None,
+        }
+        found.insert(name.clone(), Found {
+            kind: item.kind, signature: item.sig, hash: source.hash, text: source.text, visibility, file: item.file,
+        })
+    }
+    found
+}

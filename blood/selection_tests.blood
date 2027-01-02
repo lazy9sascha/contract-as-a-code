@@ -1,0 +1,87 @@
+namespace caac
+
+/// `app` uses `money`, which uses `rules`. The tests of `app` use `helper`, which uses `units`.
+/// The tests of `money` use `extra`. No definition in `helper`, `units` or `extra` has a user.
+priv fn sample_members() -> Members {
+    let members = Members { deps: Map.new(), test_deps: Map.new() }
+    members.deps.insert("app/", ["money/"])
+    members.deps.insert("money/", ["rules/"])
+    members.deps.insert("rules/", Vec.new())
+    members.deps.insert("helper/", ["units/"])
+    members.deps.insert("units/", Vec.new())
+    members.deps.insert("extra/", Vec.new())
+    members.test_deps.insert("app/", ["helper/"])
+    members.test_deps.insert("money/", ["extra/"])
+    members
+}
+
+priv struct Sample { priv found: Map<str, Found>, priv owners: Map<str, str> }
+
+priv fn add_sample(mut sample: Sample, owner: str, file: str, name: str, kind: str, signature: str) {
+    sample.owners.insert("$owner$file", owner.clone())
+    sample.found.insert(name.clone(), Found {
+        kind: kind.clone(), signature: signature.clone(), hash: "", text: signature.clone(),
+        visibility: .Some("pub"), file: "$owner$file",
+    })
+}
+
+priv fn sample_definitions() -> Sample {
+    let sample = Sample { found: Map.new(), owners: Map.new() }
+    add_sample(mut sample, "app/", "app.blood", "app.settle", "fn",
+        "pub fn app.settle(a: u64) -> u64 requires money.holds(a)")
+    add_sample(mut sample, "money/", "money.blood", "money.holds", "fn", "pub fn money.holds(a: u64) -> bool")
+    add_sample(mut sample, "money/", "money.blood", "money.Eq_for_Coin", "impl", "impl std.Eq for money.Coin")
+    add_sample(mut sample, "units/", "units.blood", "units.spare", "fn", "pub fn units.spare() -> u64")
+    sample
+}
+
+priv fn selected_packages(sample: Sample, marked: [str]) -> Vec<str> fails { Refused } {
+    let selection = select_packages(sample.found, sample.owners, sample_members(), marked, "app/")?
+    let packages = selection.packages.clone()
+    packages.sort()
+    packages
+}
+
+test "the packages of the contract follow deps" {
+    let sample = sample_definitions()
+    assert selected_packages(sample, Vec.new<str>().view_of())? == ["app/", "money/", "rules/"]
+    let selection = select_packages(sample.found, sample.owners, sample_members(), Vec.new<str>().view_of(), "app/")?
+    assert selection.closure.locked.lookup("money.Eq_for_Coin").map({ move entry => entry.lock }) == .Some(.Definition)
+    assert selection.closure.locked.lookup("money.holds").map({ move entry => entry.lock }) == .Some(.Definition)
+    assert selection.closure.dependencies.lookup("money.Eq_for_Coin") == .Some(true)
+    assert selection.closure.dependencies.lookup("money.holds") == .Some(true)
+    assert selection.closure.dependencies.lookup("units.spare") == .Some(false)
+    assert !selection.closure.dependencies.contains("app.settle")
+}
+
+test "a reached test file brings the test dependencies of its package" {
+    let sample = sample_definitions()
+    add_sample(mut sample, "app/", "app_tests.blood", "app.Sanity_for_u64", "impl", "impl app.Sanity for u64")
+    let expected = ["app/", "helper/", "money/", "rules/", "units/"]
+    assert selected_packages(sample, Vec.new<str>().view_of())? == expected
+}
+
+test "the mark Test of a manifest brings the test dependencies of its package" {
+    let marked: Vec<str> = ["money/", "helper/"]
+    assert selected_packages(sample_definitions(), marked.view_of())? == ["app/", "extra/", "money/", "rules/"]
+}
+
+test "a reached definition brings its package" {
+    let sample = sample_definitions()
+    add_sample(mut sample, "units/", "units.blood", "units.floor", "fn", "pub fn units.floor() -> u64")
+    add_sample(mut sample, "app/", "app.blood", "app.wide", "const", "pub const app.wide: u64 = floor()")
+    assert selected_packages(sample, Vec.new<str>().view_of())? == ["app/", "money/", "rules/", "units/"]
+}
+
+test "an impl of a package that a test dependency adds brings the packages that its text names" {
+    let sample = sample_definitions()
+    add_sample(mut sample, "app/", "app_tests.blood", "app.Sanity_for_u64", "impl", "impl app.Sanity for u64")
+    add_sample(mut sample, "helper/", "helper.blood", "helper.Sanity_for_u8", "impl",
+        "impl app.Sanity for u8 { fn check(v: u8) -> bool { wide() } }")
+    add_sample(mut sample, "extra/", "extra.blood", "extra.wide", "fn", "pub fn extra.wide() -> bool")
+    let selection = select_packages(sample.found, sample.owners, sample_members(), Vec.new<str>().view_of(), "app/")?
+    assert selection.packages.contains("extra/")
+    assert selection.closure.dependencies.lookup("helper.Sanity_for_u8") == .Some(true)
+    assert selection.closure.locked.lookup("helper.Sanity_for_u8").map({ move entry => entry.lock }) == .Some(.Definition)
+    assert selection.closure.locked.contains("extra.wide")
+}
