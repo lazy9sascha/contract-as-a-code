@@ -1,0 +1,4 @@
+Package {
+    name: "app"
+    test_deps: [Dep { name: "helper" }]
+}

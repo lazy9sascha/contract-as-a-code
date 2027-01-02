@@ -1,0 +1,9 @@
+[
+{"name": "p.Store", "kind": "service", "file": "p.blood", "sig": "pub service p.Store"},
+{"name": "p.Store.Fixed", "kind": "layer", "file": "p.blood", "sig": "priv layer p.Store.Fixed: Store"},
+{"name": "p.f", "kind": "fn", "file": "p.blood", "sig": "pub fn p.f(x: u64, floor: u64 = lowest()) -> u64 requires x >= floor"},
+{"name": "p.lowest", "kind": "fn", "file": "p.blood", "sig": "fn p.lowest() -> u64"},
+{"name": "p.raw", "kind": "fn", "file": "p.blood", "sig": "priv fn p.raw() -> u64"},
+{"name": "bind.Eq_for_TooLarge", "kind": "impl", "file": "std/bind/pack.blood", "sig": "impl std.Eq for bind.TooLarge"},
+{"name": "bind.Eq_for_VarintStatus", "kind": "impl", "file": "std/bind/scalars.blood", "sig": "impl std.Eq for bind.VarintStatus"}
+]

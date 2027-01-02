@@ -1,0 +1,7 @@
+[
+{"name": "app.keep", "kind": "fn", "file": "app/app.blood", "sig": "pub fn app.keep(s: secret.Secret, x: u64) -> secret.Secret requires money.ok(x)"},
+{"name": "money.ok", "kind": "fn", "file": "money/money.blood", "sig": "pub fn money.ok(x: u64) -> bool"},
+{"name": "secret.Secret", "kind": "struct", "file": "money/secret.blood", "sig": "pub struct secret.Secret"},
+{"name": "bind.Eq_for_TooLarge", "kind": "impl", "file": "std/bind/pack.blood", "sig": "impl std.Eq for bind.TooLarge"},
+{"name": "bind.Eq_for_VarintStatus", "kind": "impl", "file": "std/bind/scalars.blood", "sig": "impl std.Eq for bind.VarintStatus"}
+]

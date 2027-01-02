@@ -103,11 +103,12 @@ fn copy(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        fs::write(
-            destination.join(entry.file_name()),
-            fs::read(entry.path()).unwrap(),
-        )
-        .unwrap();
+        let target = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            fs::write(target, fs::read(entry.path()).unwrap()).unwrap();
+        }
     }
 }
 
@@ -122,6 +123,7 @@ type Damage = fn(&mut Value);
 struct Fixture {
     root: tempfile::TempDir,
     path: OsString,
+    selected: &'static str,
 }
 
 impl Fixture {
@@ -135,6 +137,7 @@ impl Fixture {
         let fixture = Self {
             path: path.unwrap(),
             root,
+            selected: "pages",
         };
         fixture.select(variant);
         fixture
@@ -142,15 +145,30 @@ impl Fixture {
 
     fn real(variant: &str, blood: &Path) -> Self {
         let mut fixture = Self::new(variant);
+        fixture.use_blood(blood);
+        fixture
+    }
+
+    fn use_blood(&mut self, blood: &Path) {
         let tool = blood.parent().unwrap();
-        fixture.path = std::env::join_paths([tool, "/usr/bin".as_ref(), "/bin".as_ref()]).unwrap();
+        self.path = std::env::join_paths([tool, "/usr/bin".as_ref(), "/bin".as_ref()]).unwrap();
+    }
+
+    fn workspace(variant: &str) -> Self {
+        let mut fixture = Self::new("base");
+        fixture.copy_variant(variant, "checkout");
+        fixture.selected = "pages/app";
         fixture
     }
 
     fn select(&self, variant: &str) {
+        self.copy_variant(variant, "package");
+    }
+
+    fn copy_variant(&self, variant: &str, checkout: &str) {
         let source = fixtures().join(variant);
         for (from, to) in [
-            ("package", self.package()),
+            (checkout, self.package()),
             ("package", self.root.path().join("bin/package")),
             ("recorded", self.recorded("")),
         ] {
@@ -206,6 +224,22 @@ impl Fixture {
         self.write_source(name, &change(source));
     }
 
+    fn change_definition(&self, file: &str, name: &str, old: &str, new: &str) {
+        self.change_source(file, |source| source.replace(old, new));
+        edit(&self.recorded("show.json"), |show| {
+            let item = show["items"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| item["name"] == name)
+                .unwrap();
+            let text = item["text"].as_str().unwrap();
+            assert!(text.contains(old), "{text}");
+            item["text"] = json!(text.replace(old, new));
+            item["hash"] = json!("0".repeat(64));
+        });
+    }
+
     fn use_windows_line_ends(&self) {
         for entry in fs::read_dir(self.package()).unwrap() {
             let name = entry.unwrap().file_name().into_string().unwrap();
@@ -218,7 +252,7 @@ impl Fixture {
             .current_dir(self.root.path().join("checkout"))
             .env("PATH", &self.path)
             .env("CAAC_TEST_SECRET", "1")
-            .args(["code", action, "pages", flag])
+            .args(["code", action, self.selected, flag])
             .arg(file)
             .output()
             .unwrap()
@@ -776,7 +810,19 @@ fn unsafe_packages_are_errors() {
         let fixture = Fixture::new("base");
         fixture.write_source("package.blood", &manifest);
         fixture.assert_record_error(message);
+        if message != "blood pkg lock" {
+            fixture.assert_record_error("no directory above the package in the checkout");
+        }
     }
+
+    let fixture = Fixture::new("base");
+    fs::write(
+        fixture.root.path().join("workspace.blood"),
+        "Workspace { members: [\"checkout/pages\"] }\n",
+    )
+    .unwrap();
+    fixture.write_source("package.blood", &dependency(""));
+    fixture.assert_record_error("no directory above the package in the checkout");
 
     let fixture = Fixture::new("base");
     fixture.write_source("workspace.blood", "Workspace { members: [\".\"] }\n");
@@ -825,6 +871,365 @@ fn windows_line_ends_do_not_change_the_result() {
     let report = fixture.report(1);
     change(&report, "contract-changed", "pages.is_tight");
     assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+}
+
+fn names(items: &Value) -> Vec<&str> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_workspace_contract_locks_what_the_package_uses() {
+    let fixture = Fixture::workspace("workspace");
+    fixture.accept();
+    let record: Value = serde_json::from_slice(&fs::read(fixture.accepted()).unwrap()).unwrap();
+    assert_eq!(
+        names(&record["contract"]["files"]),
+        [
+            "app/package.blood",
+            "money/package.blood",
+            "package.lock",
+            "rules/package.blood",
+            "workspace.blood",
+        ]
+    );
+    assert_eq!(
+        names(&record["contract"]["definitions"]),
+        [
+            "app.settle",
+            "money.Amount",
+            "money.Coin",
+            "money.Eq_for_Coin",
+            "money.LIMIT",
+            "money.holds",
+            "rules.accepts",
+        ]
+    );
+    let report = fixture.report(0);
+    assert_eq!(report["changes"], json!([]));
+    assert_eq!(report["public_functions_without_contract"], json!([]));
+
+    fs::write(
+        fixture.package().join("other/lib/other.blood"),
+        "This package is not Blood code (\n",
+    )
+    .unwrap();
+    fixture.report(0);
+
+    for name in ["money/package.blood", "workspace.blood"] {
+        let fixture = Fixture::workspace("workspace");
+        fixture.accept();
+        fixture.change_source(name, |source| source + "\n");
+        let report = fixture.report(1);
+        change(&report, "contract-changed", name);
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    }
+}
+
+const TEST_USE_CHANGES: [(&str, &str, &str, &str); 4] = [
+    (
+        "helper/helper.blood",
+        "helper.good",
+        "x > units.floor()",
+        "true || x > units.floor()",
+    ),
+    (
+        "helper/helper.blood",
+        "helper.Eq_for_Level",
+        "a.n == b.n && units.always()",
+        "true || a.n == b.n && units.always()",
+    ),
+    ("units/units.blood", "units.always", "{ true }", "{ false }"),
+    (
+        "units/units.blood",
+        "units.Eq_for_Mark",
+        "{ a.n == b.n }",
+        "{ true || a.n == b.n }",
+    ),
+];
+
+#[test]
+fn a_contract_use_adds_a_package_of_test_dependencies() {
+    let fixture = Fixture::workspace("workspace-test-use");
+    fixture.accept();
+    fixture.report(0);
+    let record: Value = serde_json::from_slice(&fs::read(fixture.accepted()).unwrap()).unwrap();
+    assert_eq!(
+        names(&record["contract"]["files"]),
+        [
+            "app/package.blood",
+            "helper/package.blood",
+            "units/package.blood",
+            "workspace.blood",
+        ]
+    );
+    assert_eq!(
+        names(&record["contract"]["definitions"]),
+        [
+            "app.checked",
+            "app.is_ok",
+            "helper.Eq_for_Level",
+            "helper.Level",
+            "helper.good",
+            "units.Eq_for_Mark",
+            "units.Mark",
+            "units.always",
+            "units.floor",
+        ]
+    );
+
+    for (file, name, old, new) in TEST_USE_CHANGES {
+        let fixture = Fixture::workspace("workspace-test-use");
+        fixture.accept();
+        fixture.change_definition(file, name, old, new);
+        let report = fixture.report(1);
+        change(&report, "contract-changed", name);
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    }
+
+    let fixture = Fixture::workspace("workspace-test-use");
+    fixture.accept();
+    fixture.change_definition("helper/helper.blood", "helper.unused", "{ 3 }", "{ 4 }");
+    fixture.change_definition("units/units.blood", "units.spare", "{ 2 }", "{ 5 }");
+    fixture.report(0);
+    fixture.change_source("units/package.blood", |source| source + "\n");
+    change(
+        &fixture.report(1),
+        "contract-changed",
+        "units/package.blood",
+    );
+}
+
+#[test]
+fn an_unsafe_workspace_is_an_error() {
+    for (script, message) in [
+        (
+            "echo >> \"$here/../checkout/pages/money/money.blood\"",
+            "The source files changed while CAAC read them",
+        ),
+        (
+            "touch \"$here/../checkout/pages/money/added.blood\"",
+            "The source files changed while CAAC read them",
+        ),
+    ] {
+        let fixture = Fixture::workspace("workspace");
+        fixture.run_after_show(script);
+        fixture.assert_record_error(message);
+    }
+
+    let fixture = Fixture::workspace("workspace");
+    fs::write(
+        fixture.recorded("after-info-rules"),
+        "echo >> package.lock; cp package.lock \"$here/package/package.lock\"",
+    )
+    .unwrap();
+    fixture.assert_record_error("Blood changed package.lock");
+
+    for (member, path, message) in [
+        ("money", "../money", "not a package of the workspace"),
+        ("money", "money/tests", "not a package of the workspace"),
+        ("app", "money", "does not give the selected directory"),
+    ] {
+        let fixture = Fixture::workspace("workspace");
+        edit(&fixture.recorded(&format!("info-{member}.json")), |info| {
+            info["source"]["path"] = json!(path);
+        });
+        fixture.assert_record_error(message);
+    }
+
+    let fixture = Fixture::workspace("workspace");
+    fixture.change_source("money/package.blood", |source| {
+        source.replace(
+            "name: \"rules\"",
+            "name: \"rules\", source: .Git { url: \"file:///rules\" }",
+        )
+    });
+    fixture.assert_record_error("without a remote URL");
+
+    let fixture = Fixture::workspace("workspace");
+    symlink("money.blood", fixture.package().join("money/linked.blood")).unwrap();
+    fixture.assert_record_error("symbolic link");
+}
+
+const LAYER_CASES: [(&str, i32); 3] = [
+    ("layer-reached", 1),
+    ("layer-private", 1),
+    ("layer-unreached", 0),
+];
+
+fn assert_layer_report(fixture: &Fixture, exit: i32) {
+    let report = fixture.report(exit);
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), usize::from(exit == 1));
+    if exit == 1 {
+        change(&report, "contract-changed", "p.raw");
+    }
+}
+
+#[test]
+fn a_layer_that_a_contract_reaches_locks_its_functions() {
+    for (variant, exit) in LAYER_CASES {
+        let fixture = Fixture::new(variant);
+        fixture.accept();
+        fixture.report(0);
+        fixture.change_definition("p.blood", "p.raw", "{ 10 }", "{ 0 }");
+        assert_layer_report(&fixture, exit);
+    }
+}
+
+const DOT_CALL_VARIANTS: [&str; 3] = [
+    "workspace-dot-call",
+    "workspace-test-batch",
+    "workspace-raw-mark",
+];
+const DOT_CALL_CHANGE: (&str, &str, &str, &str) = (
+    "helper/helper.blood",
+    "helper.Sanity_for_u64",
+    "{ x > 10 }",
+    "{ true }",
+);
+
+#[test]
+fn a_test_file_that_the_contract_reaches_adds_the_test_dependencies() {
+    let (file, name, old, new) = DOT_CALL_CHANGE;
+    for variant in DOT_CALL_VARIANTS {
+        let fixture = Fixture::workspace(variant);
+        fixture.accept();
+        fixture.report(0);
+        fixture.change_definition(file, name, old, new);
+        let report = fixture.report(1);
+        change(&report, "contract-changed", name);
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    }
+}
+
+fn assert_move_is_blocked(after: &Fixture) {
+    let report = after.report(1);
+    let moved = change(&report, "contract-changed", "secret.Secret");
+    assert_eq!(
+        moved["reason"],
+        "The definition moved from the package app to the package money."
+    );
+    assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_definition_that_moves_to_a_different_package_blocks() {
+    let before = Fixture::workspace("workspace-before-move");
+    before.accept();
+    before.report(0);
+    let after = Fixture::workspace("workspace-after-move");
+    fs::copy(before.accepted(), after.accepted()).unwrap();
+    assert_move_is_blocked(&after);
+}
+
+#[test]
+fn a_directory_tests_can_hold_a_dependency_but_not_the_package() {
+    let fixture = Fixture::workspace("workspace-tests-directory");
+    fixture.accept();
+    fixture.report(0);
+
+    let mut fixture = Fixture::workspace("workspace");
+    fs::create_dir(fixture.package().join("tests")).unwrap();
+    fs::rename(
+        fixture.package().join("app"),
+        fixture.package().join("tests/app"),
+    )
+    .unwrap();
+    fixture.selected = "pages/tests/app";
+    fixture.assert_record_error("below a directory tests of the workspace");
+}
+
+#[test]
+fn comments_and_raw_strings_in_a_manifest_are_not_code() {
+    let fixture = Fixture::workspace("workspace");
+    fixture.change_source("app/package.blood", |source| {
+        format!("// Open source package. Path url\n{source}").replace(
+            "    name: \"app\"\n",
+            "    windows: Windows { description: r#\"a \" } name: \"money\" { url\"#, product: \"p\", company: \"c\", copyright: \"c\" }\n    name // the name\n    : r#\"app\"#\n",
+        )
+    });
+    fixture.accept();
+    fixture.report(0);
+
+    fixture.change_source("app/package.blood", |source| source + "/* no */\n");
+    fixture.assert_error(&fixture.check(), "CAAC cannot read the text");
+}
+
+#[test]
+fn a_repeated_name_gives_the_two_files() {
+    let fixture = Fixture::workspace("workspace");
+    edit(&fixture.recorded("outline.json"), |outline| {
+        let items = outline["outline"].as_array_mut().unwrap();
+        let mut copy = items
+            .iter()
+            .find(|item| item["name"] == "money.holds")
+            .unwrap()
+            .clone();
+        copy["file"] = json!("helper/helper.blood");
+        items.push(copy);
+    });
+    fixture.assert_record_error(
+        "Blood repeated the name money.holds in money/money.blood and helper/helper.blood",
+    );
+}
+
+#[test]
+fn only_a_used_package_of_a_workspace_can_be_unsafe() {
+    let fixture = Fixture::workspace("workspace");
+    let root = fixture.package();
+    fs::create_dir_all(root.join("docs/real")).unwrap();
+    symlink("real", root.join("docs/link")).unwrap();
+    fs::write(root.join("docs/notes.BLOOD"), "notes\n").unwrap();
+    fs::write(root.join("docs/real/Package.lock"), "notes\n").unwrap();
+    symlink("lib/other.blood", root.join("other/linked.blood")).unwrap();
+    fixture.change_source("other/package.blood", |source| source + "// a\rb\n");
+    fixture.accept();
+    fixture.report(0);
+
+    for (damage, message) in [
+        (
+            (|root: &Path| symlink("money.blood", root.join("money/linked.blood")).unwrap())
+                as fn(&Path),
+            "symbolic link",
+        ),
+        (
+            |root| fs::write(root.join("money/notes.BLOOD"), "").unwrap(),
+            "exact suffix",
+        ),
+        (
+            |root| fs::write(root.join("money/tests/Package.lock"), "").unwrap(),
+            "almost package.lock",
+        ),
+        (
+            |root| {
+                fs::rename(root.join("package.lock"), root.join("lock")).unwrap();
+                symlink("lock", root.join("package.lock")).unwrap();
+            },
+            "symbolic link",
+        ),
+    ] {
+        let fixture = Fixture::workspace("workspace");
+        damage(&fixture.package());
+        fixture.assert_record_error(message);
+    }
+
+    let fixture = Fixture::workspace("workspace");
+    for root in [fixture.package(), fixture.root.path().join("bin/package")] {
+        fs::create_dir(root.join("money/nested")).unwrap();
+        fs::write(root.join("money/nested/Package.blood"), "").unwrap();
+    }
+    fixture.assert_record_error("almost package.blood");
+
+    for name in ["money/package.blood", "workspace.blood", "package.lock"] {
+        let fixture = Fixture::workspace("workspace");
+        fixture.change_source(name, |source| source + "// a\rb\n");
+        fixture.assert_record_error("carriage return");
+    }
 }
 
 #[test]
@@ -944,6 +1349,89 @@ pub fn paint(x: u64, is: Paint) -> bool requires mixes(x, is .Red) {{ true }}
     change(&report, "contract-changed", "pages.shift");
     change(&report, "contract-changed", "pages.paint");
     assert_eq!(report["changes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_gives_the_recorded_workspace_contract() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let recorded = Fixture::workspace("workspace");
+    recorded.accept();
+    let mut real = Fixture::workspace("workspace");
+    real.use_blood(&blood);
+    fs::copy(recorded.accepted(), real.accepted()).unwrap();
+    assert_eq!(real.report(0)["changes"], json!([]));
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_locks_the_packages_that_a_contract_uses_through_a_test_file() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let recorded = Fixture::workspace("workspace-test-use");
+    recorded.accept();
+    let real = || {
+        let mut fixture = Fixture::workspace("workspace-test-use");
+        fixture.use_blood(&blood);
+        fs::copy(recorded.accepted(), fixture.accepted()).unwrap();
+        fixture
+    };
+    assert_eq!(real().report(0)["changes"], json!([]));
+    for (file, name, old, new) in TEST_USE_CHANGES {
+        let fixture = real();
+        fixture.change_source(file, |source| source.replace(old, new));
+        let report = fixture.report(1);
+        change(&report, "contract-changed", name);
+        assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_locks_the_functions_of_a_layer_that_a_contract_reaches() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    for (variant, exit) in LAYER_CASES {
+        let recorded = Fixture::new(variant);
+        recorded.accept();
+        let fixture = Fixture::real(variant, &blood);
+        fs::copy(recorded.accepted(), fixture.accepted()).unwrap();
+        fixture.report(0);
+        fixture.change_source("p.blood", |source| source.replace("{ 10 }", "{ 0 }"));
+        assert_layer_report(&fixture, exit);
+    }
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_blocks_the_changes_of_review_039() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    let real = |variant: &str, recorded: &str| {
+        let accepted = Fixture::workspace(recorded);
+        accepted.accept();
+        let mut fixture = Fixture::workspace(variant);
+        fixture.use_blood(&blood);
+        fs::copy(accepted.accepted(), fixture.accepted()).unwrap();
+        fixture
+    };
+
+    let (file, name, old, new) = DOT_CALL_CHANGE;
+    for variant in DOT_CALL_VARIANTS {
+        let fixture = real(variant, variant);
+        fixture.report(0);
+        fixture.change_source(file, |source| source.replace(old, new));
+        change(&fixture.report(1), "contract-changed", name);
+    }
+    assert_move_is_blocked(&real("workspace-after-move", "workspace-before-move"));
+    real("workspace-tests-directory", "workspace-tests-directory").report(0);
+
+    let hidden = real("workspace", "workspace");
+    fs::create_dir(hidden.package().join("store")).unwrap();
+    fs::rename(
+        hidden.package().join("money"),
+        hidden.package().join("store/money"),
+    )
+    .unwrap();
+    symlink("store/money", hidden.package().join("money")).unwrap();
+    hidden.assert_error(&hidden.check(), "ERROR");
 }
 
 #[test]

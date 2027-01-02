@@ -1,0 +1,13 @@
+{"ok": true, "count": 11, "items": [
+{"name": "app.checked", "hash": "0e2afc337e5340ff8590797085ac7092f09d0f565da8c7fb76bfed05cc7fd3cb", "file": "app/app.blood", "text": "namespace app;\npub fn checked(value: u64) -> u64\n    requires is_ok(value)\n{\n    value\n}"},
+{"name": "app.is_ok", "hash": "94a509b9864bec11c3a3e6648d973e3295dd839feac5d9f2641b0266dc283445", "file": "app/app_tests.blood", "text": "namespace app;\nfn is_ok(value: u64) -> bool { helper.good(value) }"},
+{"name": "helper.Eq_for_Level", "hash": "d3da0e5d435fd8f298855b1fcd03d5e677b87bccd9e34908c44ee7cc655dc313", "file": "helper/helper.blood", "text": "namespace helper;\nimpl std.Eq for Level {\n    fn eq(a: Level, b: Level) -> bool { a.n == b.n && units.always() }\n}"},
+{"name": "helper.Level", "hash": "4957bf9e9e6b97be925caf6c7db32b516172cd33741d9376d79efc7812ce2013", "file": "helper/helper.blood", "text": "namespace helper;\npub struct Level { pub n: u64 }"},
+{"name": "helper.good", "hash": "6cb8f95cf56e47cb07a68554ad26cb3054180ebbb0edb595251d58d29908f73a", "file": "helper/helper.blood", "text": "namespace helper;\npub fn good(x: u64) -> bool { Level { n: x } == Level { n: x } && x > units.floor() }"},
+{"name": "helper.unused", "hash": "a008df8d8d16505651ed97067c67dd42e53bd40780abd23e4303fa32062e98af", "file": "helper/helper.blood", "text": "namespace helper;\npub fn unused() -> u64 { 3 }"},
+{"name": "units.Eq_for_Mark", "hash": "466ba4350d7b0f8570ef931eaa746fe839312f2206345df06abd4880cc010c27", "file": "units/units.blood", "text": "namespace units;\nimpl std.Eq for Mark {\n    fn eq(a: Mark, b: Mark) -> bool { a.n == b.n }\n}"},
+{"name": "units.Mark", "hash": "127b718b4b7a4ddd8dcf881c6537f4ae50703168fe2b9a7cc4680227b46e026c", "file": "units/units.blood", "text": "namespace units;\npub struct Mark { pub n: u64 }"},
+{"name": "units.always", "hash": "e55df0f79f4ecebe0d41595a680701b6ff89c1ceb065c6aacdc9a899393c9af3", "file": "units/units.blood", "text": "namespace units;\npub fn always() -> bool { true }"},
+{"name": "units.floor", "hash": "d2f36ced22ede55cf04a9fe9a857b6088c0b5e914e0f10c3a0a079a7df6de903", "file": "units/units.blood", "text": "namespace units;\npub fn floor() -> u64 { 1 }"},
+{"name": "units.spare", "hash": "851f90bc41cd85a27f29c7dac9764670f932a01b83823da470d89ba3004375c4", "file": "units/units.blood", "text": "namespace units;\npub fn spare() -> u64 { 2 }"}
+]}

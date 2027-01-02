@@ -1,0 +1,3 @@
+{"skipped": 0, "outline": [
+{"name": "app.keep", "file": "app/app.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "pub fn keep(x: u64) -> u64 requires money.ok(x)"}
+]}

@@ -1,0 +1,12 @@
+{"ok": true, "count": 10, "items": [
+{"name": "app.settle", "hash": "177c096bea3f686451a05830e0e22eaf1b48b480fe799ac106a078545fdbef11", "file": "app/app.blood", "text": "namespace app;\npub fn settle(coin: money.Coin, amount: money.Amount) -> money.Coin\n    requires money.holds(coin, amount)\n    ensures { paid => paid == coin }\n{\n    coin\n}"},
+{"name": "helper.sample", "hash": "8000f2456c427d0fd57657cfea2ee490503942f7f8bb605ee985e883faea1dca", "file": "helper/helper.blood", "text": "namespace helper;\npub fn sample() -> u64 { 26 }"},
+{"name": "money.Amount", "hash": "fcfdfea603429ca2675817163389ee1305ce17dd55b08a1f869a12c5b48e982c", "file": "money/money.blood", "text": "namespace money;\npub type Amount = u64 where self <= LIMIT"},
+{"name": "money.Coin", "hash": "ff257282fdf648f3fea448b57de121e0c5a766df53f9cf61e356a8ac2bd7dc99", "file": "money/money.blood", "text": "namespace money;\npub struct Coin { pub cents: u64 }"},
+{"name": "money.Eq_for_Coin", "hash": "69cf33bcbd1a4a96ac765300a4b37f5116abd708ba4ed92cbcea678a8c8cf2bc", "file": "money/money.blood", "text": "namespace money;\nimpl std.Eq for Coin {\n    fn eq(a: Coin, b: Coin) -> bool { a.cents == b.cents }\n}"},
+{"name": "money.LIMIT", "hash": "8a8b03d147d3679b2304f6a4a5fd7ad294a98c6b07fd39c66063c6b85ca6ad10", "file": "money/money.blood", "text": "namespace money;\npub const LIMIT: u64 = 1000"},
+{"name": "money.holds", "hash": "e5fb73b307b3ec3b722720b7eafcd4c5484f06d0a822c943942768839b5509e0", "file": "money/money.blood", "text": "namespace money;\npub fn holds(coin: Coin, amount: Amount) -> bool { rules.accepts(amount) && coin.cents <= LIMIT }"},
+{"name": "money.sample_cents", "hash": "ffc3508ebf9e93e14557e6766adf9019a28dccf296285dbe0b033a267e94332c", "file": "money/tests/samples.blood", "text": "namespace money;\npub fn sample_cents() -> u64 { 5 }"},
+{"name": "money.unused_total", "hash": "88820410d218b8cb82337c73d0776acb4b4b227e2e311c894e947a4ad71e5dd8", "file": "money/money.blood", "text": "namespace money;\npub fn unused_total(coin: Coin) -> u64 { coin.cents + 1 }"},
+{"name": "rules.accepts", "hash": "6b8ba65b80e15fc159a8f2840e246370f4be867c460b04235e3e9dd8c337ce7a", "file": "rules/rules.blood", "text": "namespace rules;\npub fn accepts(value: u64) -> bool { value <= 1000 }"}
+]}

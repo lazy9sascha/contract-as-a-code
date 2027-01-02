@@ -1,0 +1,7 @@
+namespace app
+
+pub fn settle(x: u64) -> u64
+    requires ok(x)
+{
+    x
+}

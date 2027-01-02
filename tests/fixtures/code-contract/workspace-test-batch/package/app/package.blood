@@ -1,0 +1,5 @@
+Package {
+    name: "app"
+    test_deps: [Dep { name: "helper" }]
+    batches: [Batch { name: "checks", marks: [.Test], include: ["app/checks.blood"] }]
+}

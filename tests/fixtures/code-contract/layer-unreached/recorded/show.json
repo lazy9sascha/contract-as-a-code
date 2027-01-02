@@ -1,0 +1,7 @@
+{"ok": true, "count": 5, "items": [
+{"name": "p.Store", "hash": "46121061577a9bfdb6d97ac25b64af5444fe38a7e11a43e1fa9c0760d9525b80", "file": "p.blood", "text": "namespace p;\npub service Store { fn load() -> u64 }"},
+{"name": "p.Store.Fixed", "hash": "e1f1c1c11a964076a2ea63bd53e5ee6b2e0e15f88d36670aaacb18cbcbf49dd5", "file": "p.blood", "text": "namespace p;\npub layer Store.Fixed: Store { fn load() -> u64 { raw() } }"},
+{"name": "p.f", "hash": "6c24f0951efc880b15093ff954b3f64b244ff09756dbf0658b54ebc9005d48b5", "file": "p.blood", "text": "namespace p;\npub fn f(x: u64, floor: u64 = 1) -> u64\n    requires x >= floor\n{\n    x\n}"},
+{"name": "p.lowest", "hash": "732548412d742cc2cf0dd0c9411f499511d7591b86042013e0450e953adf1832", "file": "p.blood", "text": "namespace p;\nfn lowest() -> u64 { provide { Store.Fixed } { Store.load() } }"},
+{"name": "p.raw", "hash": "d8b765902034f7026602eb5ccbdbde684b8ec46a47046f143755f7598d339e7c", "file": "p.blood", "text": "namespace p;\npriv fn raw() -> u64 { 10 }"}
+]}

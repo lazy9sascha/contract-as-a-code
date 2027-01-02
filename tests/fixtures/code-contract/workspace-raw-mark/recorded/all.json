@@ -1,0 +1,8 @@
+[
+{"name": "app.ok", "kind": "fn", "file": "app/checks.blood", "sig": "fn app.ok(x: u64) -> bool"},
+{"name": "app.settle", "kind": "fn", "file": "app/app.blood", "sig": "pub fn app.settle(x: u64) -> u64 requires ok(x)"},
+{"name": "helper.Sanity", "kind": "trait", "file": "helper/helper.blood", "sig": "pub trait helper.Sanity"},
+{"name": "helper.Sanity_for_u64", "kind": "impl", "file": "helper/helper.blood", "sig": "impl Sanity for u64"},
+{"name": "bind.Eq_for_TooLarge", "kind": "impl", "file": "std/bind/pack.blood", "sig": "impl std.Eq for bind.TooLarge"},
+{"name": "bind.Eq_for_VarintStatus", "kind": "impl", "file": "std/bind/scalars.blood", "sig": "impl std.Eq for bind.VarintStatus"}
+]

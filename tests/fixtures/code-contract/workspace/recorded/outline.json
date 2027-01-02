@@ -1,0 +1,11 @@
+{"skipped": 0, "outline": [
+{"name": "app.settle", "file": "app/app.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "pub fn settle(coin: money.Coin, amount: money.Amount) -> money.Coin requires money.holds(coin, amount) ensures { paid => paid == coin }"},
+{"name": "helper.sample", "file": "helper/helper.blood", "module": "helper", "kind": "fn", "visibility": "pub", "sig": "pub fn sample() -> u64"},
+{"name": "money.Amount", "file": "money/money.blood", "module": "money", "kind": "refined", "visibility": "pub", "sig": "pub type money.Amount = u64 where self <= LIMIT"},
+{"name": "money.Coin", "file": "money/money.blood", "module": "money", "kind": "struct", "visibility": "pub", "sig": "pub struct money.Coin"},
+{"name": "money.Eq_for_Coin", "file": "money/money.blood", "module": "money", "kind": "impl", "visibility": "pub", "sig": "impl std.Eq for Coin"},
+{"name": "money.LIMIT", "file": "money/money.blood", "module": "money", "kind": "const", "visibility": "pub", "sig": "pub const LIMIT: u64"},
+{"name": "money.holds", "file": "money/money.blood", "module": "money", "kind": "fn", "visibility": "pub", "sig": "pub fn holds(coin: Coin, amount: Amount) -> bool"},
+{"name": "money.unused_total", "file": "money/money.blood", "module": "money", "kind": "fn", "visibility": "pub", "sig": "pub fn unused_total(coin: Coin) -> u64"},
+{"name": "rules.accepts", "file": "rules/rules.blood", "module": "rules", "kind": "fn", "visibility": "pub", "sig": "pub fn accepts(value: u64) -> bool"}
+]}

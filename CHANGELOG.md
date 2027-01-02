@@ -2,6 +2,24 @@
 
 [Machine-readable changelog](CHANGELOG.json)
 
+## [Unreleased]
+
+### Feature map
+
+- **Workspace packages.** `caac code` reads a Blood package that uses other packages of the same workspace. The contract includes each definition that it uses there. [Guide and limits](docs/code-contract.md)
+- **Layers.** If a default value reaches a layer, CAAC also locks the functions that the layer calls. In 0.17.0-alpha.1, a weaker function there can pass. If a contract of your package uses a layer, record and accept it again.
+- **Manifest text.** Comments and strings in `package.blood` no longer count as dependencies.
+
+### Workflow
+
+```mermaid
+flowchart LR
+    Package["Select one package"] --> Local{"Local dependency?"}
+    Local -->|Yes| Workspace["Read the workspace packages that it uses"]
+    Local -->|No| Record["Record or check the contract"]
+    Workspace --> Record
+```
+
 ## [0.17.0-alpha.1]
 
 This is a prerelease. The commands and the file format of `caac code` can change.

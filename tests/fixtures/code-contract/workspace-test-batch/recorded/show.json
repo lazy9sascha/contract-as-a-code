@@ -1,0 +1,5 @@
+{"ok": true, "count": 3, "items": [
+{"name": "app.ok", "hash": "1c42458eeba061e263a69caf0e4902e981bcb06ebf5322cf99971cc0be9bb843", "file": "app/checks.blood", "text": "namespace app;\nfn ok(x: u64) -> bool { x.verify_val() }"},
+{"name": "helper.Sanity", "hash": "0b3c901f52669591c4ca42af7352e3f1b4800e527aa971d4d785f7d95cd1386b", "file": "helper/helper.blood", "text": "namespace helper;\npub trait Sanity { fn verify_val(x: Self) -> bool }"},
+{"name": "helper.Sanity_for_u64", "hash": "d33ba3e7710328157a5fce34622c5c744b09b4e23b02c5c9907c37ac16c6527d", "file": "helper/helper.blood", "text": "namespace helper;\nimpl Sanity for u64 { fn verify_val(x: u64) -> bool { x > 10 } }"}
+]}

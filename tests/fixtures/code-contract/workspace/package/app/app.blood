@@ -1,0 +1,8 @@
+namespace app
+
+pub fn settle(coin: money.Coin, amount: money.Amount) -> money.Coin
+    requires money.holds(coin, amount)
+    ensures { paid => paid == coin }
+{
+    coin
+}

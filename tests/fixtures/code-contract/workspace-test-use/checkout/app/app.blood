@@ -1,0 +1,7 @@
+namespace app
+
+pub fn checked(value: u64) -> u64
+    requires is_ok(value)
+{
+    value
+}

@@ -8,7 +8,14 @@ refuse() {
 }
 [ -z "${CAAC_TEST_SECRET+set}" ] || refuse "the environment is not cleared"
 [ -d "$HOME" ] && [ -z "$(ls -A "$HOME")" ] || refuse "HOME is not empty"
-diff -r "$here/package" . >&2 || refuse "the sources differ from the recorded sources"
+if [ "${2-} ${3-}" = "pkg info" ]; then
+    manifests=$(cd "$here/package" && find . -type f \
+        \( -name workspace.blood -o -name package.lock -o -iname package.blood \) -exec cksum {} + | sort -k3)
+    [ "$(find . -type f -exec cksum {} + | sort -k3)" = "$manifests" ] ||
+        refuse "the copy does not contain exactly the recorded manifests"
+else
+    diff -r "$here/package" . >&2 || refuse "the sources differ from the recorded sources"
+fi
 
 if [ "$*" = "-V" ]; then
     exec cat "$here/recorded/version.txt"
@@ -29,6 +36,12 @@ case "$*" in
         cat "$here/recorded/show.json"
         if [ -f "$here/recorded/after-show" ]; then
             . "$here/recorded/after-show"
+        fi
+        ;;
+    "pkg info "*)
+        cat "$here/recorded/info-$3.json"
+        if [ -f "$here/recorded/after-info-$3" ]; then
+            . "$here/recorded/after-info-$3"
         fi
         ;;
     *) refuse "unexpected arguments: $*" ;;
