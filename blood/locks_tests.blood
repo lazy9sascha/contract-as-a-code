@@ -61,7 +61,7 @@ fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
     let function = found_sample("p.f", "fn", "pub fn p.f$signature", "")
     function.visibility = .Some("pub")
     found.insert("p.f", move function)
-    match locks(found)?.lookup("p.f") {
+    match locks(found, Map.new())?.lookup("p.f") {
         .Some(locked) => .Some(locked.lock),
         .None => .None,
     }
@@ -190,10 +190,109 @@ test "a lock follows each name that a signature uses" {
     found.insert("p.b", found_sample("p.b", "fn", "fn p.b() -> u64", "fn b() -> u64 { c() }"))
     found.insert("p.c", found_sample("p.c", "fn", "fn p.c() -> u64", "fn c() -> u64 { 1 }"))
     found.insert("p.d", found_sample("p.d", "fn", "fn p.d() -> u64", "fn d() -> u64 { 1 }"))
-    let result = locks(found)?
+    let result = locks(found, Map.new())?
     assert result.len() == 3
     assert !result.contains("p.d")
     let helper = result.lookup("p.c") ?? Locked { lock: .Signature, used_by: .None }
     assert helper.lock == .Definition
     assert helper.used_by == Option.Some("p.b")
+}
+
+test "a referenced layer is followed once and an unreferenced layer stays opaque" {
+    let found: Map<str, Found> = Map.new()
+    let service = found_sample("p.Store", "service", "", "service Store default Fixed")
+    service.visibility = .Some("pub")
+    found.insert("p.Store", move service)
+    let fixed = found_sample("p.Store.Fixed", "layer", "", "layer Fixed: Store { raw() }")
+    fixed.visibility = .Some("priv")
+    found.insert("p.Store.Fixed", move fixed)
+    let other = found_sample("p.Store.Other", "layer", "", "layer Other: Store { hidden() }")
+    other.visibility = .Some("pub")
+    found.insert("p.Store.Other", move other)
+    found.insert("p.raw", found_sample("p.raw", "fn", "fn p.raw()", "fn raw() { Fixed }"))
+    found.insert("p.hidden", found_sample("p.hidden", "fn", "fn p.hidden()", "fn hidden() {}"))
+    let result = locks(found, Map.new())?
+    let reached = result.get("p.Store.Fixed")?
+    assert reached.followed_layer && reached.used_by.is_none()
+    assert !result.get("p.Store.Other")?.followed_layer
+    assert result.get("p.raw")?.used_by == .Some("p.Store.Fixed")
+    assert !result.contains("p.hidden")
+}
+
+test "selected and contract impls follow helpers but inactive dependency impls do not" {
+    let found: Map<str, Found> = Map.new()
+    let deps: Map<str, bool> = Map.new()
+    found.insert("p.Eq", found_sample("p.Eq", "impl", "", "impl Eq { local() }"))
+    found.insert("p.local", found_sample("p.local", "fn", "", "fn local() {}"))
+    found.insert("d.Show", found_sample("d.Show", "impl", "", "impl Show { display() }"))
+    found.insert("d.display", found_sample("d.display", "fn", "", "fn display() {}"))
+    found.insert("t.Hash", found_sample("t.Hash", "impl", "", "impl Hash { unused() }"))
+    let public = found_sample("d.unused", "fn", "pub fn d.unused()", "pub fn unused() {}")
+    public.visibility = .Some("pub")
+    found.insert("d.unused", move public)
+    for key in ["d.Show", "d.display", "d.unused"] { deps.insert(key.clone(), true) }
+    deps.insert("t.Hash", false)
+    let result = locks(found, deps)?
+    assert result.len() == 4
+    assert result.get("p.local")?.used_by == .Some("p.Eq")
+    assert result.get("d.display")?.used_by == .Some("d.Show")
+    assert !result.contains("t.Hash") && !result.contains("d.unused")
+}
+
+test "a signature follows types and all matching helpers from defaults and clauses" {
+    let found: Map<str, Found> = Map.new()
+    let deps: Map<str, bool> = Map.new()
+    let f = found_sample("p.f", "fn", "pub fn p.f(n: Num = value()) requires valid(n) ensures { r => check(r) }", "")
+    f.visibility = .Some("pub")
+    found.insert("p.f", move f)
+    found.insert("d.Num", found_sample("d.Num", "struct", "", "struct Num {}"))
+    for key in ["d.value", "e.value", "d.valid", "d.check", "d.n", "d.values"] {
+        found.insert(key.clone(), found_sample(key, "fn", "", ""))
+        deps.insert(key.clone(), false)
+    }
+    deps.insert("d.Num", true)
+    let result = locks(found, deps)?
+    assert result.get("p.f")?.lock == .Signature
+    for key in ["d.Num", "d.value", "e.value", "d.valid", "d.check", "d.n"] {
+        assert result.get(key)?.lock == .Definition && result.get(key)?.used_by == .Some("p.f")
+    }
+    assert !result.contains("d.values")
+}
+
+test "functions before a default are excluded and quoted defaults include interpolators" {
+    let found: Map<str, Found> = Map.new()
+    let f = found_sample("p.f", "fn", "pub fn p.f(unused: str = \"text\")", "")
+    f.visibility = .Some("pub")
+    found.insert("p.f", move f)
+    for key in ["p.begin", "p.lit", "p.val", "p.finish", "p.unused"] {
+        found.insert(key.clone(), found_sample(key, "fn", "", ""))
+    }
+    let result = locks(found, Map.new())?
+    assert result.len() == 5 && !result.contains("p.unused")
+    for key in ["p.begin", "p.lit", "p.val", "p.finish"] {
+        assert result.get(key)?.used_by == .Some("p.f")
+    }
+}
+
+test "the lock predicates reject a missing seed, an incomplete search and a missing user" {
+    let found: Map<str, Found> = Map.new()
+    found.insert("p.Eq", found_sample("p.Eq", "impl", "", "impl Eq { helper() }"))
+    found.insert("p.helper", found_sample("p.helper", "fn", "", ""))
+    let result: Map<str, Locked> = Map.new()
+    assert !includes_initial(found, Map.new(), result)
+    result.insert("p.Eq", Locked { lock: .Definition, used_by: .None })
+    assert !closed_under_names(found, result)
+    result.insert("p.helper", Locked { lock: .Definition, used_by: .Some("missing") })
+    assert !has_reasons(found, Map.new(), result)
+    result.insert("p.helper", Locked { lock: .Definition, used_by: .None })
+    assert !has_reasons(found, Map.new(), result)
+}
+
+test "empty words do not match and dotted names end in the final ASCII word" {
+    assert word_positions("abc", "").is_empty()
+    assert !lists_agree("", "fn", "fn f()", "fn f()")
+    assert final_word("p.r#begin") == "begin"
+    assert final_word("p.Thing<T>") == "T"
+    assert final_word("...") == "..."
+    assert names("b a b 12 a") == ["12", "a", "b"]
 }

@@ -934,7 +934,7 @@ fails { Refused } {
         fail .Package { message: "The source files changed while CAAC read them" }
     }
 
-    let locked = locks(found)?
+    let locked = locks(found, Map.new())?
     assemble_package(version, move files, found, locked)?
 }
 

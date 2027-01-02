@@ -3,10 +3,11 @@ namespace caac
 /// One definition as Blood shows it. `visibility` is `.None` for a definition of a test file.
 pub struct Found { kind: str, signature: str, hash: str, text: str, visibility: Option<str> }
 
-/// The lock of one definition. `used_by` names the definition that made CAAC lock it.
-pub struct Locked { lock: Lock, used_by: Option<str> }
+/// `used_by` names the definition that caused this lock. A selected layer can be locked
+/// before a reference makes CAAC follow its body and set `followed_layer`.
+pub struct Locked { lock: Lock, used_by: Option<str>, followed_layer: bool = false }
 
-struct LockStep { user: str, used: Vec<str>, follows_functions: bool }
+priv struct LockStep { user: str, used: Vec<str>, follows_functions: bool }
 
 priv fn is_name_byte(byte: u8) -> bool {
     byte == '_' || std.text.is_ascii_alnum(byte)
@@ -26,25 +27,7 @@ priv fn holds_byte(set: str, byte: u8) -> bool {
 priv fn occurs(text: str, part: str) -> bool {
     if part.len() > text.len() { return false }
     for at in 0..text.len() - part.len() + 1 {
-        let same = true
-        for i in 0..part.len() {
-            if text.byte(at + i) != part.byte(i) { same = false }
-        }
-        if same { return true }
-    }
-    false
-}
-
-priv fn holds_word(found: Vec<str>, word: str) -> bool {
-    for item in found {
-        if item == word { return true }
-    }
-    false
-}
-
-priv fn holds_ascii_space(text: str) -> bool {
-    for i in 0..text.len() {
-        if std.text.is_ascii_space(text.byte(i)) { return true }
+        if matches_at(text, at, part) { return true }
     }
     false
 }
@@ -67,14 +50,6 @@ priv fn all_digits(text: str) -> bool {
     true
 }
 
-priv fn text_before(text: str, end: u64) -> str {
-    text[0..end].clone()
-}
-
-priv fn text_from(text: str, start: u64) -> str {
-    text[start..text.len()].clone()
-}
-
 priv fn trim_start_like_rust(text: str) -> str {
     let at: u64 = 0
     while at < text.len() {
@@ -82,7 +57,7 @@ priv fn trim_start_like_rust(text: str) -> str {
         if !std.text.is_whitespace(next.c) { break }
         at += next.len
     }
-    text_from(text, at)
+    text[at..text.len()].clone()
 }
 
 priv fn trim_end_like_rust(text: str) -> str {
@@ -93,26 +68,11 @@ priv fn trim_end_like_rust(text: str) -> str {
         at += next.len
         if !std.text.is_whitespace(next.c) { end = at }
     }
-    text_before(text, end)
+    text[0..end].clone()
 }
 
-priv fn trim_like_rust(text: str) -> str
-    ensures { trimmed => trimmed.len() <= text.len() }
-{
+priv fn trim_like_rust(text: str) -> str {
     trim_end_like_rust(trim_start_like_rust(text))
-}
-
-priv fn ascii_parts(text: str) -> Vec<str> {
-    let parts: Vec<str> = []
-    let start: u64 = 0
-    for i in 0..text.len() {
-        if std.text.is_ascii_space(text.byte(i)) {
-            if i > start { parts.push(text[start..i].clone()) }
-            start = i + 1
-        }
-    }
-    if text.len() > start { parts.push(text_from(text, start)) }
-    parts
 }
 
 priv fn runs_of(text: str, with_dots: bool) -> Vec<(u64, str)> {
@@ -125,20 +85,19 @@ priv fn runs_of(text: str, with_dots: bool) -> Vec<(u64, str)> {
             start = i + 1
         }
     }
-    if text.len() > start { runs.push((start, text_from(text, start))) }
+    if text.len() > start { runs.push((start, text[start..text.len()].clone())) }
     runs
 }
 
 priv fn words(text: str) -> Vec<str> {
     let found: Vec<str> = []
-    for run in runs_of(text, false) { found.push(run.1.clone()) }
+    let runs = runs_of(text, false)
+    for run in move runs { found.push(run.1) }
     found
 }
 
-priv fn word_positions(text: str, word: str) -> Vec<u64>
-    requires !word.is_empty()
-    ensures { positions => positions.len() * word.len() <= text.len() }
-{
+priv fn word_positions(text: str, word: str) -> Vec<u64> {
+    if word.is_empty() { return [] }
     let positions: Vec<u64> = []
     let from: u64 = 0
     while from <= text.len() {
@@ -152,44 +111,19 @@ priv fn word_positions(text: str, word: str) -> Vec<u64>
     positions
 }
 
-priv fn final_word(name: str) -> str
-    ensures { word => occurs(name, word) }
-{
+priv fn final_word(name: str) -> str {
     let found = words(name)
-    if found.is_empty() { name.clone() } else { found[found.len() - 1].clone() }
+    found.pop() ?? name.clone()
 }
 
-priv fn sorted_unique(move items: Vec<str>) -> Vec<str>
-    ensures { unique => is_strictly_sorted(unique) }
-{
+priv fn sorted_unique(move items: Vec<str>) -> Vec<str> {
     items.sort()
-    let unique: Vec<str> = []
-    for item in items {
-        if unique.is_empty() || unique[unique.len() - 1] != item { unique.push(item.clone()) }
-    }
-    unique
-}
-
-priv fn comes_before(left: str, right: str) -> bool {
-    let shared = if left.len() < right.len() { left.len() } else { right.len() }
-    for i in 0..shared {
-        if left.byte(i) != right.byte(i) { return left.byte(i) < right.byte(i) }
-    }
-    left.len() < right.len()
-}
-
-priv fn is_strictly_sorted(items: Vec<str>) -> bool {
-    for i in 1..items.len() {
-        if !comes_before(items[i - 1], items[i]) { return false }
-    }
-    true
+    items.dedup()
+    items
 }
 
 /// The words of a definition text. A quote can call an interpolator, so it adds its functions.
-pub fn names(text: str) -> Vec<str>
-    ensures { found => !occurs(text, "\"") || holds_word(found, "begin") }
-    ensures { found => is_strictly_sorted(found) }
-{
+pub fn names(text: str) -> Vec<str> {
     let found = words(text)
     if text.contains("\"") {
         for call in ["begin", "lit", "val", "finish"] { found.push(call.clone()) }
@@ -198,18 +132,13 @@ pub fn names(text: str) -> Vec<str>
 }
 
 /// The words from the first default value or contract clause of a signature.
-pub fn expression_names(signature: str) -> Vec<str>
-    ensures { found =>
-        occurs(signature, "=") || occurs(signature, "requires") || occurs(signature, "ensures")
-            || found.is_empty()
-    }
-{
+pub fn expression_names(signature: str) -> Vec<str> {
     let start = signature.len()
     for mark in ["=", "requires", "ensures"] {
         let at = signature.find(mark) ?? signature.len()
         if at < start { start = at }
     }
-    if start == signature.len() { [] } else { names(text_from(signature, start)) }
+    if start == signature.len() { [] } else { names(signature[start..signature.len()]) }
 }
 
 priv fn ends_with_name_or(text: str, symbols: str) -> bool {
@@ -221,7 +150,7 @@ priv fn ends_with_name_or(text: str, symbols: str) -> bool {
 priv fn ends_operand(part: str) -> bool {
     part != "requires" && part != "ensures"
         && (ends_with_name_or(part, ")]}\"'?")
-            || (part.ends_with(">") && ends_with_name_or(text_before(part, part.len() - 1), ")]>")))
+            || (part.ends_with(">") && ends_with_name_or(part[0..part.len() - 1], ")]>")))
 }
 
 priv fn starts_operand(part: str) -> bool {
@@ -231,10 +160,8 @@ priv fn starts_operand(part: str) -> bool {
 }
 
 /// Whether a signature on one line can hide a line break that ends an expression.
-pub fn can_hide_a_line_break(signature: str) -> bool
-    ensures { hides => !hides || holds_ascii_space(signature) }
-{
-    let parts = ascii_parts(signature)
+pub fn can_hide_a_line_break(signature: str) -> bool {
+    let parts = signature.split_whitespace()
     for index in 1..parts.len() {
         let is_pattern = parts[index].starts_with(".") && parts[index - 1] == "is" && index > 1
             && ends_operand(parts[index - 2])
@@ -246,28 +173,11 @@ pub fn can_hide_a_line_break(signature: str) -> bool
 }
 
 /// The text before the word `fn`, when it has an attribute.
-pub fn attributes(text: str) -> Option<str> fails { Refused }
-    ensures { found => keeps_the_start(text, found) }
-{
+pub fn attributes(text: str) -> Option<str> fails { Refused } {
     let positions = word_positions(text, "fn")
     if positions.is_empty() { fail .Tool { message: "Blood returned a function without the word fn" } }
-    let before = text_before(text, positions[positions.len() - 1])
+    let before = text[0..positions[positions.len() - 1]].clone()
     if before.contains("@") { .Some(before) } else { .None }
-}
-
-priv fn begins(text: str, prefix: str) -> bool {
-    if prefix.len() > text.len() { return false }
-    for i in 0..prefix.len() {
-        if text.byte(i) != prefix.byte(i) { return false }
-    }
-    true
-}
-
-priv fn keeps_the_start(text: str, found: Option<str>) -> bool {
-    match found {
-        .Some(before) => begins(text, before) && occurs(before, "@"),
-        .None => true,
-    }
 }
 
 priv fn owned_type_names() -> Vec<str> {
@@ -278,8 +188,8 @@ priv fn owned_type_names() -> Vec<str> {
 priv fn resolve_type(found: Map<str, Found>, user: Found, path: str) -> Option<str> {
     let scope = ""
     if user.text.starts_with("namespace ") {
-        let rest = text_from(user.text, 10)
-        if (try rest.find(";")).ok() is .Some(end) { scope = text_before(rest, end) }
+        let rest = user.text[10..user.text.len()]
+        if (try rest.find(";")).ok() is .Some(end) { scope = rest[0..end].clone() }
     }
     let qualified = "$scope.$path"
     if found.contains(qualified) {
@@ -295,7 +205,7 @@ priv fn is_owned_path(found: Map<str, Found>, owned: Set<str>, user: Found, path
     match resolve_type(found, user, path) {
         .Some(name) => owned.contains(name),
         .None => {
-            let short = if path.starts_with("std.") { text_from(path, 4) } else { path.clone() }
+            let short = if path.starts_with("std.") { path[4..path.len()].clone() } else { path.clone() }
             owned_type_names().contains(short) || all_digits(path)
         }
     }
@@ -311,9 +221,7 @@ priv fn holds_only(text: str, marks: str) -> bool {
     true
 }
 
-priv fn is_owned(found: Map<str, Found>, owned: Set<str>, user: Found, types: str) -> bool
-    ensures { is_value => !is_value || !types.is_empty() }
-{
+priv fn is_owned(found: Map<str, Found>, owned: Set<str>, user: Found, types: str) -> bool {
     if trim_like_rust(types).is_empty() || !holds_only(types, ".,;()<>[]") || !slices_have_lengths(types) {
         return false
     }
@@ -326,22 +234,22 @@ priv fn is_owned(found: Map<str, Found>, owned: Set<str>, user: Found, types: st
 priv fn declares_owned(found: Map<str, Found>, owned: Set<str>, item: Found) -> bool {
     if item.kind == "refined" {
         let .Some(at) = (try item.signature.find("=")).ok() else { return false }
-        let law = text_from(item.signature, at + 1)
+        let law = item.signature[at + 1..item.signature.len()]
         let ends = word_positions(law, "where")
-        return !ends.is_empty() && is_owned(found, owned, item, text_before(law, ends[0]))
+        return !ends.is_empty() && is_owned(found, owned, item, law[0..ends[0]])
     }
     let complete = without_comments(item.text)
     let starts = word_positions(complete, item.kind)
     if starts.is_empty() { return false }
-    let text = text_from(complete, starts[0])
+    let text = complete[starts[0]..complete.len()]
     if text.contains("//") || text.contains("->") || text.contains("=>")
         || !holds_only(text, ".,:;()<>[]{}=@\"-+") || !slices_have_lengths(text)
     {
         return false
     }
     for path in runs_of(text, true) {
-        let before = text_before(text, path.0)
-        let is_name = trim_start_like_rust(text_from(text, path.0 + path.1.len())).starts_with(":")
+        let before = text[0..path.0]
+        let is_name = trim_start_like_rust(text[path.0 + path.1.len()..text.len()]).starts_with(":")
         let is_type = trim_end_like_rust(before).ends_with(":")
             || match group_depth(before) { .Some(depth) => depth != 0, .None => true }
         if !is_name && is_type && !is_owned_path(found, owned, item, path.1) { return false }
@@ -363,13 +271,11 @@ priv fn owned_types(found: Map<str, Found>) -> Set<str> {
     let count = candidates.len()
     loop {
         let next: Set<str> = Set.new()
-        let kept: Vec<str> = []
         for name in candidates {
             if !owned.contains(name) { continue }
             if found.get_view(name) is .Some(item) {
                 if declares_owned(found, owned, item) {
                     let _ = next.insert(name.clone())
-                    kept.push(name.clone())
                 }
             }
         }
@@ -383,7 +289,7 @@ priv fn owned_types(found: Map<str, Found>) -> Set<str> {
 priv fn is_text(found: Map<str, Found>, user: Found, types: str) -> bool {
     let paths = runs_of(types, true)
     if paths.len() != 1 { return false }
-    let path = paths[0].1.clone()
+    let path = paths[0].1
     match resolve_type(found, user, path) {
         .Some(name) => match found.get_view(name) {
             .Some(item) => item.kind == "refined" && !word_positions(item.signature, "str").is_empty(),
@@ -398,17 +304,15 @@ priv fn borrows_in_the_body(
     owned: Set<str>,
     function: Found,
     signature: str,
-) -> bool
-    ensures { borrows => !borrows || occurs(signature, "->") || occurs(signature, "mut") }
-{
+) -> bool {
     let from: u64 = 0
     while from < signature.len() {
         let .Some(at) = (try signature.find_from("->", from)).ok() else { break }
         from = at + 2
-        let split = split_type(text_from(signature, from))
-        let rest = split.1.clone()
+        let split = split_type(signature[from..signature.len()].clone())
+        let rest = split.1
         let has_origins = !trim_like_rust(split.0).is_empty() && rest.starts_with("from")
-            && trim_start_like_rust(text_from(rest, 4)).starts_with("{")
+            && trim_start_like_rust(rest[4..rest.len()]).starts_with("{")
         if !has_origins
             && (is_text(found, function, split.0) || !is_owned(found, owned, function, split.0))
         {
@@ -416,11 +320,11 @@ priv fn borrows_in_the_body(
         }
     }
     for position in word_positions(signature, "mut") {
-        let rest = text_from(signature, position + 3)
+        let rest = signature[position + 3..signature.len()]
         let kind = rest.clone()
         if rest.contains(":") {
             let at = rest.find(":") ?? 0
-            if all_name_bytes(trim_like_rust(text_before(rest, at))) { kind = text_from(rest, at + 1) }
+            if all_name_bytes(trim_like_rust(rest[0..at])) { kind = rest[at + 1..rest.len()].clone() }
         }
         if !is_owned(found, owned, function, split_type(kind).0) { return true }
     }
@@ -463,9 +367,7 @@ priv fn slices_have_lengths(text: str) -> bool {
     brackets.is_empty()
 }
 
-priv fn split_type(text: str) -> (str, str)
-    ensures { parts => parts.0.len() + parts.1.len() == text.len() }
-{
+priv fn split_type(text: str) -> (str, str) {
     let clauses: Set<u64> = Set.new()
     for word in ["from", "needs", "fails", "requires", "ensures"] {
         for position in word_positions(text, word) { let _ = clauses.insert(position) }
@@ -474,7 +376,7 @@ priv fn split_type(text: str) -> (str, str)
     for i in 0..text.len() {
         let byte = text.byte(i)
         if depth == 0 && (holds_byte(")]>,=", byte) || clauses.contains(i)) {
-            return (text_before(text, i), text_from(text, i))
+            return (text[0..i].clone(), text[i..text.len()].clone())
         }
         if holds_byte("([<", byte) {
             depth += 1
@@ -490,7 +392,7 @@ priv fn without_comments(text: str) -> str {
     let result = ""
     for line in std.text.lines(text) {
         let code = match (try line.find("//")).ok() {
-            .Some(comment) => text_before(line, comment),
+            .Some(comment) => line[0..comment].clone(),
             .None => line.clone(),
         }
         if code.contains("\"") || code.contains("'") { has_quote = true }
@@ -500,9 +402,7 @@ priv fn without_comments(text: str) -> str {
     result
 }
 
-priv fn without_qualifiers(signature: str) -> str
-    ensures { short => short.len() <= signature.len() }
-{
+priv fn without_qualifiers(signature: str) -> str {
     let result = ""
     let start: u64 = 0
     for i in 0..signature.len() {
@@ -511,7 +411,7 @@ priv fn without_qualifiers(signature: str) -> str
         if ends_in_name_byte(before) {
             let end = before.len()
             while end > 0 && is_name_byte(before.byte(end - 1)) { end -= 1 }
-            result.push(text_before(before, end))
+            result.push(before[0..end])
         } else {
             result.push(signature[start..i + 1])
         }
@@ -521,9 +421,7 @@ priv fn without_qualifiers(signature: str) -> str
     result
 }
 
-priv fn is_one_group(arguments: str) -> bool
-    ensures { one => !one || !arguments.is_empty() }
-{
+priv fn is_one_group(arguments: str) -> bool {
     let depth: i64 = 0
     let previous: u8 = ' '
     for index in 0..arguments.len() {
@@ -539,16 +437,14 @@ priv fn is_one_group(arguments: str) -> bool
     false
 }
 
-priv fn is_receiver(parameter: str, owner: str) -> bool
-    ensures { receiver => !receiver || occurs(parameter, ":") }
-{
+priv fn is_receiver(parameter: str, owner: str) -> bool {
     let .Some(colon) = (try parameter.find(":")).ok() else { return false }
-    let name = text_before(parameter, colon)
-    let kind = trim_start_like_rust(text_from(parameter, colon + 1))
-    if kind.starts_with("view ") { kind = text_from(kind, 5) }
+    let name = parameter[0..colon]
+    let kind = trim_start_like_rust(parameter[colon + 1..parameter.len()])
+    if kind.starts_with("view ") { kind = kind[5..kind.len()].clone() }
     let angle = kind.find("<") ?? kind.len()
-    let path = text_before(kind, angle)
-    let arguments = text_from(kind, angle)
+    let path = kind[0..angle].clone()
+    let arguments = kind[angle..kind.len()].clone()
     for i in 0..path.len() {
         if !is_name_path_byte(path.byte(i)) { return false }
     }
@@ -562,136 +458,236 @@ priv fn owner_name(name: str) -> str {
 }
 
 /// Whether the two Blood lists give the same signature in their two different forms.
-pub fn lists_agree(name: str, kind: str, outlined: str, mapped: str) -> bool
-    requires !name.is_empty()
-    ensures { agree => agree || outlined != mapped }
-{
+pub fn lists_agree(name: str, kind: str, outlined: str, mapped: str) -> bool {
+    if name.is_empty() { return false }
     if outlined == mapped { return true }
     if kind == "impl" || kind == "service" {
         return without_qualifiers(outlined) == without_qualifiers(mapped)
     }
     let .Some(at) = (try mapped.find(name)).ok() else { return false }
-    let before = text_before(mapped, at)
-    let after = text_from(mapped, at + name.len())
+    let before = mapped[0..at]
+    let after = mapped[at + name.len()..mapped.len()]
     let short = final_word(name)
     if outlined == "$before$short$after" { return true }
     if kind != "fn" || !before.ends_with("fn ") { return false }
-    let method = "${text_before(before, before.len() - 3)}$short$after"
+    let method = "${before[0..before.len() - 3]}$short$after"
     if outlined == method { return true }
     let selves = word_positions(outlined, "self")
     if selves.is_empty() { return false }
-    let head = text_before(outlined, selves[0])
-    let tail = text_from(outlined, selves[0] + 4)
+    let head = outlined[0..selves[0]]
+    let tail = outlined[selves[0] + 4..outlined.len()]
     if !method.starts_with(head) { return false }
-    let rest = text_from(method, head.len())
+    let rest = method[head.len()..method.len()]
     if !rest.ends_with(tail) { return false }
-    is_receiver(text_before(rest, rest.len() - tail.len()), owner_name(name))
+    is_receiver(rest[0..rest.len() - tail.len()], owner_name(name))
 }
 
 priv fn signature_after_name(name: str, signature: str) -> str fails { Refused } {
-    let at = try {
-        signature.find(name)?
-    } catch {
+    try { signature.split_once(name)?.after } catch {
         _ => fail .Tool { message: "Blood returned a signature without the name $name" }
     }
-    text_from(signature, at + name.len())
 }
 
-priv fn lock_of(locks: Map<str, Locked>, name: str) -> Option<Lock> {
-    match locks.get_view(name) {
-        .Some(locked) => .Some(locked.lock),
-        .None => .None,
-    }
+priv struct LockSearch {
+    locked: Map<str, Locked>,
+    pending: std.VecDeque<LockStep>,
 }
 
-/// The definitions that the contract locks, and how it locks each one. A lock on a definition
-/// follows each name that the contract uses.
-pub fn locks(found: Map<str, Found>) -> Map<str, Locked> fails { Refused }
-    ensures { locked => locked.len() <= found.len() }
-{
-    let sorted: Vec<str> = []
-    for name in found.keys_view() { sorted.push(name.clone()) }
-    sorted.sort()
-    let by_last_name: Map<str, Vec<str>> = Map.new()
-    for name in sorted {
-        let last = final_word(name)
-        let same = by_last_name.lookup(last) ?? []
-        same.push(name.clone())
-        by_last_name.insert(last, move same)
-    }
+priv fn LockSearch.follow(mut search: LockSearch, move name: str, text: str) {
+    search.pending.push_back(LockStep { user: name, used: names(text), follows_functions: true })
+}
+
+priv fn select_first(found: Map<str, Found>, dependencies: Map<str, bool>, sorted: Vec<str>) -> LockSearch fails { Refused } {
+    let search = LockSearch { locked: Map.new(), pending: std.VecDeque.new() }
     let owned = owned_types(found)
-    let result: Map<str, Locked> = Map.new()
-    let queue: Vec<LockStep> = []
     for name in sorted {
-        if found.get_view(name) is .Some(definition) {
-            let is_public = match definition.visibility {
-                .Some(visibility) => visibility == "pub",
-                .None => false,
+        let .Some(item) = found.get_view(name) else { continue }
+        if dependencies.lookup(name) is .Some(in_contract) {
+            if !in_contract || item.kind != "impl" { continue }
+        } else if item.kind == "fn" {
+            if item.visibility != .Some("pub") { continue }
+            let signature = signature_after_name(name, item.signature)?
+            if !can_hide_a_line_break(signature) && !borrows_in_the_body(found, owned, item, signature) {
+                search.locked.insert(name.clone(), Locked { lock: .Signature, used_by: .None })
+                search.pending.push_back(LockStep {
+                    user: name.clone(), used: sorted_unique(words(signature)), follows_functions: false,
+                })
+                search.pending.push_back(LockStep {
+                    user: name.clone(), used: expression_names(signature), follows_functions: true,
+                })
+                continue
             }
-            if definition.kind != "fn" {
-                if definition.visibility.is_some() || definition.kind == "impl" {
-                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .None })
-                    if definition.kind != "layer" {
-                        queue.push(LockStep {
-                            user: name.clone(),
-                            used: names(definition.text),
-                            follows_functions: true,
-                        })
-                    }
-                }
-            } else if is_public {
-                let signature = signature_after_name(name, definition.signature)?
-                if can_hide_a_line_break(signature)
-                    || borrows_in_the_body(found, owned, definition, signature)
-                {
-                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .None })
-                    queue.push(LockStep {
-                        user: name.clone(),
-                        used: names(definition.text),
-                        follows_functions: true,
-                    })
-                } else {
-                    result.insert(name.clone(), Locked { lock: .Signature, used_by: .None })
-                    queue.push(LockStep {
-                        user: name.clone(),
-                        used: sorted_unique(words(signature)),
-                        follows_functions: false,
-                    })
-                    queue.push(LockStep {
-                        user: name.clone(),
-                        used: expression_names(signature),
-                        follows_functions: true,
-                    })
-                }
-            }
+        } else if item.visibility.is_none() && item.kind != "impl" {
+            continue
         }
+        search.locked.insert(name.clone(), Locked { lock: .Definition, used_by: .None })
+        if item.kind != "layer" { search.follow(name.clone(), item.text) }
     }
-    let next: u64 = 0
-    while next < queue.len() {
-        let user = queue[next].user.clone()
-        let follows_functions = queue[next].follows_functions
-        let used = queue[next].used.clone()
-        next += 1
-        for word in used {
-            let targets = by_last_name.lookup(word) ?? []
+    search
+}
+
+priv fn LockSearch.follow_names(mut search: LockSearch, found: Map<str, Found>, sorted: Vec<str>) {
+    let by_last_name: Map<str, Vec<str>> = Map.new()
+    for name in sorted { by_last_name.push_entry(final_word(name), name.clone()) }
+    while search.pending.pop_front() is .Some(step) {
+        for word in step.used {
+            let .Some(targets) = by_last_name.get_view(word) else { continue }
             for name in targets {
-                if found.get_view(name) is .Some(definition) {
-                    if (definition.kind == "fn" && !follows_functions)
-                        || lock_of(result, name) == .Some(.Definition)
-                    {
+                let .Some(item) = found.get_view(name) else { continue }
+                if item.kind == "fn" && !step.follows_functions { continue }
+                let layer = item.kind == "layer"
+                if search.locked.index_of_opt(name) is .Some(i) {
+                    let current = search.locked.values_view()[i]
+                    if current.lock == .Definition {
+                        if !layer || current.followed_layer { continue }
+                        let entries = search.locked.values_view_mut()
+                        entries[i].followed_layer = true
+                        search.follow(name.clone(), item.text)
                         continue
                     }
-                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .Some(user.clone()) })
-                    if definition.kind != "layer" {
-                        queue.push(LockStep {
-                            user: name.clone(),
-                            used: names(definition.text),
-                            follows_functions: true,
-                        })
-                    }
                 }
+                search.locked.insert(name.clone(), Locked {
+                    lock: .Definition, used_by: .Some(step.user.clone()), followed_layer: layer,
+                })
+                search.follow(name.clone(), item.text)
             }
         }
     }
-    result
+}
+
+priv fn name_index(keys: [str], name: str) -> Option<u64> {
+    for i in 0..keys.len() {
+        if keys[i] == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn initially_required(name: str, item: Found, dependencies: Map<str, bool>) -> bool {
+    if name_index(dependencies.keys_view(), name) is .Some(i) {
+        return dependencies.values_view()[i] && item.kind == "impl"
+    }
+    if item.kind == "impl" { return true }
+    let .Some(visibility) = item.visibility else { return false }
+    item.kind != "fn" || visibility == "pub"
+}
+
+priv fn includes_initial(found: Map<str, Found>, dependencies: Map<str, bool>, locked: Map<str, Locked>) -> bool {
+    for i in 0..found.len() {
+        let name = found.keys_view()[i]
+        let item = found.values_view()[i]
+        if !initially_required(name, item, dependencies) { continue }
+        let .Some(j) = name_index(locked.keys_view(), name) else { return false }
+        if item.kind != "fn" && locked.values_view()[j].lock != .Definition { return false }
+    }
+    true
+}
+
+priv fn has_reasons(found: Map<str, Found>, dependencies: Map<str, bool>, locked: Map<str, Locked>) -> bool {
+    for i in 0..locked.len() {
+        let name = locked.keys_view()[i]
+        let entry = locked.values_view()[i]
+        let .Some(j) = name_index(found.keys_view(), name) else { return false }
+        let item = found.values_view()[j]
+        if entry.followed_layer && item.kind != "layer" { return false }
+        if entry.used_by is .Some(user) {
+            if entry.lock != .Definition || name_index(locked.keys_view(), user).is_none() { return false }
+        } else if !initially_required(name, item, dependencies) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn last_part(name: str) -> view str from { name } {
+    let start: u64 = 0
+    let end: u64 = 0
+    for i in 0..name.len() {
+        if is_name_byte(name.byte(i)) {
+            if end != i { start = i }
+            end = i + 1
+        }
+    }
+    name[start..end]
+}
+
+priv fn matches_at(text: str, at: u64, part: str) -> bool {
+    if part.len() > text.len() - at { return false }
+    for i in 0..part.len() {
+        if text.byte(at + i) != part.byte(i) { return false }
+    }
+    true
+}
+
+priv fn mentions(text: str, word: str) -> bool {
+    if word.is_empty() || word.len() > text.len() { return false }
+    let first = word.byte(0)
+    for i in 0..text.len() - word.len() + 1 {
+        if text.byte(i) != first || (i > 0 && is_name_byte(text.byte(i - 1))) { continue }
+        let end = i + word.len()
+        if (end == text.len() || !is_name_byte(text.byte(end))) && matches_at(text, i, word) { return true }
+    }
+    false
+}
+
+priv fn expression_start(signature: str) -> u64 {
+    for i in 0..signature.len() {
+        if signature.byte(i) == '=' || matches_at(signature, i, "requires") || matches_at(signature, i, "ensures") {
+            return i
+        }
+    }
+    signature.len()
+}
+
+priv fn covers_text(
+    found: Map<str, Found>, locked: Map<str, Locked>, text: str, functions_from: u64,
+) -> bool {
+    let expressions = text[functions_from..text.len()]
+    let quoted = holds_byte(expressions, '"')
+    for i in 0..found.len() {
+        let name = found.keys_view()[i]
+        let word = last_part(name)
+        let kind = found.values_view()[i].kind
+        let implicit = quoted && (word == "begin" || word == "lit" || word == "val" || word == "finish")
+        if !implicit && !mentions(expressions, word) &&
+            (functions_from == 0 || kind == "fn" || !mentions(text, word)) { continue }
+        let .Some(j) = name_index(locked.keys_view(), name) else { return false }
+        let entry = locked.values_view()[j]
+        if entry.lock != .Definition || (kind == "layer" && !entry.followed_layer) { return false }
+    }
+    true
+}
+
+priv fn closed_under_names(found: Map<str, Found>, locked: Map<str, Locked>) -> bool {
+    for i in 0..locked.len() {
+        let name = locked.keys_view()[i]
+        let entry = locked.values_view()[i]
+        let .Some(j) = name_index(found.keys_view(), name) else { return false }
+        let item = found.values_view()[j]
+        if item.kind == "layer" && !entry.followed_layer { continue }
+        if entry.lock == .Definition {
+            if !covers_text(found, locked, item.text, 0) { return false }
+        } else {
+            for at in 0..item.signature.len() {
+                if matches_at(item.signature, at, name) {
+                    let tail = item.signature[at + name.len()..item.signature.len()]
+                    if !covers_text(found, locked, tail, expression_start(tail)) { return false }
+                    break
+                }
+            } else { return false }
+        }
+    }
+    true
+}
+
+/// Dependencies map a definition name to whether its package belongs to the contract.
+/// Names outside this map belong to the selected package.
+pub fn locks(found: Map<str, Found>, dependencies: Map<str, bool>) -> Map<str, Locked> fails { Refused }
+    ensures { locked => includes_initial(found, dependencies, locked) }
+    ensures { locked => closed_under_names(found, locked) }
+    ensures { locked => has_reasons(found, dependencies, locked) }
+{
+    let sorted = sorted_names(found)
+    let search = select_first(found, dependencies, sorted)?
+    search.follow_names(found, sorted)
+    search.locked
 }

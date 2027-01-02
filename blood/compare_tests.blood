@@ -187,3 +187,11 @@ test "a lock, hash, kind or name change blocks even if the description stays the
     p.contract.files[0].name = "renamed"
     assert !compare_contract(record, p)?.is_empty()
 }
+
+test "compare_definitions reports a single addition to an empty contract" {
+    let p = Package { contract: sample_record().contract, unlocked: [], without_contract: [] }
+    let changes = compare_definitions([], p)?
+    assert changes.len() == 1
+    assert changes[0].code == "contract-added" && changes[0].name == "f"
+    assert changes[0].old.is_none() && changes[0].new == .Some("fn f()")
+}
