@@ -67,7 +67,7 @@ The binding embeds a small Python runner in the `python3 -B -c` argument. It pas
 
 Verification requires pytest exit status 0 and at least one passing test in the selected file. Skips, expected failures (`XFAIL`) and unexpected passes (`XPASS`) do not count. When pytest exits successfully without a qualifying pass, the runner exits 1 and explains why in `run/test.stderr`. Review the results to confirm that the tests cover the intended behavior.
 
-The default binding runs the original code twice. To check a deliberate change, add a [negative control](execution-evidence.md#check-that-a-test-detects-a-regression) before committing. Keep `require_test_failure` set to `true`. The changed run must report a failed test call in the selected file. Collection errors, setup errors and skipped tests cannot establish detection.
+The default binding runs the original code twice. To check a deliberate change, add a [negative control](execution-evidence.md#check-that-a-test-detects-a-regression) before committing. Keep `require_test_failure` set to `true`. In the changed run, the body of a test in the selected file must fail. Collection errors, skipped tests, unexpected passes and errors in setup, teardown or cleanup cannot establish detection. The runner turns off the parallel workers of `pytest-xdist`, because it examines the traceback in its own process.
 
 ## Start in a new directory
 

@@ -18,7 +18,7 @@
     "runner_source": "../src/init/pytest_runner.py",
     "src_layout": "Activate a virtual environment on PATH. Verification clears PYTHONPATH and uses a temporary HOME. Review imports and configure pythonpath in tracked project settings if needed.",
     "src_hint": {"printed_when": "The project has the directory src and no tracked pytest settings file contains the word pythonpath", "settings_files": ["pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"], "symptom": "The first caac verify fails with ModuleNotFoundError because CAAC clears PYTHONPATH", "fix": "Add src to pythonpath in the tracked settings file that pytest already uses. If there is none, create pytest.ini.", "ini_form": "pythonpath = src", "toml_form": "pythonpath = [\"src\"]"},
-    "negative_control": {"enabled_by_default": false, "require_test_failure": true, "guide": "execution-evidence.md#check-that-a-test-detects-a-regression"},
+    "negative_control": {"enabled_by_default": false, "require_test_failure": true, "detection": "The body of a test in the selected file fails. Setup, teardown and cleanup errors do not count.", "pytest_xdist": "The runner turns off parallel workers.", "guide": "execution-evidence.md#check-that-a-test-detects-a-regression"},
     "expected": "Pytest exits with status 0 and at least one test passes in the selected file",
     "excluded_results": ["skipped", "XFAIL", "XPASS"],
     "no_passing_test": "If pytest exits 0 without a qualifying pass, the runner exits 1 and explains why in run/test.stderr.",

@@ -243,7 +243,7 @@ CAAC trusts the runner. Test output can imitate a summary or a marker. Only the 
 
 **Limits of pytest.** CAAC reads the tracebacks in the log. The options `--tb=no` and `--tb=line` hide them, so a failed test cannot prove a regression. Use `--tb=short` or the default. CAAC matches function names. A failed doctest or a failure from a plugin without a Python test function does not qualify. A cleanup that calls a function with the same name as the test can qualify.
 
-The pytest runner from `caac init --from-project` does not use this rule. It uses the call reports of pytest, which include errors in `unittest.TestCase` setup, `tearDown`, cleanup or a mock patch. It excludes strict XPASS but can emit the marker for an unexpected success from `unittest.expectedFailure`. Inspect the logs to confirm what failed.
+The pytest runner from `caac init --from-project` does not read the log. It prints the marker only if the traceback of a failed call contains the code of the test function. Thus the `--tb` options have no effect on it. A binding from an earlier version embeds the earlier runner, which also counts errors in `unittest.TestCase` setup, teardown and cleanup. Create a new draft to get the new runner.
 
 If the changed command exits nonzero without qualifying evidence, CAAC exits 2 and writes no completed control. For a custom runner, emit a bound observation or the marker. Set `require_test_failure` to `false` only if you accept the risk of counting an error before any test runs.
 

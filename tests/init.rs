@@ -541,6 +541,11 @@ fn project_with_pytest_stub(root: &Path) -> Value {
         r#"from pathlib import Path
 from types import SimpleNamespace
 
+def hookimpl(**kwargs):
+    def decorate(function):
+        return function
+    return decorate
+
 def main(args, plugins):
     assert args == ["-q", "tests/test_sum.py"]
     hook, = plugins
@@ -558,8 +563,10 @@ def main(args, plugins):
     if report.failed:
         return 1
     report.when = "call"
-    report.failed = outcome in ("failed", "unrelated_failure", "strict_xpass")
+    report.failed = outcome in ("failed", "unrelated_failure", "strict_xpass", "setup_in_call")
     report.passed = not report.failed and outcome not in ("skipped", "xfail")
+    if outcome in ("failed", "unrelated_failure"):
+        report.caac_test_body = True
     if outcome == "strict_xpass":
         report.longrepr = "[XPASS(strict)] known issue"
     elif report.failed:
@@ -612,6 +619,7 @@ fn pytest_negative_control_requires_a_failed_call_in_the_selected_file() {
     for (outcome, exit) in [
         ("collection_error", 2),
         ("setup_failure", 2),
+        ("setup_in_call", 2),
         ("skipped", 2),
         ("strict_xpass", 2),
         ("unrelated_failure", 2),
@@ -666,6 +674,169 @@ fn pytest_negative_control_requires_a_failed_call_in_the_selected_file() {
         );
         let receipt: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
         assert_eq!(receipt["negative_control"]["status"], "detected-regression");
+    }
+}
+
+#[test]
+#[ignore = "put a python3 that imports pytest on PATH"]
+fn generated_runner_marks_only_failures_from_the_test_body() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    checked(project_init(root, &[]));
+    let binding: Value =
+        serde_json::from_slice(&fs::read(root.join("caac-evidence.example.json")).unwrap())
+            .unwrap();
+    let command: Vec<String> = serde_json::from_value(binding["command"].clone()).unwrap();
+    for (name, source, expect_marker) in [
+        (
+            "setup_error",
+            r#"import unittest
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        raise RuntimeError("setup")
+
+    def test_body(self):
+        pass
+"#,
+            false,
+        ),
+        (
+            "teardown_error",
+            r#"import unittest
+
+class TearDownTests(unittest.TestCase):
+    def tearDown(self):
+        raise RuntimeError("teardown")
+
+    def test_body(self):
+        pass
+"#,
+            false,
+        ),
+        (
+            "cleanup_error",
+            r#"import unittest
+
+class CleanupTests(unittest.TestCase):
+    def cleanup(self):
+        raise RuntimeError("cleanup")
+
+    def test_body(self):
+        self.addCleanup(self.cleanup)
+"#,
+            false,
+        ),
+        (
+            "unknown_patch",
+            r#"from unittest import mock
+
+@mock.patch("pathlib.no_such_name")
+def test_unknown_patch(_mock):
+    pass
+"#,
+            false,
+        ),
+        (
+            "strict_xpass",
+            r#"import pytest
+
+@pytest.mark.xfail(strict=True)
+def test_strict_xpass():
+    pass
+"#,
+            false,
+        ),
+        (
+            "unexpected_success",
+            r#"import unittest
+
+class UnexpectedTests(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_unexpected(self):
+        pass
+"#,
+            false,
+        ),
+        (
+            "function_assertion",
+            r#"def test_function():
+    assert False
+"#,
+            true,
+        ),
+        (
+            "testcase_assertion",
+            r#"import unittest
+
+class BodyTests(unittest.TestCase):
+    def test_body(self):
+        self.assertTrue(False)
+"#,
+            true,
+        ),
+        (
+            "patch_assertion",
+            r#"from unittest import mock
+
+@mock.patch("pathlib.Path.cwd")
+def test_patch(_cwd):
+    assert False
+"#,
+            true,
+        ),
+        (
+            "wraps_assertion",
+            r#"import functools
+
+def decorate(function):
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        return function(*args, **kwargs)
+    return wrapper
+
+@decorate
+def test_decorated():
+    assert False
+"#,
+            true,
+        ),
+        (
+            "subtest_assertion",
+            r#"import unittest
+
+class Subtests(unittest.TestCase):
+    def test_subtest(self):
+        with self.subTest(case=1):
+            self.assertTrue(False)
+"#,
+            true,
+        ),
+        (
+            "async_testcase_assertion",
+            r#"import unittest
+
+class AsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_async_body(self):
+        self.assertTrue(False)
+"#,
+            true,
+        ),
+    ] {
+        fs::write(root.join("tests/test_sum.py"), source).unwrap();
+        let output = Command::new(&command[0])
+            .current_dir(root)
+            .args(&command[1..])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.contains("CAAC_TEST_FAILED"),
+            expect_marker,
+            "{name}: {output:?}"
+        );
     }
 }
 
