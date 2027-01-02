@@ -56,14 +56,14 @@ fn sample_types() -> Map<str, Found> {
     found
 }
 
-fn lock_of_signature(signature: str) -> str fails { Refused } {
+fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
     let found = sample_types()
     let function = found_sample("p.f", "fn", "pub fn p.f$signature", "")
     function.visibility = .Some("pub")
     found.insert("p.f", move function)
     match locks(found)?.lookup("p.f") {
-        .Some(locked) => locked.lock.clone(),
-        .None => "",
+        .Some(locked) => .Some(locked.lock),
+        .None => .None,
     }
 }
 
@@ -83,7 +83,7 @@ test "a borrow in the body needs a type that can keep a view" {
         "(a: str) -> Holder from { a } needs { S }",
         "(mut a: Owned, mut b: str = \"\", mut c: Vec<Name>)",
     ]
-    for signature in owned { std.test.assert_eq(signature, lock_of_signature(signature)?, "signature") }
+    for signature in owned { std.test.assert_eq(signature, lock_of_signature(signature)?, .Some(.Signature)) }
     let borrowed = [
         "(a: str) -> str",
         "(a: str) -> Name",
@@ -111,7 +111,7 @@ test "a borrow in the body needs a type that can keep a view" {
         "(mut a: Holder, b: str) -> view str from { b }",
         "<T>(mut a: Vec<T>, move b: T)",
     ]
-    for signature in borrowed { std.test.assert_eq(signature, lock_of_signature(signature)?, "definition") }
+    for signature in borrowed { std.test.assert_eq(signature, lock_of_signature(signature)?, .Some(.Definition)) }
 }
 
 test "expressions start at the first default value" {
@@ -193,7 +193,7 @@ test "a lock follows each name that a signature uses" {
     let result = locks(found)?
     assert result.len() == 3
     assert !result.contains("p.d")
-    let helper = result.lookup("p.c") ?? Locked { lock: "", used_by: .None }
-    assert helper.lock == "definition"
+    let helper = result.lookup("p.c") ?? Locked { lock: .Signature, used_by: .None }
+    assert helper.lock == .Definition
     assert helper.used_by == Option.Some("p.b")
 }

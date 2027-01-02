@@ -4,7 +4,7 @@ namespace caac
 pub struct Found { kind: str, signature: str, hash: str, text: str, visibility: Option<str> }
 
 /// The lock of one definition. `used_by` names the definition that made CAAC lock it.
-pub struct Locked { lock: str, used_by: Option<str> }
+pub struct Locked { lock: Lock, used_by: Option<str> }
 
 struct LockStep { user: str, used: Vec<str>, follows_functions: bool }
 
@@ -250,7 +250,7 @@ pub fn attributes(text: str) -> Option<str> fails { Refused }
     ensures { found => keeps_the_start(text, found) }
 {
     let positions = word_positions(text, "fn")
-    if positions.is_empty() { fail Refused { message: "Blood returned a function without the word fn" } }
+    if positions.is_empty() { fail .Tool { message: "Blood returned a function without the word fn" } }
     let before = text_before(text, positions[positions.len() - 1])
     if before.contains("@") { .Some(before) } else { .None }
 }
@@ -592,15 +592,15 @@ priv fn signature_after_name(name: str, signature: str) -> str fails { Refused }
     let at = try {
         signature.find(name)?
     } catch {
-        _ => fail Refused { message: "Blood returned a signature without the name $name" }
+        _ => fail .Tool { message: "Blood returned a signature without the name $name" }
     }
     text_from(signature, at + name.len())
 }
 
-priv fn lock_of(locks: Map<str, Locked>, name: str) -> str {
+priv fn lock_of(locks: Map<str, Locked>, name: str) -> Option<Lock> {
     match locks.get_view(name) {
-        .Some(locked) => locked.lock.clone(),
-        .None => "",
+        .Some(locked) => .Some(locked.lock),
+        .None => .None,
     }
 }
 
@@ -630,7 +630,7 @@ pub fn locks(found: Map<str, Found>) -> Map<str, Locked> fails { Refused }
             }
             if definition.kind != "fn" {
                 if definition.visibility.is_some() || definition.kind == "impl" {
-                    result.insert(name.clone(), Locked { lock: "definition", used_by: .None })
+                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .None })
                     if definition.kind != "layer" {
                         queue.push(LockStep {
                             user: name.clone(),
@@ -644,14 +644,14 @@ pub fn locks(found: Map<str, Found>) -> Map<str, Locked> fails { Refused }
                 if can_hide_a_line_break(signature)
                     || borrows_in_the_body(found, owned, definition, signature)
                 {
-                    result.insert(name.clone(), Locked { lock: "definition", used_by: .None })
+                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .None })
                     queue.push(LockStep {
                         user: name.clone(),
                         used: names(definition.text),
                         follows_functions: true,
                     })
                 } else {
-                    result.insert(name.clone(), Locked { lock: "signature", used_by: .None })
+                    result.insert(name.clone(), Locked { lock: .Signature, used_by: .None })
                     queue.push(LockStep {
                         user: name.clone(),
                         used: sorted_unique(words(signature)),
@@ -677,11 +677,11 @@ pub fn locks(found: Map<str, Found>) -> Map<str, Locked> fails { Refused }
             for name in targets {
                 if found.get_view(name) is .Some(definition) {
                     if (definition.kind == "fn" && !follows_functions)
-                        || lock_of(result, name) == "definition"
+                        || lock_of(result, name) == .Some(.Definition)
                     {
                         continue
                     }
-                    result.insert(name.clone(), Locked { lock: "definition", used_by: .Some(user.clone()) })
+                    result.insert(name.clone(), Locked { lock: .Definition, used_by: .Some(user.clone()) })
                     if definition.kind != "layer" {
                         queue.push(LockStep {
                             user: name.clone(),

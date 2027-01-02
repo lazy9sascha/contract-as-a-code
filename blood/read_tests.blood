@@ -121,7 +121,7 @@ test "output and time have limits" {
         assert std.text.from_utf8_lossy(environment.stdout.view_of()) == "0unset\n"
         let slow = try run_blood(tool, ["-c", "exec sleep 20"])
         match slow {
-            .Err(Refused { message }) => assert message == "Blood used more time than the limit",
+            .Err(error) => assert refusal_message(error) == "Blood used more time than the limit",
             .Ok(_) => std.test.fail_msg("a slow command passed"),
         }
         let patient = BloodTool {
@@ -131,7 +131,7 @@ test "output and time have limits" {
         }
         let large = try run_blood(patient, ["-c", "exec yes"])
         match large {
-            .Err(Refused { message }) => assert message == "Blood wrote more output than the limit",
+            .Err(error) => assert refusal_message(error) == "Blood wrote more output than the limit",
             .Ok(_) => std.test.fail_msg("a large output passed"),
         }
         std.sys.Fs.remove_tree(scratch)?
@@ -194,7 +194,7 @@ fn read_with(directory: str, root: str, programs: str, temporary: str) -> str
             let _ = read_package(directory, root)?
             "accepted"
         } catch {
-            Refused { message } => message.clone(),
+            error => refusal_message(error),
         }
     }
 }

@@ -1,9 +1,9 @@
 namespace caac
 
 priv fn checkout(directory: str) -> (str, str) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
-    if !(std.path.host_flavor() is .Posix) { fail Refused { message: "Expected POSIX paths" } }
+    if !(std.path.host_flavor() is .Posix) { fail .Path { message: "Expected POSIX paths" } }
     let dir = std.path.resolve(directory)?
-    if std.sys.Fs.lstat(dir)?.kind != .Dir { fail Refused { message: "Select a package directory: $dir" } }
+    if std.sys.Fs.lstat(dir)?.kind != .Dir { fail .Path { message: "Select a package directory: $dir" } }
     let root = dir.clone()
     let current = dir.clone()
     while true {
@@ -14,16 +14,16 @@ priv fn checkout(directory: str) -> (str, str) needs { std.sys.Fs } fails { std.
     (dir, root)
 }
 
-priv fn inside(path: str, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+pub fn inside(path: str, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
     let .Some(id) = std.sys.Fs.lstat(root)?.file_id() else {
-        fail Refused { message: "Cannot identify the checkout" }
+        fail .Path { message: "Cannot identify the checkout" }
     }
     let current = path.clone()
     while true {
         if current == root { return true }
         if std.sys.Fs.exists(current)? {
             let .Some(other) = std.sys.Fs.lstat(current)?.file_id() else {
-                fail Refused { message: "Cannot identify $current" }
+                fail .Path { message: "Cannot identify $current" }
             }
             if id == other { return true }
         }
@@ -33,11 +33,19 @@ priv fn inside(path: str, root: str) -> bool needs { std.sys.Fs } fails { std.sy
     false
 }
 
-priv fn require_outside(path: str, root: str) needs { std.sys.Fs } fails { std.sys.IoError, Refused } {
+namespace caac.paths
+
+pub struct Outside { priv path: str }
+
+pub fn require_outside(path: str, root: str) -> Outside
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, caac.Refused }
+    ensures { output => output.path == path }
+{
     let message = "Keep the accepted contract outside the checkout: $path"
     if path.is_empty() || path.ends_with("/") || path == "." || path == ".." ||
         path.ends_with("/.") || path.ends_with("/..") {
-        fail Refused { message: "Output must name a file" }
+        fail .Path { message: "Output must name a file" }
     }
     let resolved = if path.starts_with("/") { "/" } else { std.path.resolve(".")? }
     let parts = path.split("/")
@@ -50,18 +58,20 @@ priv fn require_outside(path: str, root: str) needs { std.sys.Fs } fails { std.s
         }
         let next = std.path.join(resolved, part)
         if std.sys.Fs.exists(next)? && std.sys.Fs.lstat(next)?.kind == .Symlink {
-            if i + 1 == parts.len() || inside(resolved, root)? { fail Refused { message: message.clone() } }
+            if i + 1 == parts.len() || caac.inside(resolved, root)? { fail .Path { message: message.clone() } }
             resolved = std.path.resolve(next)?
-            if !std.sys.Fs.exists(resolved)? { fail Refused { message: message.clone() } }
+            if !std.sys.Fs.exists(resolved)? { fail .Path { message: message.clone() } }
         } else {
             resolved = next
         }
     }
     let destination = std.path.resolve(path)?
-    if resolved != destination || inside(destination, root)? { fail Refused { message } }
+    if resolved != destination || caac.inside(destination, root)? { fail .Path { message } }
+    Outside { path: path.clone() }
 }
 
-priv fn write_new(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn write_new(output: Outside, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = output.path
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
     let stage = std.sys.AtomicFile.create(path, 384)?
