@@ -836,3 +836,160 @@ fn a_duplicate_src_module_preserves_the_root_and_configured_import_order() {
         );
     }
 }
+
+fn draft_of(test_source: &str) -> (tempfile::TempDir, Output) {
+    let temp = tempfile::tempdir().unwrap();
+    python_project(temp.path());
+    fs::write(temp.path().join("tests/test_sum.py"), test_source).unwrap();
+    let output = project_init(temp.path(), &[]);
+    (temp, output)
+}
+
+fn assert_drafts(test_source: &str, method: &str) {
+    let (temp, output) = draft_of(test_source);
+    checked(output);
+    let contract = fs::read_to_string(temp.path().join("CONTRACT.md")).unwrap();
+    assert!(
+        contract.contains(&format!("`{method}` at `tests/test_sum.py:")),
+        "{test_source}\n{contract}"
+    );
+}
+
+fn assert_refuses(test_source: &str, expected: &[&str]) {
+    let (temp, output) = draft_of(test_source);
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    for text in expected {
+        assert!(message.contains(text), "{test_source}\n{message}");
+    }
+    rejected(output);
+    assert!(!temp.path().join("CONTRACT.md").exists());
+}
+
+#[test]
+fn draft_accepts_a_bare_test_case_base() {
+    assert_drafts(
+        "from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_rejects(self): self.assertTrue(True)\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_qualified_test_case_base() {
+    assert_drafts(
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def test_rejects(self): pass\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_bare_asyncio_test_case_base() {
+    assert_drafts(
+        "from unittest import IsolatedAsyncioTestCase\n\nclass RetryTests(IsolatedAsyncioTestCase):\n    async def test_retries(self): pass\n",
+        "test_retries",
+    );
+}
+
+#[test]
+fn draft_accepts_a_qualified_asyncio_test_case_base() {
+    assert_drafts(
+        "import unittest\n\nclass RetryTests(unittest.IsolatedAsyncioTestCase):\n    async def test_retries(self): pass\n",
+        "test_retries",
+    );
+}
+
+#[test]
+fn draft_accepts_names_that_the_file_binds_to_unittest() {
+    for source in [
+        "from unittest import TestCase as Base\n\nclass Cases(Base):\n    def test_a(self): pass\n",
+        "import unittest as ut\n\nclass Cases(ut.TestCase):\n    def test_a(self): pass\n",
+        "from unittest import *\n\nclass Cases(TestCase):\n    def test_a(self): pass\n",
+        "import unittest.mock\n\nclass Cases(unittest.TestCase):\n    def test_a(self): pass\n",
+        "from helpers import Mixin\nimport unittest\n\n@unittest.skipIf(False, '')\nclass Cases(Mixin, unittest.TestCase):\n    def test_a(self): pass\n",
+        "import unittest\n\nif True:\n    class Cases(unittest.TestCase):\n        def test_a(self): pass\n",
+    ] {
+        assert_drafts(source, "test_a");
+    }
+}
+
+#[test]
+fn draft_accepts_a_class_chain_in_the_selected_file() {
+    assert_drafts(
+        "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass Middle(Base):\n    pass\n\nclass RejectionTests(Middle):\n    def test_rejects(self): pass\n",
+        "test_rejects",
+    );
+}
+
+#[test]
+fn draft_accepts_a_test_case_with_init() {
+    for class in ["RejectionTests", "TestRejections"] {
+        assert_drafts(
+            &format!(
+                "import unittest\n\nclass {class}(unittest.TestCase):\n    def __init__(self, *args):\n        super().__init__(*args)\n    def test_rejects(self): pass\n"
+            ),
+            "test_rejects",
+        );
+    }
+}
+
+#[test]
+fn draft_refuses_a_base_from_another_module_and_names_the_class_and_reason() {
+    for (source, reason) in [
+        (
+            "from helpers import BaseCase\n\nclass RejectionTests(BaseCase):\n    def test_a(self): pass\n",
+            "`BaseCase` comes from module `helpers`",
+        ),
+        (
+            "from django.test import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "`TestCase` comes from module `django.test`",
+        ),
+        (
+            "import helpers\n\nclass RejectionTests(helpers.TestCase):\n    def test_a(self): pass\n",
+            "`helpers.TestCase` comes from module `helpers`",
+        ),
+        (
+            "from .base import BaseCase\n\nclass Local(BaseCase):\n    pass\n\nclass RejectionTests(Local):\n    def test_a(self): pass\n",
+            "`BaseCase` comes from module `.base`",
+        ),
+        (
+            "from helpers import *\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "`from helpers import *`",
+        ),
+        (
+            "try:\n    from helpers import TestCase\nexcept ImportError:\n    from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+            "binds `TestCase` differently",
+        ),
+    ] {
+        assert_refuses(source, &["class `RejectionTests`", reason]);
+    }
+}
+
+#[test]
+fn draft_refuses_classes_that_do_not_derive_from_test_case() {
+    for source in [
+        "class Base:\n    pass\n\nclass RejectionTests(Base):\n    def test_a(self): pass\n",
+        "class TestCase:\n    pass\n\nclass RejectionTests(TestCase):\n    def test_a(self): pass\n",
+        "import unittest\n\nclass Outer(unittest.TestCase):\n    class Inner:\n        def test_a(self): pass\n",
+    ] {
+        assert_refuses(source, &["No eligible declaration"]);
+    }
+}
+
+#[test]
+#[ignore = "put a python3 that imports pytest on PATH"]
+fn real_pytest_collects_each_drafted_unittest_class() {
+    for source in [
+        "from unittest import TestCase\n\nclass RejectionTests(TestCase):\n    def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def test_a(self): self.assertTrue(True)\n",
+        "from unittest import IsolatedAsyncioTestCase\n\nclass RetryTests(IsolatedAsyncioTestCase):\n    async def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RetryTests(unittest.IsolatedAsyncioTestCase):\n    async def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass Base(unittest.TestCase):\n    pass\n\nclass RejectionTests(Base):\n    def test_a(self): self.assertTrue(True)\n",
+        "import unittest\n\nclass RejectionTests(unittest.TestCase):\n    def __init__(self, *args):\n        super().__init__(*args)\n    def test_a(self): self.assertTrue(True)\n",
+    ] {
+        let (temp, output) = draft_of(source);
+        checked(output);
+        resolve_open_decision(temp.path());
+        commit_project(temp.path());
+        let report = checked(caac(temp.path()).arg("verify").output().unwrap());
+        assert!(report.contains("PASS"), "{source}\n{report}");
+    }
+}

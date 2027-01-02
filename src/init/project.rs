@@ -1,4 +1,8 @@
-use super::{CONTRACT_FILE, Draft, EVIDENCE_FILE, render, validate};
+use super::{
+    CONTRACT_FILE, Draft, EVIDENCE_FILE, render,
+    unittest_classes::{self, Lineage},
+    validate,
+};
 use crate::{
     checkout::git,
     execution_evidence::{check_submodules, path_inside},
@@ -54,6 +58,7 @@ fn select_test<'a>(paths: &[&'a str], requested: Option<&str>) -> Result<&'a str
 
 fn review_decision(root: &Path, test: &str) -> Result<String, String> {
     let files = source_intake::capture_sources(&[root.join(test)])?;
+    let source = files[0].bytes.clone();
     let baseline = source_intake::make_baseline("init", root, files);
     let analysis = &baseline.files[0].analysis;
     let excluded_scopes = analysis
@@ -68,19 +73,47 @@ fn review_decision(root: &Path, test: &str) -> Result<String, String> {
             },
         )
         .collect::<BTreeSet<_>>();
+    let classes = if analysis.status == "observed-syntax" {
+        unittest_classes::module_classes(&source)?
+    } else {
+        Vec::new()
+    };
+    let class_of = |byte| classes.iter().find(|class| class.bytes.contains(&byte));
     let mut items = analysis.observations.iter();
     let Some((declaration, name)) = items.find_map(|item| {
         let name = item.name.as_ref()?;
         let eligible = match item.enclosing_scope.as_slice() {
             [] => true,
-            [class] => class.starts_with("Test") && !excluded_scopes.contains(class.as_str()),
+            [class] => {
+                class_of(item.start_byte).is_some_and(|found| found.lineage == Lineage::TestCase)
+                    || class.starts_with("Test") && !excluded_scopes.contains(class.as_str())
+            }
             _ => false,
         };
         (item.kind == "declaration" && eligible && name.starts_with("test_"))
             .then_some((item, name))
     }) else {
+        let unknown_base = analysis
+            .observations
+            .iter()
+            .filter(|item| {
+                item.kind == "declaration"
+                    && item.enclosing_scope.len() == 1
+                    && item.name.as_ref().is_some_and(|name| name.starts_with("test_"))
+            })
+            .find_map(|item| {
+                let class = class_of(item.start_byte)?;
+                match &class.lineage {
+                    Lineage::Unknown(reason) => Some(format!(
+                        " CAAC cannot confirm that class `{}` derives from TestCase: {reason}. CAAC reads only the selected file.",
+                        class.name
+                    )),
+                    _ => None,
+                }
+            })
+            .unwrap_or_default();
         return Err(format!(
-            "Select a file with a module-level test_* function or a test_* method on a Test* class. No eligible declaration found in {test} ({}).",
+            "Select a file with a module-level test_* function, or a test_* method on a Test* class or a unittest TestCase class. No eligible declaration found in {test} ({}).{unknown_base}",
             analysis.status
         ));
     };

@@ -20,7 +20,14 @@ CAAC lists up to 4,096 tracked Python paths. It selects regular `test_*.py` or `
 
 CAAC rejects populated Git submodules before writing either file. Verification cannot capture their contents. Use a separate checkout with uninitialized submodules if the test can run without them.
 
-CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to a possible test and its first direct assertion, if present. CAAC looks for module-level `test_*` functions and `test_*` methods in `Test*` classes without a declared `__init__` or `__new__`. Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
+CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to a possible test and its first direct assertion, if present. CAAC looks for module-level `test_*` functions and `test_*` methods in these classes:
+
+- `Test*` classes without a declared `__init__` or `__new__`.
+- Classes that derive from `unittest.TestCase` or `unittest.IsolatedAsyncioTestCase`, directly or through classes in the same file. The class name can be any name, and the class can declare `__init__`.
+
+CAAC reads only the selected file. It does not accept a class as a `TestCase` class if the base class comes from another module. The error names the class and the reason.
+
+Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
 
 1. Inspect the test, its assertions and the command in `caac-evidence.example.json`.
 2. Confirm the intended behavior with the owner. Replace the `OPEN:` line with the decision.

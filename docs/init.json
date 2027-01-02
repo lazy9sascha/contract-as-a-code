@@ -11,7 +11,7 @@
     "test_file": "Select one tracked regular test_*.py or *_test.py file. Omit --test-file when exactly one file qualifies.",
     "paths": "Use letters, numbers, periods, underscores, spaces, slashes or hyphens. Exclude symbolic links, hidden components and leading hyphens.",
     "limits": {"tracked_python_paths": 4096, "test_bytes": 1048576, "source_examples": 5},
-    "review": "Inspect a module-level test_* function or a test_* method on a Test* class without a declared __init__ or __new__. Confirm pytest collects it. The source examples imply no coverage.",
+    "review": "Inspect a module-level test_* function, a test_* method on a Test* class without a declared __init__ or __new__, or a test_* method on a class that derives from unittest.TestCase or unittest.IsolatedAsyncioTestCase in the selected file. CAAC does not accept a TestCase base from another module. Confirm pytest collects it. The source examples imply no coverage.",
     "runner": ["python3", "-B", "-c", "<embedded pytest runner>", "-q", "tests/test_sum.py"],
     "runner_source": "../src/init/pytest_runner.py",
     "src_layout": "Activate a virtual environment on PATH. Verification clears PYTHONPATH and uses a temporary HOME. Review imports and configure pythonpath in tracked project settings if needed.",
