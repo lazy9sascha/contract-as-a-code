@@ -52,7 +52,7 @@ to the binding before committing. By default, verification makes no mutations.
 ## Contracts in Blood code (experimental)
 
 Check a Blood package without a Markdown contract or a test.
-Use [prerelease 0.17.0-alpha.1](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.17.0-alpha.1) or build CAAC from this checkout. Version 0.16.0 does not contain `caac code`.
+Use [prerelease 0.17.0-alpha.2](https://github.com/lazy9sascha/contract-as-a-code/releases/tag/v0.17.0-alpha.2) or build CAAC from this checkout. Version 0.16.0 does not contain `caac code`.
 
 ```blood
 namespace pages
