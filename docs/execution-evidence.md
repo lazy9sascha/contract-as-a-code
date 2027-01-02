@@ -241,9 +241,14 @@ CAAC trusts the runner. Test output can imitate a summary or a marker. Only the 
 
 **Limits of unittest.** CAAC matches frame names. A decorator can appear before the test method, but a wrapper that hides the method name can hide a real failure. An exception message that includes a saved traceback, or a cleanup that calls a function with the same name as the test method, can make a passing test look like a failure.
 
-**Limits of pytest.** CAAC reads the tracebacks in the log. The options `--tb=no` and `--tb=line` hide them, so a failed test cannot prove a regression. Use `--tb=short` or the default. CAAC matches function names. A failed doctest or a failure from a plugin without a Python test function does not qualify. A cleanup that calls a function with the same name as the test can qualify.
+**Limits of pytest.** CAAC reads the tracebacks in the log and matches function names. For an exact check, use the pytest runner from `caac init --from-project`.
 
-The pytest runner from `caac init --from-project` does not read the log. It prints the marker only if the traceback of a failed call contains the code of the test function. Thus the `--tb` options have no effect on it. A binding from an earlier version embeds the earlier runner, which also counts errors in `unittest.TestCase` setup, teardown and cleanup. Create a new draft to get the new runner.
+- The options `--tb=no`, `--tb=line` and `--no-summary` hide the tracebacks. A failed test then cannot prove a regression.
+- A failed test does not qualify if its name differs from the name of its function, as with `parameterized`. A failed doctest or a failure from a plugin without a Python test function does not qualify.
+- Hypothesis can stop before it calls the test, for example after a failed health check. Its traceback shows the test name, so this failure qualifies.
+- These errors can qualify although the test body passed: a cleanup that calls a function with the same name as the test, a cleanup lambda on the line of `def`, and an exception message with a saved traceback under `--tb=native`.
+
+The pytest runner from `caac init --from-project` does not read the log. It prints the marker only if the traceback of a failed call contains the code of the test function. Thus the `--tb` options have no effect on it. A failed doctest does not qualify. A binding from an earlier version embeds the earlier runner, which also counts errors in `unittest.TestCase` setup, teardown and cleanup. Create a new draft to get the new runner.
 
 If the changed command exits nonzero without qualifying evidence, CAAC exits 2 and writes no completed control. For a custom runner, emit a bound observation or the marker. Set `require_test_failure` to `false` only if you accept the risk of counting an error before any test runs.
 

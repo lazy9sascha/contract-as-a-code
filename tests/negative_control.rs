@@ -564,6 +564,20 @@ fn pytest_long_decorated() -> String {
     )
 }
 
+fn pytest_exception_group_block(title: &str, frame: &str, nested_frame: Option<&str>) -> String {
+    let mut block = format!(
+        "{}  + Exception Group Traceback (most recent call last):\n  |   File \"test_case.py\", line 2, in {frame}\n  |     raise ExceptionGroup('eg', [ValueError('v')])\n  | ExceptionGroup: eg (1 sub-exception)\n  +-+---------------- 1 ----------------\n",
+        pytest_title(title)
+    );
+    if let Some(nested_frame) = nested_frame {
+        block.push_str(&format!(
+            "    |   File \"x.py\", line 1, in {nested_frame}\n    |     raise ValueError('v')\n"
+        ));
+    }
+    block.push_str("    | ValueError: v\n");
+    block
+}
+
 #[test]
 fn pytest_checks_only_the_last_summary_and_requires_exit_one_without_errors() {
     for (exit, output, detected) in [
@@ -686,6 +700,69 @@ fn pytest_requires_the_traceback_to_reach_the_test_function() {
             pytest_short_block("test_param[a.b c[d]]", &["test_param"]),
             true,
         ),
+        (
+            format!(
+                "{}        def test_a(self):\n            text = '''\n    four spaces\n    '''\n>           assert False\nE   assert False\n",
+                pytest_title("TestCase.test_a")
+            ),
+            true,
+        ),
+        (pytest_long_block("test_a", &["test_a[T]()"]), true),
+        (pytest_long_block("test_a", &["test_a ()"]), true),
+        (pytest_exception_group_block("test_a", "test_a", None), true),
+        (
+            format!(
+                "{}        def setUp(self):\n            text = '''\n    four spaces\n    '''\n>           calculator.test_a()\nE   RuntimeError\n_ _ _ _ _ _ _ _\n    def test_a():\n>       raise RuntimeError()\nE   RuntimeError\n",
+                pytest_title("C.test_a")
+            ),
+            false,
+        ),
+        (
+            pytest_exception_group_block("C.test_a", "setUp", Some("test_a")),
+            false,
+        ),
+        (
+            pytest_exception_group_block("C.test_a", "cleanup", Some("test_a")),
+            false,
+        ),
+        (
+            format!(
+                "{}Traceback (most recent call last):\n  File \"test_case.py\", line 5, in test_a\n    try: raise ValueError('a\\n=== sep ===\\nb')\nValueError: a\n=== sep ===\nb\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File \"test_case.py\", line 9, in tearDown\n    raise RuntimeError('td') from self.saved\nRuntimeError: td\n",
+                pytest_title("C.test_a")
+            ),
+            false,
+        ),
+        (
+            format!(
+                "{}[XPASS(strict)] bug\n----------------------------- Captured stdout call -----------------------------\n=== Report ===\n{}",
+                pytest_title("test_xp"),
+                pytest_short_proof("test_a")
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}[XPASS(strict)] bug\n----------------------------- Captured stdout call -----------------------------\n=========================== short test summary info ============================\n{}",
+                pytest_title("test_xp"),
+                pytest_short_proof("test_a")
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}test_case.py:2: in test_a\nE   AssertionError\n----------------------------- Captured stdout call -----------------------------\n=================================== FAILURES ===================================\n",
+                pytest_title("test_a")
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}    def setUp(self):\n>       raise RuntimeError()\nE   RuntimeError\n=================================== XFAILURES ===================================\n{}",
+                pytest_title("C.test_a"),
+                pytest_short_proof("test_a")
+            ),
+            false,
+        ),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let fixture = controlled(
@@ -711,6 +788,32 @@ print('1 passed in 0.01s')
             expect_unproven(&fixture, &out);
         }
     }
+}
+
+#[test]
+fn pytest_accepts_a_failures_section_that_reaches_the_count_line() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = controlled(
+        temp.path(),
+        json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
+        "",
+    );
+    let output = json!(format!(
+        "=================================== FAILURES ===================================\n{}1 failed in 0.01s",
+        pytest_short_proof("test_a")
+    ));
+    let stub = format!(
+        r#"from calculator import total
+if total(19, 23) != 42:
+    print({output})
+    raise SystemExit(1)
+print('1 passed in 0.01s')
+"#
+    );
+    fs::write(fixture.root.join("pytest.py"), stub).unwrap();
+    let out = temp.path().join("run");
+    report(fixture.evidence("run", &out), 0);
+    report(fixture.evidence("check", &out), 0);
 }
 
 #[test]
@@ -940,6 +1043,176 @@ class Case(unittest.TestCase):
             json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
             test,
         );
+        let out = temp.path().join("run");
+        expect_exit(&fixture.evidence("run", &out), expected);
+        if expected == 2 {
+            assert!(!out.join("receipt.json").exists());
+        } else {
+            report(fixture.evidence("check", &out), expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires python3 3.11+ with pytest 8.3+"]
+fn real_pytest_covers_indented_frames_groups_and_section_boundaries() {
+    for (args, test, expected) in [
+        (
+            vec![],
+            r#"from calculator import total
+
+class TestCalc:
+    def test_a(self):
+        text = """
+hello
+"""
+        assert total(19, 23) == 42
+"#,
+            0,
+        ),
+        (
+            vec![],
+            r#"from calculator import total
+
+def test_a():
+    if total(19, 23) != 42:
+        raise ExceptionGroup("eg", [ValueError("v"), KeyError("k")])
+"#,
+            0,
+        ),
+        (
+            vec!["-rN"],
+            r#"from calculator import total
+
+def test_a():
+    assert total(19, 23) == 42
+"#,
+            0,
+        ),
+        (
+            vec![],
+            r#"import pytest
+from calculator import total
+
+@pytest.mark.xfail(total(19, 23) != 42, strict=True, reason="bug")
+def test_xp():
+    print("=== Report ===")
+
+def test_a():
+    assert total(19, 23) == 42
+"#,
+            0,
+        ),
+        (
+            vec![],
+            r#"import unittest, helper
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        text = """
+hello
+"""
+        helper.test_a()
+
+    def test_a(self):
+        pass
+"#,
+            2,
+        ),
+        (
+            vec![],
+            r#"import unittest
+from calculator import total
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        if total(19, 23) != 42:
+            raise ExceptionGroup("eg", [ValueError("v"), KeyError("k")])
+
+    def test_a(self):
+        pass
+"#,
+            2,
+        ),
+        (
+            vec![],
+            r#"import unittest, x
+from calculator import total
+
+class Case(unittest.TestCase):
+    def cleanup(self):
+        if hasattr(self, "saved"):
+            raise ExceptionGroup("eg", [self.saved, RuntimeError("x")])
+
+    def test_a(self):
+        try:
+            if total(19, 23) != 42:
+                x.test_a()
+        except ValueError as exc:
+            self.saved = exc
+        self.addCleanup(self.cleanup)
+"#,
+            2,
+        ),
+        (
+            vec!["--tb=native"],
+            r#"import unittest
+from calculator import total
+
+class Case(unittest.TestCase):
+    def test_a(self):
+        try:
+            if total(19, 23) != 42:
+                raise ValueError("a\n=== sep ===\nb")
+        except ValueError as exc:
+            self.saved = exc
+
+    def tearDown(self):
+        if hasattr(self, "saved"):
+            raise RuntimeError("td") from self.saved
+"#,
+            2,
+        ),
+        (
+            vec!["--xfail-tb", "--tb=native"],
+            r#"import pytest
+import unittest
+from calculator import total
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        if total(19, 23) != 42:
+            raise RuntimeError("setup")
+
+    def test_b(self):
+        pass
+
+@pytest.mark.xfail(total(19, 23) != 42, strict=False, reason="bug")
+def test_a():
+    assert total(19, 23) == 42
+"#,
+            2,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut command = vec!["python3", "-m", "pytest", "-q"];
+        command.extend(args);
+        command.push("test_case.py");
+        let fixture = controlled(temp.path(), json!({"command": command}), test);
+        if test.contains("import unittest, helper") {
+            fs::write(
+                fixture.root.join("helper.py"),
+                "from calculator import total\n\ndef test_a():\n    if total(19, 23) != 42:\n        raise RuntimeError(\"helper\")\n",
+            )
+            .unwrap();
+        }
+        if test.contains("import unittest, x") {
+            fs::write(
+                fixture.root.join("x.py"),
+                "def test_a(): raise ValueError(\"v\")\n",
+            )
+            .unwrap();
+        }
         let out = temp.path().join("run");
         expect_exit(&fixture.evidence("run", &out), expected);
         if expected == 2 {
