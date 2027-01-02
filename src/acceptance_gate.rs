@@ -356,11 +356,11 @@ impl Manifest {
                 "Inputs changed after capture. Run the case on the current checkout.",
             ));
         }
-        if !bound.detects_empty_selection() {
+        if !bound.proves_selection() {
             diagnostics.push(diagnostic(
                 name,
                 "unproven-selection",
-                "CAAC cannot show which test this command ran. Add negative_control, observation, or require_test_failure to the binding. Then run the evidence again and record a new acceptance.",
+                "CAAC cannot show which test this command ran. Add negative_control, observation, or require_test_failure: true to the binding. A control with require_test_failure: false needs an observation. Then run the evidence again and record a new acceptance.",
             ));
         }
         if !checked.report.test_passed() {

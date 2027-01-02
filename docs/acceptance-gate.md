@@ -17,6 +17,8 @@ The report uses `verification_mode: receipt-only` for the execution evidence che
 
 A command receipt whose binding has no `negative_control`, `observation`, or `require_test_failure: true` blocks `execution_evidence` with `unproven-selection`. This also applies to a receipt from a run without `--zero-trust`. Add one of these fields, run the evidence again, and record a new acceptance. The gate reports this code together with any other finding for the receipt. It does not run the command.
 
+The gate checks saved logs against the [negative control rules](execution-evidence.md#check-that-a-test-detects-a-regression). A nonzero exit alone no longer proves a failure by default. If an old receipt lacks proof, run the evidence again and record acceptance for the new digest. Check the binding for `require_test_failure: false` before accepting a receipt. With this opt-out, `negative_control.test_failure_checked: false` means even an import error could count as detection. Without a bound observation the gate blocks that control with `unproven-selection`, even if `caac verify` passed with a warning. Add an observation or remove the opt-out and supply proof of a failed test.
+
 ## Prepare the manifest
 
 1. Create a Cargo or command evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test) · [Command evidence binding](execution-evidence.md#run-an-existing-test-command)
@@ -70,7 +72,7 @@ The default checkout root is the current directory. A valid manifest requires no
 | --- | --- |
 | `0` | JSON reports `overall: passed` and all four checks pass. |
 | `1` | JSON reports `overall: blocked`. Each failed check has diagnostics such as `same-author-reviewer`, `evidence-stale`, or `owner-not-accepted`. |
-| `2` | The error goes to stderr. Check the arguments, input format, paths, and file access. |
+| `2` | The error goes to stderr. Check the arguments, input format, paths, file access and saved evidence. Rerun evidence if the logs cannot substantiate the receipt. |
 
 Use a trusted runner to select the owner-controlled manifest and protect it from request authors. The gate checks the records and policy in that file. The runner authenticates the owner and supplies the manifest path. [Admission workflow](admission.md)
 

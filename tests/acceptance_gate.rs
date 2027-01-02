@@ -197,7 +197,14 @@ fn batch_acceptance_checks_each_gate_against_a_real_receipt() {
 
 #[test]
 fn command_receipts_need_a_field_that_shows_which_test_ran() {
+    let unchecked = json!({"require_test_failure":false,"negative_control":{
+        "file":command_basis::SOURCE, "find":"return left + right", "replace":"raise ImportError()"
+    }});
+    let mut observed = unchecked.clone();
+    observed["observation"] = json!("json");
     for (protection, blocked) in [
+        (unchecked, &["execution_evidence"][..]),
+        (observed, &[][..]),
         (json!({}), &["execution_evidence"][..]),
         (json!({"observation": "json"}), &[][..]),
         (json!({"require_test_failure": true}), &[][..]),
@@ -205,7 +212,7 @@ fn command_receipts_need_a_field_that_shows_which_test_ran() {
             json!({"negative_control": {
                 "file": command_basis::SOURCE,
                 "find": "return left + right",
-                "replace": "raise SystemExit(1)"
+                "replace": "print('CAAC_TEST_FAILED')\n    raise SystemExit(1)"
             }}),
             &[][..],
         ),
@@ -229,7 +236,7 @@ fn command_receipts_need_a_field_that_shows_which_test_ran() {
         assert_eq!(diagnostics[0]["path"], command_basis::BINDING);
         let message = diagnostics[0]["message"].as_str().unwrap();
         for step in [
-            "Add negative_control, observation, or require_test_failure",
+            "Add negative_control, observation, or require_test_failure: true",
             "run the evidence again",
             "record a new acceptance",
         ] {

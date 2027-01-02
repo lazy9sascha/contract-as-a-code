@@ -77,7 +77,7 @@ Copy the clause and case text from the contract. Set `test_file` to a regular fi
 }
 ```
 
-Give the executable as the first array element and each argument as a separate element. CAAC passes the arguments directly to the executable. Use a tool on `PATH`, an absolute executable path, or a relative executable path inside the snapshot. Reserve `target: "command"` for this adapter and omit `test`. Cargo bindings still take a Cargo target name and `test`.
+Give the executable as the first array element and each argument as a separate element. CAAC passes the arguments directly to the executable. Use a tool on `PATH`, an absolute executable path, or a relative executable path inside the snapshot. Reserve `target: "command"` for this adapter and omit `test`. Cargo bindings take a Cargo target name and `test`. Omit `require_test_failure` from Cargo bindings, even if its value is `false`.
 
 | Runner | Example `test_file` | Example `command` |
 | --- | --- | --- |
@@ -96,7 +96,9 @@ caac evidence check command-evidence.json --out "$results/run"
 
 CAAC starts the command in a private copy of the tracked and nonignored checkout files. It gives the command a private temporary directory. Use commands you trust. By default, the process retains the caller's permissions, environment, and access to host files, tools, and the network. The receipt hashes the captured files and logs. Host tools and dependencies outside the checkout remain external inputs.
 
-A nonzero exit fails. On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to check the exit status alone. With `--zero-trust`, a binding needs [one of the protection fields](#prove-that-a-command-ran-a-test). A gate and admission need one of these fields with or without `--zero-trust`.
+A nonzero exit fails the baseline. For a recognized pytest or unittest command, CAAC checks the baseline even without a negative control and for all three settings of `require_test_failure`. A readable final summary that shows no passed tests blocks an exit-zero baseline. If the summary is missing or unreadable, CAAC uses the exit code. For example, `pytest -qq` can hide the summary and a trailing log line can obscure it.
+
+On exit zero, a binding with `observation: "json"` requires one stdout line that starts with `CAAC_OBSERVATION `. CAAC compares the parsed value with the expected JSON from the case. A mismatch fails and records both values. A missing, malformed, or repeated observation on exit zero is an execution error. If the command exits nonzero, CAAC keeps the failure and records an observation when one valid value is available. Omit `observation` to skip the JSON comparison. With `--zero-trust`, a binding needs [one of the protection fields](#prove-that-a-command-ran-a-test). A gate and admission need one of these fields with or without `--zero-trust`.
 
 The receipt keeps the binding, including `command` and `target`. The `test` record holds the exit status and the SHA-256 digests of `test.stdout` and `test.stderr`. A spawn failure exits with code 2 and reports an execution error. By default, `check` verifies the logs and compares file revisions.
 
@@ -130,7 +132,7 @@ The run writes `zero_trust.env_isolated` and `zero_trust.clean_checkout_required
 | Replay result | Report | Exit |
 | --- | --- | --- |
 | Pass with matching observation when applicable | `zero_trust: true` and `reverified: true` | `0` |
-| Test fails or cannot run | `reverify-failed` | `1` |
+| Test fails, cannot run, or the control cannot complete | `reverify-failed` with the reason | `1` |
 | Test exits successfully but emits a different observation | `reverify-observation-mismatch` | `1` |
 
 `verification_mode: receipt-only` means the command checks the saved record. Gate, admission, map, and MCP evidence checks use this mode. `verification_mode: reverified` means the isolated check attempted a replay. Use `verdict` and `reverified` to distinguish a passing replay from a failed one. `result` describes the historical run.
@@ -154,7 +156,7 @@ flowchart LR
 
 ## Prove that a command ran a test
 
-A command can exit 0 when its test filter matches no test. CAAC reads no test names from a command. With `--zero-trust`, a `target: "command"` binding therefore needs at least one of these fields. `caac verify` applies the same rule.
+A command can exit 0 when its test filter matches no test. CAAC cannot tell from the argument list which tests ran. With `--zero-trust`, a `target: "command"` binding therefore needs at least one of these fields. `caac verify` applies the same rule.
 
 Each field rests on an assumption. A field alone does not show that the intended test ran.
 
@@ -168,7 +170,7 @@ Without one of these fields, `run` reports `result: not-run`, `verdict: blocked`
 
 `check` uses this code only for a saved receipt that passed and is current. It keeps the historical `result`, sets `reverified: false`, and does not run the command. An earlier failure or a stale receipt keeps its own report and exit code. A dirty checkout, an invalid binding, or a binding mismatch also keeps its own report.
 
-Cargo bindings are not affected. `run` and `check` without `--zero-trust` do not apply this rule. A gate and admission apply it to each command receipt. They block a receipt without one of these fields, also when it comes from a run without `--zero-trust`. [The gate check](acceptance-gate.md) reports `unproven-selection`, and admission reports `basis-not-accepted`.
+Cargo bindings are not affected. `run` and `check` without `--zero-trust` do not apply this selection rule. A gate and admission apply it to every command receipt. They also block a control with `require_test_failure: false` unless the binding has an observation. Isolated runs and `caac verify` still permit that control with a warning. [The gate check](acceptance-gate.md) reports `unproven-selection`, and admission reports `basis-not-accepted`.
 
 The feature map shows such a receipt in two ways. An evidence pair (`--evidence-binding` and `--evidence-run`) keeps `current-pass`. A gate pair (`--gate-manifest` and `--gate-run`) shows the gate result, which is `blocked`. [Feature map status](feature-map.md#read-clause-status)
 
@@ -176,14 +178,14 @@ Each field has a limit.
 
 | Field | Limit |
 | --- | --- |
-| `negative_control` | By default, any nonzero exit of the changed run counts as a failure. With `require_test_failure`, [the marker rule](#check-that-a-test-detects-a-regression) applies. Choose a mutation that changes behavior and still lets the test file load. |
+| `negative_control` | Choose a change that still lets the test load. Check [what counts as a failure](#check-that-a-test-detects-a-regression). |
 | `observation` | Emit the line from inside the selected test. A line emitted while the file loads appears even when no test runs. |
-| `require_test_failure` | It depends on a correct report from the runner. Without a negative control, CAAC reads only the exit status. The pytest runner from `caac init --from-project` exits nonzero when no test in the selected file passes. CAAC cannot check that another runner does the same. |
+| `require_test_failure` | It depends on a correct report from the runner. Setting this field to `false` alone does not protect against an empty selection. The pytest runner from `caac init --from-project` exits nonzero when no test in the selected file passes. CAAC cannot check that another runner does the same. |
 
 ```mermaid
 flowchart LR
     Binding{"Command binding in evidence run or check with --zero-trust?"} -->|No| Continue["Continue"]
-    Binding -->|Yes| Protected{"negative_control, observation, or require_test_failure?"}
+    Binding -->|Yes| Protected{"negative_control, observation, or require_test_failure set to true?"}
     Protected -->|Yes| Continue
     Protected -->|No| Block["Block with unproven-selection"]
 ```
@@ -216,15 +218,34 @@ CAAC runs the baseline first. If it passes, CAAC runs the same test in a separat
 
 | Changed run | Receipt status | Exit |
 | --- | --- | --- |
-| The test reports a qualifying failure or emits an observation that differs from the contract | `detected-regression` | `0` |
+| The changed run meets the binding’s detection rule below | `detected-regression` | `0` |
 | The test still passes | `false-green-test` | `1` |
 | CAAC cannot execute or assess the bound test, such as a Cargo build failure | No completed control | `2` |
 
-For a command binding, any nonzero exit normally counts as failure. This can include errors before a test starts. The pytest binding from `caac init --from-project` sets `require_test_failure` to `true`. With that flag, a nonzero exit qualifies only with exit code 1 and exactly one `CAAC_TEST_FAILED` line on stdout. The runner emits this line for a failed test call in the selected file. Collection errors and skipped tests alone cannot qualify. The check trusts the runner to report the result.
+An import error before the first test can produce the same exit code as a failed assertion. For a command binding, choose how CAAC checks the changed run.
+
+| `require_test_failure` | What counts as detection |
+| --- | --- |
+| Omitted | One valid bound JSON observation that differs from the contract, the marker below, or a qualifying Python test summary. |
+| `true` | For a nonzero exit, CAAC requires exit 1 with exactly one `CAAC_TEST_FAILED` line on stdout, even if the observation differs. Exit 0 with no marker also qualifies when one valid bound observation differs. The generated pytest binding uses this setting. |
+| `false` | Any nonzero exit, including an import or setup error. A differing observation on exit 0 also qualifies. The report and receipt show `negative_control.test_failure_checked: false`. `caac verify` and the feature map warn that CAAC skipped this check. |
+
+CAAC recognizes the commands below by executable name, including paths and Python names such as `python`, `python3` and `python3.12`. It accepts `-mpytest`, `-munittest` and option groups such as `-Bm pytest`. It also recognizes an `env PYTHONPATH=src` prefix or `uv run` or `poetry run` directly before pytest or Python. A shell script or an intervening wrapper option can prevent recognition. Run the test command directly if possible.
+
+| Command | Proof from the runner when the field is omitted and the changed run exits 1 |
+| --- | --- |
+| `pytest`, `py.test` or `python -m pytest` | The final stdout summary reports at least one failed test and no errors. CAAC ignores ANSI color codes and unknown counts such as subtest totals. If every `FAILED` line in the short summary shows `[XPASS(strict)]` or `Failed: Unexpected success`, the run cannot qualify. |
+| `python -m unittest` | The final stderr summary reports at least one test and `FAILED` with failures or errors. A `FAIL:` or `ERROR:` block must contain a traceback frame in the named test method. Loader, setup, teardown and cleanup errors alone, and unexpected successes, do not qualify. |
+
+CAAC trusts the runner. Test output can imitate a summary or a marker. Only the last summary counts. Keep the standard summary at the end of the log when using it to prove a failure. A hidden summary can leave the baseline usable but cannot prove a changed test failed. For unittest, keep the traceback and the original method name. A wrapper whose traceback omits that name can hide a real failure.
+
+**Limits of pytest.** Pytest can report a failed call even when the test body never ran or completed successfully. Examples include errors in `unittest.TestCase` setup (`setUp` or `asyncSetUp`), `tearDown`, cleanup, a mock patch or a `pytest_runtest_call` hook. An async test without its plugin can also count as a failure. The pytest runner from `caac init --from-project` uses these same call reports. It excludes strict XPASS but can emit the marker for an unexpected success from `unittest.expectedFailure`. Inspect the logs to confirm what failed.
+
+If the changed command exits nonzero without qualifying evidence, CAAC exits 2 and writes no completed control. For a custom runner, emit a bound observation or the marker. Set `require_test_failure` to `false` only if you accept the risk of counting an error before any test runs.
 
 The receipt's `negative_control` object records the status, file, SHA-256 of the mutated file, exit status, log digests, and observation when available. Read `negative-control/test.stdout` and `negative-control/test.stderr` beside the baseline logs. A failing baseline skips the changed run and retains the baseline failure report.
 
-An ordinary `evidence check` validates both sets of logs and the recorded status against the binding. An isolated `check --zero-trust` replays both tests for a current passing receipt and reports `reverified: true` only when the baseline passes and the changed run detects the regression. This evidence covers the declared mutation.
+An ordinary `evidence check` applies the same rules to both sets of logs and validates the recorded status against the binding. If an old receipt lacks the required proof or lost an explicit `false` setting, run the evidence again in a new directory and update any acceptance that names the old digest. An isolated `check --zero-trust` replays both tests for a current passing receipt and reports `reverified: true` only when the baseline passes and the changed run detects the regression. This evidence covers the declared mutation.
 
 ```mermaid
 flowchart LR
@@ -232,6 +253,7 @@ flowchart LR
     Baseline -->|Fails| Block["Block"]
     Baseline -->|Passes| Control["Run the changed copy"]
     Control -->|Fails the case| Detected["Record a detected regression"]
+    Control -->|Failure without proof| Error["Exit 2 without a completed control"]
     Control -->|Passes| FalseGreen["Block a false-green test"]
 ```
 
