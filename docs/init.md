@@ -33,6 +33,15 @@ Confirm collection under your pytest settings. The draft lists up to five tracke
 2. Confirm the intended behavior with the owner. Replace the `OPEN:` line with the decision.
 3. Update the binding if you change the clause or case. Keep their text identical in both files.
 4. Activate a virtual environment with pytest and the project dependencies on `PATH`. Verification clears `PYTHONPATH` and uses a temporary home directory. Check that `python3` imports the intended checkout code. If needed, configure [pytest's pythonpath](https://docs.pytest.org/en/7.1.x/reference/reference.html#confval-pythonpath) in a tracked file with pytest 7 or later. Adding `src/` can hide a module of the same name at the checkout root.
+
+   If the project has a `src` directory, the first `caac verify` can fail with `ModuleNotFoundError`, because CAAC clears `PYTHONPATH`. A tracked `pytest.ini` solves this:
+
+   ```ini
+   [pytest]
+   pythonpath = src
+   ```
+
+   A `pytest.ini` replaces the pytest settings in `pyproject.toml`, `tox.ini` and `setup.cfg`. If the project has such settings, add `pythonpath` to them instead. `caac init --from-project` prints this hint when the project has a `src` directory and no tracked pytest setting has `pythonpath`.
 5. Lint the draft. Commit the two files and verify from a clean checkout.
 
 ```sh

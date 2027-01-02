@@ -15,6 +15,7 @@
     "runner": ["python3", "-B", "-c", "<embedded pytest runner>", "-q", "tests/test_sum.py"],
     "runner_source": "../src/init/pytest_runner.py",
     "src_layout": "Activate a virtual environment on PATH. Verification clears PYTHONPATH and uses a temporary HOME. Review imports and configure pythonpath in tracked project settings if needed.",
+    "src_hint": {"printed_when": "The project has a src directory and no tracked pytest setting has pythonpath", "symptom": "The first caac verify fails with ModuleNotFoundError because CAAC clears PYTHONPATH", "fix": "Track a pytest.ini that sets pythonpath = src under [pytest]. If the project already has pytest settings, add pythonpath to them instead, because pytest.ini replaces them."},
     "negative_control": {"enabled_by_default": false, "require_test_failure": true, "guide": "execution-evidence.md#check-that-a-test-detects-a-regression"},
     "expected": "Pytest exits with status 0 and at least one test passes in the selected file",
     "excluded_results": ["skipped", "XFAIL", "XPASS"],

@@ -993,3 +993,94 @@ fn real_pytest_collects_each_drafted_unittest_class() {
         assert!(report.contains("PASS"), "{source}\n{report}");
     }
 }
+
+fn move_calculator_to_src(root: &Path) {
+    fs::create_dir(root.join("src")).unwrap();
+    git(root, &["mv", "calculator.py", "src/calculator.py"]);
+}
+
+fn drafted_output(root: &Path) -> String {
+    let output = checked(project_init(root, &[]));
+    fs::remove_file(root.join("CONTRACT.md")).unwrap();
+    fs::remove_file(root.join("caac-evidence.example.json")).unwrap();
+    output
+}
+
+const SRC_HINT: &str = "track a pytest.ini that sets pythonpath = src";
+
+#[test]
+fn src_hint_appears_only_for_a_src_directory_without_a_tracked_pythonpath() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    python_project(root);
+    assert!(!drafted_output(root).contains("PYTHONPATH"));
+    move_calculator_to_src(root);
+    let output = drafted_output(root);
+    assert!(
+        output.contains("CAAC clears PYTHONPATH") && output.contains(SRC_HINT),
+        "{output}"
+    );
+
+    fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = src\n").unwrap();
+    assert!(drafted_output(root).contains(SRC_HINT), "untracked setting");
+    for (name, settings) in [
+        ("pytest.ini", "[pytest]\npythonpath = src\n"),
+        (".pytest.ini", "[pytest]\npythonpath=src\n"),
+        ("pytest.toml", "[pytest]\npythonpath = [\"src\"]\n"),
+        (
+            "pyproject.toml",
+            "[tool.pytest.ini_options]\npythonpath = [\"src\"]\n",
+        ),
+        ("tox.ini", "[pytest]\npythonpath = src\n"),
+        ("setup.cfg", "[tool:pytest]\npythonpath = src\n"),
+    ] {
+        fs::write(root.join(name), settings).unwrap();
+        git(root, &["add", name]);
+        let output = drafted_output(root);
+        assert!(!output.contains("PYTHONPATH"), "{name}: {output}");
+        git(root, &["rm", "-qf", name]);
+    }
+    for (name, settings) in [
+        ("pytest.ini", "[pytest]\n# pythonpath = src\naddopts = -q\n"),
+        ("pyproject.toml", "[tool.other]\npythonpath = \"src\"\n"),
+    ] {
+        fs::write(root.join(name), settings).unwrap();
+        git(root, &["add", name]);
+        let output = drafted_output(root);
+        assert!(output.contains(SRC_HINT), "{name}: {output}");
+        git(root, &["rm", "-qf", name]);
+    }
+}
+
+#[test]
+#[ignore = "put a python3 that imports pytest on PATH"]
+fn real_pytest_needs_the_hinted_setting_for_a_src_layout() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    python_project(&root);
+    move_calculator_to_src(&root);
+    assert!(checked(project_init(&root, &[])).contains(SRC_HINT));
+    resolve_open_decision(&root);
+    commit_project(&root);
+    let verify = || {
+        caac(&root)
+            .arg("verify")
+            .env("TMPDIR", temp.path())
+            .output()
+            .unwrap()
+    };
+    let failed = verify();
+    assert!(!failed.status.success(), "{failed:?}");
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    let results = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Results: "))
+        .map(Path::new)
+        .unwrap();
+    let log = fs::read_to_string(results.join("run/test.stdout")).unwrap();
+    assert!(log.contains("ModuleNotFoundError"), "{log}");
+    fs::write(root.join("pytest.ini"), "[pytest]\npythonpath = src\n").unwrap();
+    commit_project(&root);
+    checked(verify());
+}

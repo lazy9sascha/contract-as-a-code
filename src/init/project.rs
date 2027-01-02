@@ -1,5 +1,5 @@
 use super::{
-    CONTRACT_FILE, Draft, EVIDENCE_FILE, render,
+    CONTRACT_FILE, Draft, EVIDENCE_FILE, render, src_layout,
     unittest_classes::{self, Lineage},
     validate,
 };
@@ -160,7 +160,7 @@ pub fn from_project(
     title: &str,
     prefix: &str,
     requested: Option<&str>,
-) -> Result<String, String> {
+) -> Result<(String, Option<&'static str>), String> {
     validate(title, prefix)?;
     let directory: PathBuf = directory.components().collect();
     if !directory.symlink_metadata().is_ok_and(|meta| meta.is_dir())
@@ -226,5 +226,5 @@ pub fn from_project(
         output::remove_if_unchanged(&contract_path, contract.as_bytes());
         return Err(error);
     }
-    Ok(test.to_owned())
+    Ok((test.to_owned(), src_layout::import_hint(&root, &index)))
 }
