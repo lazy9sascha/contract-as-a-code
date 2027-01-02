@@ -28,6 +28,14 @@
     "agree_comparisons": 180,
     "agree_differences": 0,
     "workspace_cases_correct": 28,
+    "linux_x86_64": {
+      "workflow": ".github/workflows/blood.yml",
+      "blood_tests_passed": 66,
+      "agree_comparisons": 176,
+      "agree_differences": 0,
+      "workspace_cases_correct": 28,
+      "note": "The other four comparisons need a file system that ignores letter case."
+    },
     "official_packages_same_record": 119,
     "official_packages_refused_by_both": 11,
     "note": "seconds are from the build before the last change to locks. After that change, three bsqlite records took 16.4 to 16.9 s on a busy machine; the build before took 16.3 to 19.6 s.",
@@ -50,7 +58,7 @@
   ],
   "limits": [
     "The Rust program is the reference.",
-    "The program works only on systems with POSIX paths. Linux is not tested.",
+    "The program works only on systems with POSIX paths. Linux arm64 is not tested.",
     "The program has no help command. The order of the arguments is fixed.",
     "Some error messages are different.",
     "If TMPDIR is empty, the program uses /tmp. The Rust program can refuse.",
