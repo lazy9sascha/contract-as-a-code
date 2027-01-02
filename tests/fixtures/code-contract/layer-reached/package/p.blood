@@ -1,0 +1,15 @@
+namespace p
+
+pub service Store { fn load() -> u64 }
+
+pub layer Store.Fixed: Store { fn load() -> u64 { raw() } }
+
+priv fn raw() -> u64 { 10 }
+
+fn lowest() -> u64 { provide { Store.Fixed } { Store.load() } }
+
+pub fn f(x: u64, floor: u64 = lowest()) -> u64
+    requires x >= floor
+{
+    x
+}

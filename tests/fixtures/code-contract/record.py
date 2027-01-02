@@ -376,6 +376,30 @@ pub fn spare() -> u64 { 2 }
 UNREAD = "// CAAC does not read this package.\n"
 
 
+LAYER = """namespace p
+
+pub service Store { fn load() -> u64 }
+
+pub layer Store.Fixed: Store { fn load() -> u64 { raw() } }
+
+priv fn raw() -> u64 { 10 }
+
+fn lowest() -> u64 { provide { Store.Fixed } { Store.load() } }
+
+pub fn f(x: u64, floor: u64 = lowest()) -> u64
+    requires x >= floor
+{
+    x
+}
+"""
+UNREACHED = LAYER.replace("floor: u64 = lowest()", "floor: u64 = 1")
+LAYERS = {
+    "layer-reached": LAYER,
+    "layer-private": LAYER.replace("pub layer", "priv layer"),
+    "layer-unreached": UNREACHED,
+}
+
+
 def sources(changes):
     files = dict(BASE)
     for name, old, new in changes:
@@ -450,6 +474,10 @@ def record_variant(blood, name, changes):
     record(blood, name, sources(changes))
 
 
+def record_layer(blood, name, text):
+    record(blood, name, {"package.blood": BASE["package.blood"], "p.blood": text})
+
+
 def record_workspace(blood, name, files, members, unread=()):
     """The checkout has the complete workspace. CAAC reads only the packages that app uses."""
     checkout = HERE / name / "checkout"
@@ -472,5 +500,6 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [pool.submit(record_variant, sys.argv[1], *variant) for variant in VARIANTS.items()]
         jobs += [pool.submit(record_workspace, sys.argv[1], *workspace) for workspace in WORKSPACES]
+        jobs += [pool.submit(record_layer, sys.argv[1], *layer) for layer in LAYERS.items()]
     for job in jobs:
         job.result()

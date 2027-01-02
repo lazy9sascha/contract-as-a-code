@@ -1055,6 +1055,32 @@ fn an_unsafe_workspace_is_an_error() {
     fixture.assert_record_error("symbolic link");
 }
 
+const LAYER_CASES: [(&str, i32); 3] = [
+    ("layer-reached", 1),
+    ("layer-private", 1),
+    ("layer-unreached", 0),
+];
+
+fn assert_layer_report(fixture: &Fixture, exit: i32) {
+    let report = fixture.report(exit);
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), usize::from(exit == 1));
+    if exit == 1 {
+        change(&report, "contract-changed", "p.raw");
+    }
+}
+
+#[test]
+fn a_layer_that_a_contract_reaches_locks_its_functions() {
+    for (variant, exit) in LAYER_CASES {
+        let fixture = Fixture::new(variant);
+        fixture.accept();
+        fixture.report(0);
+        fixture.change_definition("p.blood", "p.raw", "{ 10 }", "{ 0 }");
+        assert_layer_report(&fixture, exit);
+    }
+}
+
 #[test]
 fn a_locked_dependency_is_not_part_of_the_package() {
     let fixture = Fixture::new("base");
@@ -1205,6 +1231,21 @@ fn real_blood_locks_the_packages_that_a_contract_uses_through_a_test_file() {
         let report = fixture.report(1);
         change(&report, "contract-changed", name);
         assert_eq!(report["changes"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+#[ignore = "set CAAC_BLOOD to the path of a real Blood command"]
+fn real_blood_locks_the_functions_of_a_layer_that_a_contract_reaches() {
+    let blood = PathBuf::from(std::env::var_os("CAAC_BLOOD").expect("set CAAC_BLOOD"));
+    for (variant, exit) in LAYER_CASES {
+        let recorded = Fixture::new(variant);
+        recorded.accept();
+        let fixture = Fixture::real(variant, &blood);
+        fs::copy(recorded.accepted(), fixture.accepted()).unwrap();
+        fixture.report(0);
+        fixture.change_source("p.blood", |source| source.replace("{ 10 }", "{ 0 }"));
+        assert_layer_report(&fixture, exit);
     }
 }
 

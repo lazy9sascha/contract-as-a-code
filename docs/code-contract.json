@@ -56,7 +56,7 @@
     },
     {
       "feature": "Helper functions",
-      "behavior": "Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait and an impl. Follow the calls until no new name appears. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters."
+      "behavior": "Lock the complete definition of each function that a contract clause or a default value of a parameter can call. Do the same for a type, a constant, a trait, an impl and a layer. Follow the calls until no new name appears. Follow the names in a layer only if a contract reaches the layer through a name, also a layer in a different package of the workspace. For a public layer that no contract reaches, lock only the layer, so a function that it calls can change. CAAC compares only the last part of a name, so it can lock too much. This includes functions in test files. CAAC reads names from the complete text, also from comments and strings. In a signature, it reads each name after the first default value, also the names of parameters."
     },
     {
       "feature": "Private functions",

@@ -1,0 +1,7 @@
+{"skipped": 0, "outline": [
+{"name": "p.Store", "file": "p.blood", "module": ".", "kind": "service", "visibility": "pub", "sig": "pub service p.Store"},
+{"name": "p.Store.Fixed", "file": "p.blood", "module": ".", "kind": "layer", "visibility": "pub", "sig": "pub layer Fixed: Store"},
+{"name": "p.f", "file": "p.blood", "module": ".", "kind": "fn", "visibility": "pub", "sig": "pub fn f(x: u64, floor: u64 = 1) -> u64 requires x >= floor"},
+{"name": "p.lowest", "file": "p.blood", "module": ".", "kind": "fn", "visibility": "pub", "sig": "fn lowest() -> u64"},
+{"name": "p.raw", "file": "p.blood", "module": ".", "kind": "fn", "visibility": "priv", "sig": "priv fn raw() -> u64"}
+]}

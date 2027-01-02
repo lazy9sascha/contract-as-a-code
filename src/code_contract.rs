@@ -1520,6 +1520,7 @@ mod blood {
                 }
             }
         }
+        let mut followed_layers = BTreeSet::new();
         while let Some((user, used, follows_functions)) = queue.pop_front() {
             for name in used
                 .into_iter()
@@ -1527,20 +1528,20 @@ mod blood {
                 .flatten()
             {
                 let definition = &found[*name];
-                if (definition.kind == "fn" && !follows_functions)
-                    || locks
-                        .get(*name)
-                        .is_some_and(|(lock, _)| *lock == Lock::Definition)
-                {
+                let is_locked = locks
+                    .get(*name)
+                    .is_some_and(|(lock, _)| *lock == Lock::Definition);
+                let is_new_layer = definition.kind == "layer" && followed_layers.insert(*name);
+                if (definition.kind == "fn" && !follows_functions) || (is_locked && !is_new_layer) {
                     continue;
                 }
-                locks.insert(
-                    (*name).to_owned(),
-                    (Lock::Definition, Some(user.to_owned())),
-                );
-                if definition.kind != "layer" {
-                    queue.push_back((name, names(&definition.text), true));
+                if !is_locked {
+                    locks.insert(
+                        (*name).to_owned(),
+                        (Lock::Definition, Some(user.to_owned())),
+                    );
                 }
+                queue.push_back((name, names(&definition.text), true));
             }
         }
         Ok(locks)
@@ -2033,6 +2034,33 @@ mod blood {
                 visibility: None,
             };
             (name.into(), found)
+        }
+
+        #[test]
+        fn a_layer_of_a_dependency_is_followed_only_if_a_contract_reaches_it() {
+            let layer = "pub layer Store.Fixed: Store { fn load() -> u64 { raw() } }";
+            let mut definitions = BTreeMap::from([
+                found("dep.Store.Fixed", "layer", "", layer),
+                found("dep.raw", "fn", "", "priv fn raw() -> u64 { 10 }"),
+            ]);
+            let mut dependencies = definitions
+                .keys()
+                .map(|name| (name.clone(), true))
+                .collect::<BTreeMap<_, _>>();
+            assert!(locks(&definitions, &dependencies).unwrap().is_empty());
+
+            definitions.extend([found(
+                "dep.Eq_for_Row",
+                "impl",
+                "",
+                "impl Eq for Row { fn eq() { provide { Store.Fixed } {} } }",
+            )]);
+            dependencies.insert("dep.Eq_for_Row".into(), true);
+            let locked = locks(&definitions, &dependencies).unwrap();
+            assert_eq!(
+                locked.keys().collect::<Vec<_>>(),
+                ["dep.Eq_for_Row", "dep.Store.Fixed", "dep.raw"]
+            );
         }
 
         #[test]
