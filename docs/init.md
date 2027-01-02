@@ -24,12 +24,12 @@ CAAC parses only the selected test file, up to 1 MiB. The `OPEN:` line points to
 
 CAAC does not select such a `TestCase` class in these cases, and the error names the class and the reason:
 
-- A base class comes from another module. This refusal applies only to `TestCase` classes. A `Test*` class with such a base works as before.
+- CAAC finds no `TestCase` base in the file, and a base class comes from another module. This refusal applies only to `TestCase` classes. A `Test*` class with such a base works as before.
 - The class is in conditional code, or only conditional code binds its base name. `if` and `try` blocks are examples of conditional code.
-- The class body sets `__test__ = False`. Classes that derive from it can still qualify.
-- The file deletes the class name or gives it a different value later.
+- A direct statement `__test__ = False` is in the class body. Classes that derive from it can still qualify.
+- A later `del`, import, assignment, function or class at module level takes the class name.
 
-CAAC reads only the selected file and does not run it. These are limits of that reading. CAAC does not see `__test__ = False` on a method, or `__test__ = False` that a class inherits. It does not accept a base class that gets a new name through an assignment.
+CAAC reads only the selected file and does not run it. These are limits of that reading. CAAC does not see `__test__ = False` on a method, or `__test__ = False` that a class inherits. It does not see other forms of these statements, such as `__test__ = (False)` or a loop variable that takes the class name. It does not accept a base class that gets a new name through an assignment.
 
 Confirm collection under your pytest settings. The draft lists up to five tracked Python sources for review. These paths do not establish test coverage.
 
@@ -41,16 +41,18 @@ Confirm collection under your pytest settings. The draft lists up to five tracke
    If the project has a `src` directory, the first `caac verify` can fail with `ModuleNotFoundError`, because CAAC clears `PYTHONPATH`. Add `src` to `pythonpath` in the tracked settings file that pytest already uses. If there is none, create `pytest.ini`.
 
    ```ini
-   # pytest.ini or tox.ini: [pytest]. setup.cfg: [tool:pytest].
+   # pytest.ini or tox.ini. In setup.cfg, the section is [tool:pytest].
+   [pytest]
    pythonpath = src
    ```
 
    ```toml
-   # pyproject.toml: [tool.pytest.ini_options]
+   # pyproject.toml
+   [tool.pytest.ini_options]
    pythonpath = ["src"]
    ```
 
-   `caac init --from-project` prints this hint if the project has the directory `src` and no tracked pytest settings file contains the word `pythonpath`. The settings files are `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini` and `setup.cfg` in the checkout root.
+   `caac init --from-project` prints this hint if the project has the directory `src` and no tracked pytest settings file contains the word `pythonpath`. The settings files are `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini` and `setup.cfg` in the checkout root. CAAC does not read a settings file larger than 1 MiB.
 
 5. Lint the draft. Commit the two files and verify from a clean checkout.
 
