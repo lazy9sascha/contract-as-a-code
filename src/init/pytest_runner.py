@@ -1,8 +1,21 @@
+import builtins
 import inspect
 import sys
 from pathlib import Path
 
 import pytest
+
+
+exception_group = getattr(builtins, "BaseExceptionGroup", ())
+
+
+def reached(error, code):
+    step = error.__traceback__
+    while step:
+        if step.tb_frame.f_code is code:
+            return True
+        step = step.tb_next
+    return isinstance(error, exception_group) and any(reached(part, code) for part in error.exceptions)
 
 
 class SelectedFile:
@@ -23,13 +36,10 @@ class SelectedFile:
     def pytest_runtest_makereport(self, item, call):
         report = (yield).get_result()
         if report.when == "call" and call.excinfo is not None:
-            try:
-                test_code = inspect.unwrap(item.obj).__code__
-            except AttributeError:
-                test_code = None
-            report.caac_test_body = any(
-                entry.frame.code.raw is test_code for entry in call.excinfo.traceback
-            )
+            test = getattr(item, "obj", None)
+            test = getattr(getattr(test, "hypothesis", None), "inner_test", test)
+            code = getattr(inspect.unwrap(test), "__code__", None)
+            report.caac_test_body = reached(call.excinfo.value, code)
 
     def pytest_runtest_logreport(self, report):
         if report.when != "call" or hasattr(report, "wasxfail"):
