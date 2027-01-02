@@ -1477,10 +1477,12 @@ mod blood {
             .collect()
     }
 
+    type Locks = BTreeMap<String, (Lock, Option<String>)>;
+
     fn locks(
         found: &BTreeMap<String, Found>,
-        dependencies: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, (Lock, Option<String>)>, String> {
+        dependencies: &BTreeMap<String, bool>,
+    ) -> Result<Locks, String> {
         let mut by_last_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for name in found.keys() {
             by_last_name.entry(last_name(name)).or_default().push(name);
@@ -1489,8 +1491,8 @@ mod blood {
         let mut locks = BTreeMap::new();
         let mut queue = VecDeque::new();
         for (name, definition) in found {
-            if dependencies.contains(name) {
-                if definition.kind == "impl" {
+            if let Some(&is_in_contract) = dependencies.get(name) {
+                if is_in_contract && definition.kind == "impl" {
                     locks.insert(name.clone(), (Lock::Definition, None));
                     queue.push_back((name.as_str(), names(&definition.text), true));
                 }
@@ -1619,7 +1621,9 @@ mod blood {
         if now.digests != copied.digests {
             return Err("The source files changed while CAAC read them".into());
         }
-        contract_package(found, &BTreeSet::new(), version, files)
+        let dependencies = BTreeMap::new();
+        let locked = locks(&found, &dependencies)?;
+        contract_package(found, locked, &dependencies, version, files)
     }
 
     fn package_name(manifest: &str) -> Option<&str> {
@@ -1704,8 +1708,20 @@ mod blood {
     }
 
     struct Members {
-        all: BTreeSet<String>,
-        contract: BTreeSet<String>,
+        deps: BTreeMap<String, Vec<String>>,
+    }
+
+    impl Members {
+        fn add_to(&self, contract: &mut BTreeSet<String>, package: &str) {
+            let mut queue = VecDeque::from([package]);
+            while let Some(package) = queue.pop_front() {
+                if let Some(deps) = self.deps.get(package)
+                    && contract.insert(package.to_owned())
+                {
+                    queue.extend(deps.iter().map(String::as_str));
+                }
+            }
+        }
     }
 
     fn members(
@@ -1755,23 +1771,19 @@ mod blood {
             }
             found.insert(name, member);
         }
-        let mut contract = BTreeSet::new();
-        let mut queue = VecDeque::from([start]);
-        while let Some(name) = queue.pop_front() {
-            if let Some(Some((prefix, deps))) = found.get(name)
-                && contract.insert(prefix.clone())
-            {
-                queue.extend(deps.iter().map(String::as_str));
-            }
-        }
-        Ok(Members {
-            all: found
-                .into_values()
-                .flatten()
-                .map(|(prefix, _)| prefix)
-                .collect(),
-            contract,
-        })
+        let deps = found
+            .values()
+            .flatten()
+            .map(|(prefix, deps)| {
+                let deps = deps
+                    .iter()
+                    .filter_map(|name| found.get(name)?.as_ref())
+                    .map(|(prefix, _)| prefix.clone())
+                    .collect();
+                (prefix.clone(), deps)
+            })
+            .collect();
+        Ok(Members { deps })
     }
 
     fn read_workspace(directory: &Path, root: &Path, refusal: &str) -> Result<Package, String> {
@@ -1830,7 +1842,7 @@ mod blood {
             .to_owned();
         let members = members(&tool, &name, &relative, &listed.packages)?;
         let is_copied =
-            |listed: &Listed| listed.is_manifest() || members.all.contains(&listed.owner);
+            |listed: &Listed| listed.is_manifest() || members.deps.contains_key(&listed.owner);
         listed.read(
             |listed| !listed.is_manifest() && is_copied(listed),
             Some(&source),
@@ -1839,16 +1851,15 @@ mod blood {
         for unused in listed.listed.iter().filter(|listed| !is_copied(listed)) {
             write_below(&source, &unused.relative, PLACEHOLDER_TEXT.as_bytes())?;
         }
-        for package in &members.all {
+        let mut member_manifests = BTreeMap::new();
+        for package in members.deps.keys() {
             let name = format!("{package}{MANIFEST}");
             let bytes = manifests
                 .remove(&name)
                 .ok_or_else(|| format!("CAAC did not copy {name}"))?;
             let manifest = locked_file(&name, bytes)?;
             check_remote_urls(&manifest.text)?;
-            if members.contract.contains(package) {
-                files.insert(name, manifest);
-            }
+            member_manifests.insert(package.as_str(), manifest);
         }
         if let Some(lock) = &lock {
             check_remote_urls(lock)?;
@@ -1870,22 +1881,46 @@ mod blood {
             return Err("The source files changed while CAAC read them".into());
         }
 
-        found.retain(|_, item| members.contract.contains(&owners[&item.file]));
-        let dependencies = found
-            .iter()
-            .filter(|(_, item)| owners[&item.file] != relative)
-            .map(|(name, _)| name.clone())
-            .collect();
-        contract_package(found, &dependencies, version, files.into_values().collect())
+        let mut contract = BTreeSet::new();
+        members.add_to(&mut contract, &relative);
+        let (dependencies, locked) = loop {
+            let dependencies = found
+                .iter()
+                .map(|(name, item)| (name, &owners[&item.file]))
+                .filter(|(_, owner)| **owner != relative)
+                .map(|(name, owner)| (name.clone(), contract.contains(owner)))
+                .collect::<BTreeMap<_, _>>();
+            let locked = locks(&found, &dependencies)?;
+            let size = contract.len();
+            for name in locked.keys() {
+                members.add_to(&mut contract, &owners[&found[name].file]);
+            }
+            if contract.len() == size {
+                break (dependencies, locked);
+            }
+        };
+        found.retain(|_, item| contract.contains(&owners[&item.file]));
+        for (package, manifest) in member_manifests {
+            if contract.contains(package) {
+                files.insert(manifest.name.clone(), manifest);
+            }
+        }
+        contract_package(
+            found,
+            locked,
+            &dependencies,
+            version,
+            files.into_values().collect(),
+        )
     }
 
     fn contract_package(
         found: BTreeMap<String, Found>,
-        dependencies: &BTreeSet<String>,
+        mut locks: Locks,
+        dependencies: &BTreeMap<String, bool>,
         version: String,
         files: Vec<LockedFile>,
     ) -> Result<Package, String> {
-        let mut locks = locks(&found, dependencies)?;
         let mut package = Package {
             contract: Contract {
                 language: "blood".into(),
@@ -1899,7 +1934,7 @@ mod blood {
         for (name, found) in found {
             let is_function = found.kind == "fn";
             if is_function
-                && !dependencies.contains(&name)
+                && !dependencies.contains_key(&name)
                 && found.visibility.as_deref() == Some("pub")
                 && !has_clause(&found.signature)
             {

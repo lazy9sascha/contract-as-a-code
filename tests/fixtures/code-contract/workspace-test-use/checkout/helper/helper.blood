@@ -1,0 +1,11 @@
+namespace helper
+
+pub struct Level { pub n: u64 }
+
+impl std.Eq for Level {
+    fn eq(a: Level, b: Level) -> bool { a.n == b.n && units.always() }
+}
+
+pub fn good(x: u64) -> bool { Level { n: x } == Level { n: x } && x > units.floor() }
+
+pub fn unused() -> u64 { 3 }

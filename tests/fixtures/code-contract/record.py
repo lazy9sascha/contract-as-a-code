@@ -312,6 +312,67 @@ pub fn marker() -> u64 { 9 }
 """,
 }
 USED = ("app", "money", "rules", "helper")
+TEST_USE = {
+    "workspace.blood": """Workspace {
+    members: ["app", "helper", "units"]
+}
+""",
+    "app/package.blood": """Package {
+    name: "app"
+    version: "0.1.0"
+    test_deps: [Dep { name: "helper", source: .Path { path: "../helper" } }]
+}
+""",
+    "app/app.blood": """namespace app
+
+pub fn checked(value: u64) -> u64
+    requires is_ok(value)
+{
+    value
+}
+""",
+    "app/app_tests.blood": """namespace app
+
+fn is_ok(value: u64) -> bool { helper.good(value) }
+""",
+    "helper/package.blood": """Package {
+    name: "helper"
+    version: "0.1.0"
+    deps: [Dep { name: "units" }]
+}
+""",
+    "helper/helper.blood": """namespace helper
+
+pub struct Level { pub n: u64 }
+
+impl std.Eq for Level {
+    fn eq(a: Level, b: Level) -> bool { a.n == b.n && units.always() }
+}
+
+pub fn good(x: u64) -> bool { Level { n: x } == Level { n: x } && x > units.floor() }
+
+pub fn unused() -> u64 { 3 }
+""",
+    "units/package.blood": """Package {
+    name: "units"
+    version: "0.1.0"
+}
+""",
+    "units/units.blood": """namespace units
+
+pub struct Mark { pub n: u64 }
+
+impl std.Eq for Mark {
+    fn eq(a: Mark, b: Mark) -> bool { a.n == b.n }
+}
+
+pub fn floor() -> u64 { 1 }
+
+pub fn always() -> bool { true }
+
+pub fn spare() -> u64 { 2 }
+""",
+}
 UNREAD = "// CAAC does not read this package.\n"
 
 
@@ -389,21 +450,27 @@ def record_variant(blood, name, changes):
     record(blood, name, sources(changes))
 
 
-def record_workspace(blood):
+def record_workspace(blood, name, files, members, unread=()):
     """The checkout has the complete workspace. CAAC reads only the packages that app uses."""
-    checkout = HERE / "workspace" / "checkout"
+    checkout = HERE / name / "checkout"
     shutil.rmtree(checkout, ignore_errors=True)
-    write_tree(checkout, WORKSPACE)
+    write_tree(checkout, files)
     copy = {
-        file: UNREAD if file.startswith("other/") and not file.endswith("package.blood") else text
-        for file, text in WORKSPACE.items()
+        file: UNREAD if file.startswith(unread) and not file.endswith("package.blood") else text
+        for file, text in files.items()
     }
-    record(blood, "workspace", copy, USED)
+    record(blood, name, copy, members)
+
+
+WORKSPACES = [
+    ("workspace", WORKSPACE, USED, ("other/",)),
+    ("workspace-test-use", TEST_USE, ("app", "helper", "units")),
+]
 
 
 if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [pool.submit(record_variant, sys.argv[1], *variant) for variant in VARIANTS.items()]
-        jobs.append(pool.submit(record_workspace, sys.argv[1]))
+        jobs += [pool.submit(record_workspace, sys.argv[1], *workspace) for workspace in WORKSPACES]
     for job in jobs:
         job.result()

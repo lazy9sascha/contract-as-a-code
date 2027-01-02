@@ -1,0 +1,12 @@
+{"skipped": 0, "outline": [
+{"name": "app.checked", "file": "app/app.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "pub fn checked(value: u64) -> u64 requires is_ok(value)"},
+{"name": "helper.Eq_for_Level", "file": "helper/helper.blood", "module": "helper", "kind": "impl", "visibility": "pub", "sig": "impl std.Eq for Level"},
+{"name": "helper.Level", "file": "helper/helper.blood", "module": "helper", "kind": "struct", "visibility": "pub", "sig": "pub struct helper.Level"},
+{"name": "helper.good", "file": "helper/helper.blood", "module": "helper", "kind": "fn", "visibility": "pub", "sig": "pub fn good(x: u64) -> bool"},
+{"name": "helper.unused", "file": "helper/helper.blood", "module": "helper", "kind": "fn", "visibility": "pub", "sig": "pub fn unused() -> u64"},
+{"name": "units.Eq_for_Mark", "file": "units/units.blood", "module": "units", "kind": "impl", "visibility": "pub", "sig": "impl std.Eq for Mark"},
+{"name": "units.Mark", "file": "units/units.blood", "module": "units", "kind": "struct", "visibility": "pub", "sig": "pub struct units.Mark"},
+{"name": "units.always", "file": "units/units.blood", "module": "units", "kind": "fn", "visibility": "pub", "sig": "pub fn always() -> bool"},
+{"name": "units.floor", "file": "units/units.blood", "module": "units", "kind": "fn", "visibility": "pub", "sig": "pub fn floor() -> u64"},
+{"name": "units.spare", "file": "units/units.blood", "module": "units", "kind": "fn", "visibility": "pub", "sig": "pub fn spare() -> u64"}
+]}

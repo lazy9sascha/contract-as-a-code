@@ -1,0 +1,15 @@
+[
+{"name": "app.checked", "kind": "fn", "file": "app/app.blood", "sig": "pub fn app.checked(value: u64) -> u64 requires is_ok(value)"},
+{"name": "app.is_ok", "kind": "fn", "file": "app/app_tests.blood", "sig": "fn app.is_ok(value: u64) -> bool"},
+{"name": "helper.Eq_for_Level", "kind": "impl", "file": "helper/helper.blood", "sig": "impl std.Eq for helper.Level"},
+{"name": "helper.Level", "kind": "struct", "file": "helper/helper.blood", "sig": "pub struct helper.Level"},
+{"name": "helper.good", "kind": "fn", "file": "helper/helper.blood", "sig": "pub fn helper.good(x: u64) -> bool"},
+{"name": "helper.unused", "kind": "fn", "file": "helper/helper.blood", "sig": "pub fn helper.unused() -> u64"},
+{"name": "units.Eq_for_Mark", "kind": "impl", "file": "units/units.blood", "sig": "impl std.Eq for units.Mark"},
+{"name": "units.Mark", "kind": "struct", "file": "units/units.blood", "sig": "pub struct units.Mark"},
+{"name": "units.always", "kind": "fn", "file": "units/units.blood", "sig": "pub fn units.always() -> bool"},
+{"name": "units.floor", "kind": "fn", "file": "units/units.blood", "sig": "pub fn units.floor() -> u64"},
+{"name": "units.spare", "kind": "fn", "file": "units/units.blood", "sig": "pub fn units.spare() -> u64"},
+{"name": "bind.Eq_for_TooLarge", "kind": "impl", "file": "std/bind/pack.blood", "sig": "impl std.Eq for bind.TooLarge"},
+{"name": "bind.Eq_for_VarintStatus", "kind": "impl", "file": "std/bind/scalars.blood", "sig": "impl std.Eq for bind.VarintStatus"}
+]
