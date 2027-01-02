@@ -1,6 +1,19 @@
 {
   "title": "CAAC changelog",
   "releases": {
+    "Unreleased": {
+      "feature_map": {
+        "Workspace packages": "`caac code` reads a Blood package that uses other packages of the same workspace. The contract includes each definition that it uses there. [Guide and limits](docs/code-contract.md)",
+        "Layers": "If a default value reaches a layer, CAAC also locks the functions that the layer calls. In 0.17.0-alpha.1, a weaker function there can pass. If a contract of your package uses a layer, record and accept it again.",
+        "Manifest text": "Comments and strings in `package.blood` no longer count as dependencies."
+      },
+      "workflow": [
+        ["select_package", "local_dependency"],
+        ["local_dependency", "read_workspace_packages"],
+        ["local_dependency", "record_or_check_contract"],
+        ["read_workspace_packages", "record_or_check_contract"]
+      ]
+    },
     "0.17.0-alpha.1": {
       "prerelease": true,
       "feature_map": {
