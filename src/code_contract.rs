@@ -784,11 +784,11 @@ mod blood {
     }
 
     fn has_clause(signature: &str) -> bool {
-        signature
-            .split('"')
-            .step_by(2)
-            .flat_map(words)
-            .any(|word| matches!(word, "requires" | "ensures"))
+        signature.split('"').step_by(2).any(|code| {
+            ["requires", "ensures"].iter().any(|clause| {
+                word_positions(code, clause).any(|position| !code[..position].ends_with("r#"))
+            })
+        })
     }
 
     fn attributes(text: &str) -> Result<Option<String>, String> {
@@ -840,11 +840,15 @@ mod blood {
                 tokens.push(Token::Text(value));
                 "r\"".len() + hashes + value.len() + end.len()
             } else if is_word_character(character) {
-                let length = rest
+                let word = rest
+                    .strip_prefix("r#")
+                    .filter(|word| word.starts_with(is_word_character))
+                    .unwrap_or(rest);
+                let length = word
                     .find(|next| !is_word_character(next))
-                    .unwrap_or(rest.len());
-                tokens.push(Token::Word(&rest[..length]));
-                length
+                    .unwrap_or(word.len());
+                tokens.push(Token::Word(&word[..length]));
+                rest.len() - word.len() + length
             } else {
                 if !(character.is_ascii_whitespace() || character == '\u{feff}') {
                     tokens.push(Token::Mark(character));
@@ -876,9 +880,7 @@ mod blood {
     }
 
     fn has_test_mark(text: &str) -> Result<bool, String> {
-        Ok(tokens(text)?
-            .windows(2)
-            .any(|pair| pair == [Token::Mark('.'), Token::Word("Test")]))
+        Ok(count(&tokens(text)?, "Test") > 0)
     }
 
     fn check_remote_urls(text: &str) -> Result<(), String> {
@@ -2424,6 +2426,37 @@ mod blood {
             for name in ["", "-x", "a b", "a/b", ".."] {
                 assert!(!is_package_name(name), "{name}");
             }
+        }
+
+        #[test]
+        fn a_raw_identifier_in_a_manifest_is_the_word() {
+            for manifest in ["marks: [ .r#Test ]", "marks: [r#Test]", "use: Test"] {
+                assert_eq!(has_test_mark(manifest), Ok(true), "{manifest}");
+            }
+            assert_eq!(has_test_mark(r##"about: r#"Test"#"##), Ok(false));
+            for manifest in [
+                r#"deps: [r#Dep { name: "a" }]"#,
+                r#"deps: [Dep { name: "a", source: r#Path("../a") }]"#,
+            ] {
+                assert!(local_dependency(manifest).unwrap().is_some(), "{manifest}");
+            }
+            assert!(check_remote_urls(r#"r#url: "file:///tmp/a""#).is_err());
+            assert!(check_remote_urls(r#"r#url: "https://example.com/a""#).is_ok());
+            assert_eq!(
+                package_name(r#"Package { r#name: "app" }"#),
+                Ok(Some("app"))
+            );
+        }
+
+        #[test]
+        fn a_raw_identifier_is_not_a_clause() {
+            assert!(!has_clause(
+                "pub fn f(r#requires: u64, r#ensures: u64) -> u64"
+            ));
+            assert!(has_clause(
+                "pub fn f(r#requires: u64) -> u64 requires x > 0"
+            ));
+            assert!(has_clause("pub fn f() -> u64 ensures { r => r > 0 }"));
         }
 
         #[test]

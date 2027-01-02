@@ -1081,7 +1081,11 @@ fn a_layer_that_a_contract_reaches_locks_its_functions() {
     }
 }
 
-const DOT_CALL_VARIANTS: [&str; 2] = ["workspace-dot-call", "workspace-test-batch"];
+const DOT_CALL_VARIANTS: [&str; 3] = [
+    "workspace-dot-call",
+    "workspace-test-batch",
+    "workspace-raw-mark",
+];
 const DOT_CALL_CHANGE: (&str, &str, &str, &str) = (
     "helper/helper.blood",
     "helper.Sanity_for_u64",

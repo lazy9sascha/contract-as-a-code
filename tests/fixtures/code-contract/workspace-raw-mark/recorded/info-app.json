@@ -1,0 +1,1 @@
+{"ok":true,"command":"info","name":"app","version":"0.1.0","source":{"kind":"workspace","path":"app"},"test_only":false,"deps":[],"test_deps":["helper"],"caps":[],"allow_ffi":false,"cached":false}

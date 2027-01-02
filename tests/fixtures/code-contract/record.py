@@ -396,6 +396,11 @@ fn ok(x: u64) -> bool { x.verify_val() }
 """
 BATCHES = """    batches: [Batch { name: "checks", marks: [.Test], include: ["app/checks.blood"] }]
 """
+RAW_BATCHES = """    batches: [
+        Batch { name: "checks", marks: [.r#Test], include: ["app/checks.blood"] }
+        Batch { name: "main", include: ["app/app.blood"] }
+    ]
+"""
 
 
 def dot_call(file, batches=""):
@@ -562,6 +567,7 @@ WORKSPACES = [
     ("workspace-test-use", TEST_USE, ("app", "helper", "units")),
     ("workspace-dot-call", dot_call("app_tests.blood"), ("app", "helper")),
     ("workspace-test-batch", dot_call("checks.blood", BATCHES), ("app", "helper")),
+    ("workspace-raw-mark", dot_call("checks.blood", RAW_BATCHES), ("app", "helper")),
     ("workspace-before-move", moved("app"), ("app", "money")),
     ("workspace-after-move", moved("money"), ("app", "money")),
     ("workspace-tests-directory", TESTS_DIRECTORY, ("app", "money")),

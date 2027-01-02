@@ -1,0 +1,6 @@
+{"skipped": 0, "outline": [
+{"name": "app.settle", "file": "app/app.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "pub fn settle(x: u64) -> u64 requires ok(x)"},
+{"name": "app.ok", "file": "app/checks.blood", "module": "app", "kind": "fn", "visibility": "pub", "sig": "fn ok(x: u64) -> bool"},
+{"name": "helper.Sanity", "file": "helper/helper.blood", "module": "helper", "kind": "trait", "visibility": "pub", "sig": "pub trait helper.Sanity"},
+{"name": "helper.Sanity_for_u64", "file": "helper/helper.blood", "module": "helper", "kind": "impl", "visibility": "pub", "sig": "impl Sanity for u64"}
+]}
