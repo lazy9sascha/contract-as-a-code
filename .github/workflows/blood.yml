@@ -1,0 +1,63 @@
+name: blood checks
+
+on:
+  pull_request:
+    paths:
+      - 'blood/**'
+      - 'src/**'
+      - 'tests/fixtures/code-contract/**'
+      - 'tests/workspace_cases.py'
+      - 'examples/blood-contract/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/blood.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'blood/**'
+      - 'src/**'
+      - 'tests/fixtures/code-contract/**'
+      - 'tests/workspace_cases.py'
+      - 'examples/blood-contract/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/blood.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@v2
+      - name: Get the Blood toolchain
+        run: |
+          archive="$RUNNER_TEMP/blood-0.0.28-linux-x86_64.tar.gz"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$archive" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/blood-toolchain"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/blood-toolchain"
+          echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
+      - name: Blood check, lint and test
+        working-directory: blood
+        run: blood check && blood lint && blood test
+      - name: Build CAAC
+        run: cargo build --locked --bin caac
+      - name: Build CAAC in Blood
+        working-directory: blood
+        run: blood build caac.main --release -o ../target/caac-blood
+      - name: Compare the two programs
+        run: sh blood/agree.sh target/debug/caac target/caac-blood
+      - name: Workspace cases
+        run: python3 -I tests/workspace_cases.py target/caac-blood
