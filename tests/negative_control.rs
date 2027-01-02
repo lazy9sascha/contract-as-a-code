@@ -500,41 +500,138 @@ fn check_rejects_an_old_unproven_receipt_even_when_log_digests_match() {
     }
 }
 
+fn pytest_output(blocks: &str, summary: &str) -> String {
+    format!(
+        "=================================== FAILURES ===================================\n{blocks}=========================== short test summary info ============================\n{summary}"
+    )
+}
+
+fn pytest_title(title: &str) -> String {
+    format!("___________________________________ {title} ___________________________________\n")
+}
+
+fn pytest_short_proof(test: &str) -> String {
+    format!(
+        "{}test_case.py:2: in {test}\nE   AssertionError\n",
+        pytest_title(test)
+    )
+}
+
+fn pytest_failure_output(summary: &str) -> String {
+    pytest_output(&pytest_short_proof("test_a"), summary)
+}
+
+fn pytest_long_block(title: &str, frames: &[&str]) -> String {
+    let mut block = pytest_title(title);
+    for (index, frame) in frames.iter().enumerate() {
+        if index > 0 {
+            block.push_str("_ _ _ _ _ _ _ _\n");
+        }
+        block.push_str("    def ");
+        block.push_str(frame);
+        block.push_str(":\n>       raise AssertionError\nE   AssertionError\n");
+    }
+    block
+}
+
+fn pytest_short_block(title: &str, frames: &[&str]) -> String {
+    let mut block = pytest_title(title);
+    for (line, frame) in frames.iter().enumerate() {
+        block.push_str(&format!("test_case.py:{}: in {frame}\n", line + 1));
+    }
+    block.push_str("E   AssertionError\n");
+    block
+}
+
+fn pytest_long_chain() -> String {
+    format!(
+        "{}    def test_chain():\n>       try: inner()\n\ntest_case.py:9:\n_ _ _ _ _ _ _ _\n\n>   def inner(): raise ValueError()\nE   ValueError\n\nThe above exception was the direct cause of the following exception:\n\n    def test_chain():\n        try: inner()\n>       except ValueError as e: raise RuntimeError() from e\nE   RuntimeError\n",
+        pytest_title("test_chain")
+    )
+}
+
+fn pytest_short_chain() -> String {
+    format!(
+        "{}test_case.py:9: in test_chain\ntest_case.py:7: in inner\nE   ValueError\n\nThe above exception was the direct cause of the following exception:\ntest_case.py:10: in test_chain\nE   RuntimeError\n",
+        pytest_title("test_chain")
+    )
+}
+
+fn pytest_long_decorated() -> String {
+    format!(
+        "{}    @deco\n>   def test_wrapped(): assert 0\nE   assert 0\n",
+        pytest_title("test_wrapped")
+    )
+}
+
 #[test]
 fn pytest_checks_only_the_last_summary_and_requires_exit_one_without_errors() {
-    for (exit, summary, detected) in [
-        (1, "1 failed in 0.01s", true),
+    for (exit, output, detected) in [
+        (1, "1 failed in 0.01s".to_string(), false),
         (
             1,
-            "\x1b[31m1 failed\x1b[0m, 2 subtests passed in 0.01s",
+            pytest_failure_output("\x1b[31m1 failed\x1b[0m, 2 subtests passed in 0.01s"),
             true,
         ),
-        (1, "1 failed, 2 subtests passed, 1 error in 0.01s", false),
         (
             1,
-            "FAILED test_a - [XPASS(strict)] bug\n1 failed in 0.01s",
+            pytest_failure_output("1 failed, 2 subtests passed, 1 error in 0.01s"),
             false,
         ),
         (
             1,
-            "FAILED test_a - Failed: Unexpected success\n1 failed in 0.01s",
+            pytest_output(
+                &format!("{}[XPASS(strict)] bug\n", pytest_title("test_xp")),
+                "1 failed in 0.01s",
+            ),
             false,
         ),
         (
             1,
-            "FAILED test_a - [XPASS(strict)] bug\nFAILED test_b - assert 0\n2 failed in 0.01s",
+            pytest_output(
+                &format!("{}Unexpected success\n", pytest_title("U.test_unexp")),
+                "1 failed in 0.01s",
+            ),
+            false,
+        ),
+        (
+            1,
+            pytest_output(
+                &format!(
+                    "{}[XPASS(strict)] bug\n{}",
+                    pytest_title("test_xp"),
+                    pytest_short_proof("test_b")
+                ),
+                "2 failed in 0.01s",
+            ),
             true,
         ),
-        (1, "==== 2 failed, 1 passed, 1 warning in 0.01s ====", true),
-        (1, "1 failed, 1 error in 0.01s", false),
-        (1, "1 failed, 2 errors in 0.01s", false),
-        (1, "1 error in 0.01s", false),
-        (1, "1 skipped in 0.01s", false),
-        (1, "0 failed in 0.01s", false),
-        (2, "1 failed in 0.01s", false),
-        (2, "1 error during collection in 0.01s", false),
-        (5, "no tests ran in 0.01s", false),
-        (1, "ImportError", false),
+        (
+            1,
+            pytest_failure_output("==== 2 failed, 1 passed, 1 warning in 0.01s ===="),
+            true,
+        ),
+        (
+            1,
+            pytest_failure_output("1 failed, 1 error in 0.01s"),
+            false,
+        ),
+        (
+            1,
+            pytest_failure_output("1 failed, 2 errors in 0.01s"),
+            false,
+        ),
+        (1, pytest_failure_output("1 error in 0.01s"), false),
+        (1, pytest_failure_output("1 skipped in 0.01s"), false),
+        (1, pytest_failure_output("0 failed in 0.01s"), false),
+        (2, pytest_failure_output("1 failed in 0.01s"), false),
+        (
+            2,
+            pytest_failure_output("1 error during collection in 0.01s"),
+            false,
+        ),
+        (5, pytest_failure_output("no tests ran in 0.01s"), false),
+        (1, "ImportError".to_string(), false),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let fixture = controlled(
@@ -542,13 +639,66 @@ fn pytest_checks_only_the_last_summary_and_requires_exit_one_without_errors() {
             json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
             "",
         );
-        let summary = json!(summary);
+        let output = json!(output);
         let stub = format!(
             r#"from calculator import total
 if total(19, 23) != 42:
     print('1 failed in 0.01s')
-    print({summary})
+    print({output})
     raise SystemExit({exit})
+print('1 passed in 0.01s')
+"#
+        );
+        fs::write(fixture.root.join("pytest.py"), stub).unwrap();
+        let out = temp.path().join("run");
+        if detected {
+            report(fixture.evidence("run", &out), 0);
+            report(fixture.evidence("check", &out), 0);
+        } else {
+            expect_unproven(&fixture, &out);
+        }
+    }
+}
+
+#[test]
+fn pytest_requires_the_traceback_to_reach_the_test_function() {
+    for (blocks, detected) in [
+        (pytest_long_block("S.test_a", &["setUp(self)"]), false),
+        (pytest_long_block("T.test_a", &["tearDown(self)"]), false),
+        (pytest_long_block("C.test_a", &["bad(self)"]), false),
+        (
+            pytest_long_block("S.test_a", &["setUp(self)", "test_a(self)"]),
+            false,
+        ),
+        (pytest_long_chain(), true),
+        (pytest_long_decorated(), true),
+        (
+            pytest_long_block("test_param[a.b c[d]]", &["test_param(v)"]),
+            true,
+        ),
+        (pytest_short_block("S.test_a", &["setUp"]), false),
+        (pytest_short_block("T.test_a", &["tearDown"]), false),
+        (pytest_short_block("C.test_a", &["bad"]), false),
+        (pytest_short_block("S.test_a", &["setUp", "test_a"]), false),
+        (pytest_short_chain(), true),
+        (pytest_short_block("test_wrapped", &["test_wrapped"]), true),
+        (
+            pytest_short_block("test_param[a.b c[d]]", &["test_param"]),
+            true,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
+            "",
+        );
+        let output = json!(pytest_output(&blocks, "1 failed in 0.01s"));
+        let stub = format!(
+            r#"from calculator import total
+if total(19, 23) != 42:
+    print({output})
+    raise SystemExit(1)
 print('1 passed in 0.01s')
 "#
         );
@@ -759,6 +909,49 @@ class Case(unittest.TestCase):
 
 #[test]
 #[ignore = "requires pytest installed for python3"]
+fn real_pytest_distinguishes_setup_errors_from_test_body_failures() {
+    for (test, expected) in [
+        (
+            r#"import unittest
+from calculator import total
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        if total(19, 23) != 42:
+            raise RuntimeError("setup")
+    def test_total(self): pass
+"#,
+            2,
+        ),
+        (
+            r#"import unittest
+from calculator import total
+
+class Case(unittest.TestCase):
+    def test_total(self):
+        self.assertEqual(total(19, 23), 42)
+"#,
+            0,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
+            test,
+        );
+        let out = temp.path().join("run");
+        expect_exit(&fixture.evidence("run", &out), expected);
+        if expected == 2 {
+            assert!(!out.join("receipt.json").exists());
+        } else {
+            report(fixture.evidence("check", &out), expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires pytest installed for python3"]
 fn real_pytest_truncated_xpass_is_not_a_failure() {
     let temp = tempfile::tempdir().unwrap();
     let fixture = controlled(
@@ -854,7 +1047,7 @@ fn pytest_recognition_uses_the_executable_and_module_in_the_binding() {
 if grep -q 'left + right' calculator.py; then
     echo '1 passed in 0.01s'
 else
-    echo '1 failed in 0.01s'
+    printf '%s\n' '=================================== FAILURES ===================================' '___________________________________ test_a ___________________________________' 'test_case.py:2: in test_a' 'E   AssertionError' '=========================== short test summary info ============================' '1 failed in 0.01s'
     exit 1
 fi
 "#,

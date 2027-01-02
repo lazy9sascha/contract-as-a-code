@@ -234,16 +234,16 @@ CAAC recognizes the commands below by executable name, including paths and Pytho
 
 | Command | Proof from the runner when the field is omitted and the changed run exits 1 |
 | --- | --- |
-| `pytest`, `py.test` or `python -m pytest` | The final stdout summary reports at least one failed test and no errors. CAAC ignores ANSI color codes and unknown counts such as subtest totals. CAAC rejects a short summary if all its `FAILED` lines show `[XPASS` or `Failed: Unexpected success`. |
+| `pytest`, `py.test` or `python -m pytest` | The final stdout summary reports at least one failed test and no errors. CAAC ignores ANSI color codes and unknown counts such as subtest totals. In the `FAILURES` section, the traceback of one failed test or more must reach the test function before any `setUp`, `tearDown`, `asyncSetUp` or `asyncTearDown` frame. For chained exceptions, CAAC reads only the last traceback. Errors in setup, teardown, a cleanup or a mock patch, an unexpected success and an async test without its plugin do not qualify. |
 | `python -m unittest` | The final stderr summary reports at least one test and `FAILED` with failures or errors. The last traceback in a `FAIL:` or `ERROR:` block must name the test method before any `setUp`, `tearDown`, `asyncSetUp` or `asyncTearDown` frame. CAAC excludes `unittest.loader._FailedTest` headers and class or module setup and teardown blocks. An unexpected success alone cannot qualify. |
 
 CAAC trusts the runner. Test output can imitate a summary or a marker. Only the last summary counts. Keep the standard summary at the end of the log when using it to prove a failure. A hidden summary can leave the baseline usable but cannot prove a changed test failed.
 
 **Limits of unittest.** CAAC matches frame names. A decorator can appear before the test method, but a wrapper that hides the method name can hide a real failure. An exception message that includes a saved traceback, or a cleanup that calls a function with the same name as the test method, can make a passing test look like a failure.
 
-**Limits of pytest.** Pytest can shorten a long line to 80 columns and omit the entire `[XPASS` mark or cut off `Failed: Unexpected success`. The options `--no-summary` and `-rN` can hide the short summary. In these cases CAAC can count an unexpected success as a failure.
+**Limits of pytest.** CAAC reads the tracebacks in the log. The options `--tb=no` and `--tb=line` hide them, so a failed test cannot prove a regression. Use `--tb=short` or the default. CAAC matches function names. A failed doctest or a failure from a plugin without a Python test function does not qualify. A cleanup that calls a function with the same name as the test can qualify.
 
-Pytest can report a failed call even when the test body never ran or completed successfully. Examples include errors in `unittest.TestCase` setup (`setUp` or `asyncSetUp`), `tearDown`, cleanup, a mock patch or a `pytest_runtest_call` hook. An async test without its plugin can also count as a failure. The pytest runner from `caac init --from-project` uses these same call reports. It excludes strict XPASS but can emit the marker for an unexpected success from `unittest.expectedFailure`. Inspect the logs to confirm what failed.
+The pytest runner from `caac init --from-project` does not use this rule. It uses the call reports of pytest, which include errors in `unittest.TestCase` setup, `tearDown`, cleanup or a mock patch. It excludes strict XPASS but can emit the marker for an unexpected success from `unittest.expectedFailure`. Inspect the logs to confirm what failed.
 
 If the changed command exits nonzero without qualifying evidence, CAAC exits 2 and writes no completed control. For a custom runner, emit a bound observation or the marker. Set `require_test_failure` to `false` only if you accept the risk of counting an error before any test runs.
 

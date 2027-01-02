@@ -6,7 +6,7 @@
 
 ### Feature map
 
-- **Proof of a test failure.** A negative control of a command binding now needs proof that a test failed. Before, an import error counted as a detected regression, although no test ran. The proof is the last summary of pytest or unittest, a different observation, or one `CAAC_TEST_FAILED` line. `require_test_failure: false` accepts each nonzero exit as before, but the gate then needs an observation. [Rules and limits](docs/execution-evidence.md#check-that-a-test-detects-a-regression)
+- **Proof of a test failure.** A negative control of a command binding now needs proof that a test failed. Before, an import error counted as a detected regression, although no test ran. The proof is a pytest or unittest traceback that reaches the test function, a different observation, or one `CAAC_TEST_FAILED` line. `require_test_failure: false` accepts each nonzero exit as before, but the gate then needs an observation. [Rules and limits](docs/execution-evidence.md#check-that-a-test-detects-a-regression)
 - **Zero tests.** If the summary of pytest or unittest shows that no test passed, the run does not pass.
 - **Draft from unittest classes.** `caac init --from-project` accepts `TestCase` classes with each name. If the project has a `src` directory without a pytest `pythonpath`, CAAC prints a hint. [Init guide](docs/init.md)
 - **Necessary changes.** If a binding runs a shell script or a tool that CAAC does not know, add an observation or the line `CAAC_TEST_FAILED`. Run old evidence again if CAAC refuses its logs. Then record a new acceptance. Remove `require_test_failure` from Cargo bindings.
