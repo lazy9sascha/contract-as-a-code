@@ -67,6 +67,21 @@ priv fn lock_of_signature(signature: str) -> Option<Lock> fails { Refused } {
     }
 }
 
+test "a private function has a lock only if a locked text names it" {
+    let found = sample_types()
+    for name in ["p.used", "p.unused"] {
+        let function = found_sample(name, "fn", "fn $name()", "fn f() {}")
+        function.visibility = .Some("priv")
+        found.insert(name.clone(), move function)
+    }
+    let caller = found_sample("p.caller", "fn", "pub fn p.caller() requires used()", "")
+    caller.visibility = .Some("pub")
+    found.insert("p.caller", move caller)
+    let result = caac.closure.locks(found, Map.new())?
+    assert result.locked.lookup("p.used").map({ move entry => entry.lock }) == .Some(Lock.Definition)
+    assert !result.locked.contains("p.unused")
+}
+
 test "a borrow in the body needs a type that can keep a view" {
     let owned = [
         "(a: str, b: view str)",

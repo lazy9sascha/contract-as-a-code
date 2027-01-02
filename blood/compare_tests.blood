@@ -205,9 +205,13 @@ test "lists that repeat a name are not the same" {
     let a = LockedFile { name: "a", sha256: "1", text: "" }
     let b = LockedFile { name: "b", sha256: "2", text: "" }
     assert same_files([a.clone(), b.clone()], [b.clone(), a.clone()])
-    assert !same_files([a.clone(), a.clone()], [a.clone(), b])
+    assert !same_files([a.clone(), a.clone()], [a.clone(), b.clone()])
+    let c = LockedFile { name: "c", sha256: "3", text: "" }
+    assert !same_files([a.clone(), b.clone(), a.clone()], [a.clone(), b, c])
     let f = sample_definition("f", "fn f()")
     let g = sample_definition("g", "fn g()")
     assert same_definitions([f.clone(), g.clone()], [g.clone(), f.clone()])
-    assert !same_definitions([f.clone(), f.clone()], [f.clone(), g])
+    assert !same_definitions([f.clone(), f.clone()], [f.clone(), g.clone()])
+    let h = sample_definition("h", "fn h()")
+    assert !same_definitions([f.clone(), g.clone(), f.clone()], [f.clone(), g, h])
 }

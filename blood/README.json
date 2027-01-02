@@ -24,11 +24,13 @@
     "date": "2027-01-02",
     "blood": "0.0.28",
     "platform": "macOS arm64",
+    "blood_tests_passed": 66,
     "agree_comparisons": 180,
     "agree_differences": 0,
     "workspace_cases_correct": 28,
     "official_packages_same_record": 119,
     "official_packages_refused_by_both": 11,
+    "note": "seconds are from the build before the last change to locks. After that change, three bsqlite records took 16.4 to 16.9 s on a busy machine; the build before took 16.3 to 19.6 s.",
     "seconds": {
       "bsqlite": { "record": { "rust": 17.6, "blood": 15.9 }, "check": { "rust": 17.2, "blood": 16.0 } },
       "ui": { "record": { "rust": 16.4, "blood": 14.9 }, "check": { "rust": 16.3, "blood": 15.2 } }
@@ -36,7 +38,7 @@
   },
   "own_contracts": [
     { "function": "compare_contract", "states": "The list of changes is empty if, and only if, nothing changed.", "does_not_state": "That each change has the correct code, name or reason." },
-    { "function": "locks", "states": "The locks contain each first item, and each first item that is not a function has the lock definition. Each definition that a locked text names has a complete lock. Each lock is a first item or names a locked definition as its user.", "does_not_state": "That a public function which must have the lock definition, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls." },
+    { "function": "locks", "states": "The locks contain each first item, and each first item that is not a function has the lock definition. Each definition that a locked text names has a complete lock. In the signature of a function with the lock signature, a function counts only after the first default value or contract clause. The body of a layer that no contract reaches is not a locked text. Each lock is a first item or names a locked definition as its user. The package marks in the result are the marks that locks got, with the same names, values and order.", "does_not_state": "That a public function which must have the lock definition, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls." },
     { "function": "select_packages", "states": "The packages contain the selected package, the deps of each one, the package of each locked definition, and the test_deps that a test file or the mark .Test brings. The package marks that it gave to locks agree with this list. The locks contain each first item of the selected package and each impl of the listed packages.", "does_not_state": "That no other package is in the list. That it gave each definition to locks. That the packages with the mark .Test are correct." },
     { "function": "require_outside", "states": "It returns the path that it got. Only the code of the namespace caac.paths can make its result type.", "does_not_state": "That the path is outside the checkout." },
     { "function": "contract_sha256", "states": "The result has 64 lowercase hexadecimal digits.", "does_not_state": "That the digest is correct." }

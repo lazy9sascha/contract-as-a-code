@@ -599,6 +599,15 @@ priv fn has_reasons(found: Map<str, Found>, dependencies: Map<str, bool>, locked
     true
 }
 
+priv fn same_marks(given: Map<str, bool>, kept: Map<str, bool>) -> bool {
+    if given.len() != kept.len() { return false }
+    for i in 0..given.len() {
+        if given.keys_view()[i] != kept.keys_view()[i] { return false }
+        if given.values_view()[i] != kept.values_view()[i] { return false }
+    }
+    true
+}
+
 priv fn last_part(name: str) -> view str from { name } {
     let start: u64 = 0
     let end: u64 = 0
@@ -770,14 +779,15 @@ pub struct Locks {
 
 /// Dependencies map a definition name to whether its package belongs to the contract.
 /// Names outside this map belong to the selected package.
-pub fn locks(found: Map<str, caac.Found>, move dependencies: Map<str, bool>) -> Locks fails { caac.Refused }
-    ensures { result => caac.includes_initial(found, result.dependencies, result.locked) }
+pub fn locks(found: Map<str, caac.Found>, dependencies: Map<str, bool>) -> Locks fails { caac.Refused }
+    ensures { result => caac.includes_initial(found, dependencies, result.locked) }
     ensures { result => caac.closed_under_names(found, result.locked, result.open) }
-    ensures { result => caac.has_reasons(found, result.dependencies, result.locked) }
+    ensures { result => caac.has_reasons(found, dependencies, result.locked) }
+    ensures { result => caac.same_marks(dependencies, result.dependencies) }
 {
     let sorted = caac.sorted_names(found)
     let search = caac.select_first(found, dependencies, sorted)?
     search.follow_names(found, sorted)
     let open = caac.open_definitions(found, search.locked)
-    Locks { dependencies, locked: search.locked, open }
+    Locks { dependencies: dependencies.clone(), locked: search.locked, open }
 }

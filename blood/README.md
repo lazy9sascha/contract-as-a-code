@@ -52,7 +52,7 @@ flowchart TD
 | Function | The contract states | The contract does not state |
 | --- | --- | --- |
 | `compare_contract` | The list of changes is empty if, and only if, nothing changed. The other three comparison functions have the same form. | That each change has the correct code, name or reason. |
-| `locks` | The locks contain each first item, and each first item that is not a function has the lock `definition`. Each definition that a locked text names has a complete lock. Each lock is a first item or names a locked definition as its user. | That a public function which must have the lock `definition`, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls. |
+| `locks` | The locks contain each first item, and each first item that is not a function has the lock `definition`. Each definition that a locked text names has a complete lock. In the signature of a function with the lock `signature`, a function counts only after the first default value or contract clause. The body of a layer that no contract reaches is not a locked text. Each lock is a first item or names a locked definition as its user. The package marks in the result are the marks that `locks` got, with the same names, values and order. | That a public function which must have the lock `definition`, for a borrow or a possible hidden line break, has it. That the user of a lock is a different definition and names it. That the list of incomplete definitions has no extra entry. That Blood gave each definition, or that a name is the definition that Blood calls. |
 | `select_packages` | The packages contain the selected package, the `deps` of each one, the package of each locked definition, and the `test_deps` that a test file or the mark `.Test` brings. The package marks that it gave to `locks` agree with this list. The locks contain each first item of the selected package and each `impl` of the listed packages. | That no other package is in the list. That it gave each definition to `locks`. That the packages with the mark `.Test` are correct. |
 | `require_outside` | It returns the path that it got. Only the code of the namespace `caac.paths` can make its result type. | That the path is outside the checkout. |
 | `contract_sha256` | The result has 64 lowercase hexadecimal digits. | That the digest is correct. |
@@ -77,6 +77,7 @@ python3 -I tests/workspace_cases.py target/caac-blood
 
 These are the results of 2027-01-02, with Blood 0.0.28 on macOS arm64:
 
+- `blood test` passed 66 tests.
 - `agree.sh` made 180 comparisons and found 0 differences.
 - `workspace_cases.py` gave 28 correct cases of 28.
 - The official Blood packages were one workspace in a temporary checkout. The workspace had 130 packages: 91 at the top level of `pkg` and 39 below them. The two programs recorded the same bytes for 119 packages. They refused the other 11 with the same message.
@@ -88,6 +89,8 @@ These are the results of 2027-01-02, with Blood 0.0.28 on macOS arm64:
 | `bsqlite` | check | 17.2 s | 16.0 s |
 | `ui` | record | 16.4 s | 14.9 s |
 | `ui` | check | 16.3 s | 15.2 s |
+
+The table is from the build before the last change to `locks`. After that change, three records of `bsqlite` took 16.4 s to 16.9 s. The build before took 16.3 s to 19.6 s on the same busy machine.
 
 ## Limits
 
