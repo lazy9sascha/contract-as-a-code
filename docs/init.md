@@ -63,7 +63,7 @@ git commit -m "Bind the calculator test"
 caac verify
 ```
 
-The binding embeds a small Python runner in the `python3 -B -c` argument. It passes the selected path to pytest as a separate argument. A [pytest hook](https://docs.pytest.org/en/stable/reference/reference.html#std-hook-pytest_runtest_logreport) checks the test reports for that file.
+The binding embeds a small Python runner in the `python3 -B -c` argument. The runner needs pytest 6.1 or later. It passes the selected path to pytest as a separate argument. A [pytest hook](https://docs.pytest.org/en/stable/reference/reference.html#std-hook-pytest_runtest_logreport) checks the test reports for that file.
 
 Verification requires pytest exit status 0 and at least one passing test in the selected file. Skips, expected failures (`XFAIL`) and unexpected passes (`XPASS`) do not count. When pytest exits successfully without a qualifying pass, the runner exits 1 and explains why in `run/test.stderr`. Review the results to confirm that the tests cover the intended behavior.
 

@@ -239,16 +239,17 @@ CAAC recognizes the commands below by executable name, including paths and Pytho
 
 CAAC trusts the runner. Test output can imitate a summary or a marker. Only the last summary counts. Keep the standard summary at the end of the log when using it to prove a failure. A hidden summary can leave the baseline usable but cannot prove a changed test failed.
 
-**Limits of unittest.** CAAC matches frame names. A decorator can appear before the test method, but a wrapper that hides the method name can hide a real failure. An exception message that includes a saved traceback, or a cleanup that calls a function with the same name as the test method, can make a passing test look like a failure.
+**Limits of unittest.** CAAC matches frame names. A decorator can appear before the test method, but a wrapper that hides the method name can hide a real failure. An exception message that includes a saved traceback, or a cleanup that calls a function with the same name as the test method, can make a passing test look like a failure. If a helper contains `with self.subTest(...)`, the traceback does not show the test that calls the helper. A failed assertion there does not qualify.
 
 **Limits of pytest.** CAAC reads the tracebacks in the log and matches function names. For an exact check, use the pytest runner from `caac init --from-project`.
 
 - The options `--tb=no`, `--tb=line` and `--no-summary` hide the tracebacks. A failed test then cannot prove a regression.
 - A failed test does not qualify if its name differs from the name of its function, as with `parameterized`. A failed doctest or a failure from a plugin without a Python test function does not qualify.
+- A subtest in a helper function does not qualify, because the log does not show the test that calls the helper. A test can also fail to qualify if a decorator has a string with a `def` line in the same column as the decorator.
 - Hypothesis can stop before it calls the test, for example after a failed health check. Its traceback shows the test name, so this failure qualifies.
-- These errors can qualify although the test body passed: a cleanup that calls a function with the same name as the test, a cleanup lambda on the line of `def`, and an exception message with a saved traceback under `--tb=native`.
+- These errors can qualify although the test body passed: a cleanup that calls a function with the same name as the test, a cleanup lambda on the line of `def`, a `setUp` lambda that calls a function with the same name as the test, and an exception message with a saved traceback under `--tb=native`.
 
-The pytest runner from `caac init --from-project` does not read the log. It prints the marker only if the traceback of a failed call contains the code of the test function. Thus the `--tb` options have no effect on it. A failed doctest does not qualify. A binding from an earlier version embeds the earlier runner, which also counts errors in `unittest.TestCase` setup, teardown and cleanup. Create a new draft to get the new runner.
+The pytest runner from `caac init --from-project` does not read the log. It prints the marker only if the traceback of a failed call, or a caller of its first frame, contains the code of the test function. Thus the `--tb` options have no effect on it. A failed doctest does not qualify. A binding from an earlier version embeds the earlier runner, which also counts errors in `unittest.TestCase` setup, teardown and cleanup. Create a new draft to get the new runner.
 
 If the changed command exits nonzero without qualifying evidence, CAAC exits 2 and writes no completed control. For a custom runner, emit a bound observation or the marker. Set `require_test_failure` to `false` only if you accept the risk of counting an error before any test runs.
 

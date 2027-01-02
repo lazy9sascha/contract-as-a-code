@@ -687,12 +687,40 @@ fn pytest_requires_the_traceback_to_reach_the_test_function() {
         (pytest_long_chain(), true),
         (pytest_long_decorated(), true),
         (
+            format!(
+                "{}    @pytest.mark.parametrize('code', ['''\n        def helper():\n            pass\n    '''])\n    def test_a(code):\n>       assert False\nE   assert False\n",
+                pytest_title("test_a")
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}    \t\t@decorate('''\n    def helper():\n    \t\t''')\n    \t\tdef test_a(self):\n>   \t\t\tassert False\nE   assert False\n",
+                pytest_title("C.test_a")
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}result = 'start\ndef test_a():\nend'\n\n    def cleanup(self, result):\n>       raise RuntimeError()\nE   RuntimeError\n",
+                pytest_title("C.test_a")
+            ),
+            false,
+        ),
+        (
             pytest_long_block("test_param[a.b c[d]]", &["test_param(v)"]),
             true,
         ),
         (pytest_short_block("S.test_a", &["setUp"]), false),
         (pytest_short_block("T.test_a", &["tearDown"]), false),
         (pytest_short_block("C.test_a", &["bad"]), false),
+        (
+            format!(
+                "{}test_case.py:3: in <lambda>\n    def test_a(self): self.addCleanup(lambda: 1/0)\nE   ZeroDivisionError\n",
+                pytest_title("C.test_a")
+            ),
+            false,
+        ),
         (pytest_short_block("S.test_a", &["setUp", "test_a"]), false),
         (pytest_short_chain(), true),
         (pytest_short_block("test_wrapped", &["test_wrapped"]), true),
@@ -1067,6 +1095,20 @@ class TestCalc:
 hello
 """
         assert total(19, 23) == 42
+"#,
+            0,
+        ),
+        (
+            vec![],
+            r#"import pytest
+from calculator import total
+
+@pytest.mark.parametrize('code', ['''
+    def helper():
+        pass
+'''])
+def test_a(code):
+    assert total(19, 23) == 42
 "#,
             0,
         ),

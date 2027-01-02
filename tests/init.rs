@@ -729,6 +729,38 @@ class CleanupTests(unittest.TestCase):
             false,
         ),
         (
+            "teardown_helper_error",
+            r#"import unittest
+
+class TearDownHelperTests(unittest.TestCase):
+    def helper(self):
+        self.assertTrue(False)
+
+    def tearDown(self):
+        self.helper()
+
+    def test_body(self):
+        pass
+"#,
+            false,
+        ),
+        (
+            "cleanup_helper_error",
+            r#"import unittest
+
+class CleanupHelperTests(unittest.TestCase):
+    def helper(self):
+        self.assertTrue(False)
+
+    def cleanup(self):
+        self.helper()
+
+    def test_body(self):
+        self.addCleanup(self.cleanup)
+"#,
+            false,
+        ),
+        (
             "unknown_patch",
             r#"from unittest import mock
 
@@ -810,6 +842,20 @@ class Subtests(unittest.TestCase):
     def test_subtest(self):
         with self.subTest(case=1):
             self.assertTrue(False)
+"#,
+            true,
+        ),
+        (
+            "subtest_helper_assertion",
+            r#"import unittest
+
+class HelperSubtests(unittest.TestCase):
+    def check(self):
+        with self.subTest(case=1):
+            self.assertTrue(False)
+
+    def test_subtest_helper(self):
+        self.check()
 "#,
             true,
         ),

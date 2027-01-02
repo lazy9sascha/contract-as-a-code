@@ -224,19 +224,21 @@ fn pytest_block_failed(block: &[&str], test: &str) -> bool {
         })
         .map_or(0, |index| index + 1);
     let mut frames = Vec::new();
-    let mut new_frame = true;
+    let mut long_base: Option<String> = None;
+    let mut long_done = false;
     for line in &block[start..] {
         if pytest_frame_divider(line) {
-            new_frame = true;
+            long_base = None;
+            long_done = false;
             continue;
         }
         if let Some(frame) = native_frame_name(line).or_else(|| pytest_short_frame_name(line)) {
-            new_frame = false;
+            long_done = true;
             frames.push(frame);
             continue;
         }
-        if new_frame && let Some(frame) = pytest_long_frame_name(line) {
-            new_frame = false;
+        if !long_done && let Some(frame) = pytest_long_frame_name(line, &mut long_base) {
+            long_done = true;
             frames.push(frame);
         }
     }
@@ -270,19 +272,39 @@ fn pytest_short_frame_name(line: &str) -> Option<&str> {
     Some(name)
 }
 
-fn pytest_long_frame_name(line: &str) -> Option<&str> {
-    let source = line
-        .strip_prefix('>')
-        .unwrap_or(line)
-        .trim_start_matches(' ');
-    let rest = source
+fn pytest_long_frame_source(line: &str) -> Option<&str> {
+    line.strip_prefix("    ")
+        .or_else(|| line.strip_prefix(">   "))
+}
+
+fn pytest_long_def_name<'a>(source: &'a str, base: &str) -> Option<&'a str> {
+    let rest = source.strip_prefix(base)?;
+    let rest = rest
         .strip_prefix("def ")
-        .or_else(|| source.strip_prefix("async def "))?;
+        .or_else(|| rest.strip_prefix("async def "))?;
     let end = rest.find(['(', '[', ' '])?;
     if end == 0 {
         return None;
     }
     Some(&rest[..end])
+}
+
+fn pytest_long_frame_name<'a>(line: &'a str, base: &mut Option<String>) -> Option<&'a str> {
+    let source = pytest_long_frame_source(line)?;
+    if let Some(base) = base.as_deref() {
+        return pytest_long_def_name(source, base);
+    }
+    let indent_end = source
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    let (indent, rest) = source.split_at(indent_end);
+    if !(rest.starts_with('@') || rest.starts_with("def ") || rest.starts_with("async def ")) {
+        return None;
+    }
+    let name = pytest_long_def_name(source, indent);
+    *base = Some(indent.to_string());
+    name
 }
 
 fn frame_proof(frame: &str, test: &str) -> Option<bool> {

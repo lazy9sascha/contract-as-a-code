@@ -1,4 +1,3 @@
-import builtins
 import inspect
 import sys
 from pathlib import Path
@@ -6,16 +5,20 @@ from pathlib import Path
 import pytest
 
 
-exception_group = getattr(builtins, "BaseExceptionGroup", ())
-
-
 def reached(error, code):
     step = error.__traceback__
-    while step:
-        if step.tb_frame.f_code is code:
-            return True
-        step = step.tb_next
-    return isinstance(error, exception_group) and any(reached(part, code) for part in error.exceptions)
+    if step is not None:
+        frame = step.tb_frame
+        while frame is not None:
+            if frame.f_code is code:
+                return True
+            frame = frame.f_back
+        while step is not None:
+            if step.tb_frame.f_code is code:
+                return True
+            step = step.tb_next
+    exceptions = getattr(error, "exceptions", None)
+    return isinstance(exceptions, tuple) and any(reached(part, code) for part in exceptions)
 
 
 class SelectedFile:
