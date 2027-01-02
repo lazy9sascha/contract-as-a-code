@@ -1,11 +1,43 @@
 use super::{
     FILE_LIMIT, Observation, Receipt, ResultKind, Snapshot, TestRecord, Workspace, digest,
-    execute_receipt, path_inside, prepare_receipt, read_regular, verify_test_logs,
+    execute_receipt, path_inside, prepare_receipt, python_runner::PythonRunner, read_regular,
+    verify_test_logs,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 const LOG_DIRECTORY: &str = "negative-control";
+
+pub(super) fn check_command(
+    require_test_failure: Option<bool>,
+    python: Option<PythonRunner>,
+    exit: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+    observation_differs: bool,
+) -> Result<(), String> {
+    if require_test_failure == Some(false)
+        || (require_test_failure.is_none() && (exit == 0 || observation_differs))
+    {
+        return Ok(());
+    }
+    let markers = stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| *line == b"CAAC_TEST_FAILED")
+        .count();
+    if matches!((exit, markers), (0, 0) | (1, 1)) {
+        return Ok(());
+    }
+    if require_test_failure.is_none()
+        && exit == 1
+        && python.is_some_and(|runner| runner.confirms(exit, stdout, stderr))
+    {
+        return Ok(());
+    }
+    Err("The changed run did not prove a test failure. Check collection, setup and skips. \
+         Emit exactly one CAAC_TEST_FAILED line on stdout with exit 1, use a differing observation \
+         with require_test_failure omitted, or accept any nonzero exit with require_test_failure: false.".into())
+}
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +107,8 @@ impl Status {
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Record {
     pub(super) status: Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_failure_checked: Option<bool>,
     pub(crate) file: String,
     mutated_sha256: String,
     #[serde(flatten)]
@@ -84,6 +118,11 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    pub(crate) fn warning(&self) -> Option<&'static str> {
+        (self.test_failure_checked == Some(false))
+            .then_some("CAAC did not check for a test failure (require_test_failure: false).")
+    }
+
     pub(crate) fn status_label(&self) -> &'static str {
         match self.status {
             Status::DetectedRegression => "detected-regression",
@@ -104,6 +143,9 @@ impl Record {
             .negative_control
             .as_ref()
             .ok_or("Unexpected negative control record")?;
+        if self.test_failure_checked != receipt.binding.unchecked_control().then_some(false) {
+            return Err("Negative control failure check does not match the binding. Run the evidence again.".into());
+        }
         if self.file != spec.file
             || self.mutated_sha256.len() != 64
             || !self
@@ -208,6 +250,7 @@ impl Prepared {
         })?;
         Ok(Record {
             status,
+            test_failure_checked: self.trial.binding.unchecked_control().then_some(false),
             file: self.file,
             mutated_sha256: self.mutated_sha256,
             test: self

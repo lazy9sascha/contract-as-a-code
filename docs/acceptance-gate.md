@@ -17,6 +17,8 @@ The report uses `verification_mode: receipt-only` for the execution evidence che
 
 A command receipt whose binding has no `negative_control`, `observation`, or `require_test_failure: true` blocks `execution_evidence` with `unproven-selection`. This also applies to a receipt from a run without `--zero-trust`. Add one of these fields, run the evidence again, and record a new acceptance. The gate reports this code together with any other finding for the receipt. It does not run the command.
 
+The gate checks saved logs against the [negative control rules](execution-evidence.md#check-that-a-test-detects-a-regression). A nonzero exit alone no longer proves a failure by default. If an old receipt lacks proof, run the evidence again and record acceptance for the new digest. Check the binding for `require_test_failure: false` before accepting a receipt. With this opt-out, `negative_control.test_failure_checked: false` means even an import error could count as detection. The gate permits this explicit choice.
+
 ## Prepare the manifest
 
 1. Create a Cargo or command evidence binding in the checkout. Copy the clause and case text from the contract, including inline code marks. [Cargo evidence binding](execution-evidence.md#run-an-existing-cargo-test) · [Command evidence binding](execution-evidence.md#run-an-existing-test-command)

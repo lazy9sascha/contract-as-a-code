@@ -11,6 +11,10 @@
     "python3": "3.15.3",
     "platform": "darwin"
   },
+  "updated_binding": {
+    "proof": "Keep the spec reporter and the inline Node reporter. The latter emits CAAC_TEST_FAILED once for one or more test assertion failures. Route D removes only the test name filter.",
+    "result": "The revised CAAC build reported detected-regression, reverified true and a passing verify for Route A. Removing 0:a gave false-green-test with the filter. The unfiltered run still detected a regression."
+  },
   "steps": [
     {
       "step": 1,
@@ -46,7 +50,7 @@
       "step": 6,
       "command": "cp \"$REPO/examples/replay-xml-name-validator/CONTRACT.md\" \"$REPO/examples/replay-xml-name-validator/caac-evidence.json\" .",
       "status": "manual",
-      "note": "The contract and the binding are written by hand because step 5 produces no draft. CONTRACT.md holds clause XNV-001, one case and one open decision, with owner acceptance pending. The binding uses target command with [\"node\", \"--test\", \"--test-name-pattern\", \"^\\\"0:a\\\" is recognized as an invalid name$\", \"test/test.js\"]."
+      "note": "The contract and the binding are written by hand because step 5 produces no draft. CONTRACT.md holds clause XNV-001, one case and one open decision, with owner acceptance pending. The original binding used target command with [\"node\", \"--test\", \"--test-name-pattern\", \"^\\\"0:a\\\" is recognized as an invalid name$\", \"test/test.js\"]."
     },
     {
       "step": 7,
@@ -100,7 +104,7 @@
       "step": 15,
       "command": "write caac-evidence-all-tests.json as the Route D block of README.md shows; git add caac-evidence-all-tests.json; git commit -m \"Bind the whole test file\"; caac evidence run caac-evidence-all-tests.json --out \"$WORK/$NAME-alltests/run\" --zero-trust",
       "status": "ok",
-      "note": "The same clone with the unfiltered command [\"node\", \"--test\", \"test/test.js\"]. The run exits 0 with result passed and negative control detected-regression, although 0:a is no longer in the input list. The baseline log reports 30 tests. A command that runs the whole test file is not bound to its case."
+      "note": "The same clone with the original unfiltered command [\"node\", \"--test\", \"test/test.js\"]. The run exits 0 with result passed and negative control detected-regression, although 0:a is no longer in the input list. The baseline log reports 30 tests. A command that runs the whole test file is not bound to its case."
     },
     {
       "step": 16,

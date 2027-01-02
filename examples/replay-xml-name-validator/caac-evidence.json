@@ -7,7 +7,17 @@
   "expected": "`false`",
   "test_file": "test/test.js",
   "target": "command",
-  "command": ["node", "--test", "--test-name-pattern", "^\"0:a\" is recognized as an invalid name$", "test/test.js"],
+  "command": [
+    "node",
+    "--test",
+    "--test-reporter=spec",
+    "--test-reporter-destination=stdout",
+    "--test-reporter=data:text/javascript,export default async function* (events) { let failed = false; for await (const {type, data} of events) { if (type === 'test:fail' && data.details.error.failureType === 'testCodeFailure' && data.details.error.cause.code === 'ERR_ASSERTION') failed = true; } if (failed) yield 'CAAC_TEST_FAILED\\n'; }",
+    "--test-reporter-destination=stdout",
+    "--test-name-pattern",
+    "^\"0:a\" is recognized as an invalid name$",
+    "test/test.js"
+  ],
   "negative_control": {
     "file": "lib/xml-name-validator.js",
     "find": "exports.name = potentialName => {",

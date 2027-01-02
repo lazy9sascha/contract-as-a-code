@@ -52,7 +52,7 @@ git commit -m "Add pytest pythonpath for the CAAC draft"
 
 ## Route B: a manual binding
 
-Set `NAME` to a new value for each clone.
+Set `NAME` to a new value for each clone. The binding runs `env PYTHONPATH=src python3 -B -m unittest -v` with the full test name. Check `test.stderr` for `Ran 1 test` and `OK`. The changed copy must report `Ran 1 test` and `FAILED (failures=1)`. CAAC rejects a loader error even when unittest reports one test.
 
 ```sh
 NAME=b
@@ -103,7 +103,7 @@ python3 - <<'PY'
 import json
 from pathlib import Path
 binding = json.loads(Path("caac-evidence.json").read_text())
-binding["command"] = ["python3", "-B", "-m", "unittest", "tests.test_misc.TestMiscellaneous.test_load"]
+binding["command"] = ["python3", "-B", "-m", "unittest", "-v", "tests.test_misc.TestMiscellaneous.test_load"]
 Path("caac-evidence-noenv.json").write_text(json.dumps(binding, indent=2) + "\n")
 PY
 git add caac-evidence-noenv.json

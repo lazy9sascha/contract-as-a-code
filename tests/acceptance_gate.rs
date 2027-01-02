@@ -205,7 +205,7 @@ fn command_receipts_need_a_field_that_shows_which_test_ran() {
             json!({"negative_control": {
                 "file": command_basis::SOURCE,
                 "find": "return left + right",
-                "replace": "raise SystemExit(1)"
+                "replace": "print('CAAC_TEST_FAILED')\n    raise SystemExit(1)"
             }}),
             &[][..],
         ),

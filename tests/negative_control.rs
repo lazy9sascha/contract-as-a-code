@@ -343,3 +343,349 @@ fn invalid_mutations_are_rejected_before_the_baseline_runs() {
         assert!(!temp.path().join("started").exists());
     }
 }
+
+fn controlled(directory: &Path, mut binding: Value, test: &str) -> Fixture {
+    binding["negative_control"] = control(SOURCE, "left + right", "left - right");
+    let fixture = Fixture::with_protection(directory, binding);
+    fs::write(fixture.root.join("test_case.py"), test).unwrap();
+    fixture
+}
+
+fn expect_unproven(fixture: &Fixture, out: &Path) {
+    let output = fixture.evidence("run", out);
+    expect_exit(&output, 2);
+    let message = String::from_utf8_lossy(&output.stderr);
+    for remedy in [
+        "observation",
+        "CAAC_TEST_FAILED",
+        "require_test_failure: false",
+    ] {
+        assert!(message.contains(remedy), "{message}");
+    }
+    assert!(!out.join("receipt.json").exists());
+}
+
+#[test]
+fn exit_one_requires_proof_unless_the_binding_explicitly_opts_out() {
+    for (binding, changed, detected) in [
+        (json!({}), "pass", false),
+        (json!({"require_test_failure":true}), "pass", false),
+        (json!({"require_test_failure":false}), "pass", true),
+        (json!({}), "print('CAAC_TEST_FAILED')", true),
+        (
+            json!({"require_test_failure":true}),
+            "print('CAAC_TEST_FAILED')",
+            true,
+        ),
+        (
+            json!({}),
+            "print('CAAC_TEST_FAILED\\nCAAC_TEST_FAILED')",
+            false,
+        ),
+        (
+            json!({"require_test_failure":true}),
+            "print('CAAC_TEST_FAILED'); exit(2)",
+            false,
+        ),
+        (json!({"observation":"json"}), "pass", false),
+        (
+            json!({"observation":"json"}),
+            "print('CAAC_OBSERVATION {')",
+            false,
+        ),
+        (
+            json!({"observation":"json"}),
+            "print('CAAC_OBSERVATION 0'); print('CAAC_OBSERVATION 1')",
+            false,
+        ),
+        (json!({"observation":"json"}), "print(correct)", false),
+        (
+            json!({"observation":"json"}),
+            "print('CAAC_OBSERVATION 0')",
+            true,
+        ),
+        (
+            json!({"observation":"json","require_test_failure":true}),
+            "print('CAAC_OBSERVATION 0')",
+            false,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let test = format!(
+            r#"from calculator import total
+correct = 'CAAC_OBSERVATION {{"status":"ok","total":42}}'
+if total(19, 23) != 42:
+    {changed}
+    raise SystemExit(1)
+print(correct)
+"#
+        );
+        let fixture = controlled(temp.path(), binding.clone(), &test);
+        let out = temp.path().join("run");
+        if !detected {
+            expect_unproven(&fixture, &out);
+            continue;
+        }
+        let run = report(fixture.evidence("run", &out), 0);
+        let receipt = read_json(&out.join("receipt.json"));
+        assert_eq!(
+            receipt["binding"].get("require_test_failure"),
+            binding.get("require_test_failure")
+        );
+        assert_eq!(run["negative_control"], receipt["negative_control"]);
+        assert_eq!(run["negative_control"]["status"], "detected-regression");
+        let checked = report(fixture.evidence("check", &out), 0);
+        assert_eq!(checked["negative_control"], run["negative_control"]);
+        if binding["require_test_failure"] == false {
+            assert_eq!(run["negative_control"]["test_failure_checked"], false);
+            commit(&fixture.root);
+            let verify = fixture
+                .caac()
+                .args(["verify", BINDING])
+                .env("TMPDIR", temp.path())
+                .output()
+                .unwrap();
+            expect_exit(&verify, 0);
+            let text = String::from_utf8(verify.stdout).unwrap();
+            let warning = "CAAC did not check for a test failure";
+            assert!(text.contains(warning), "{text}");
+            let map = text
+                .lines()
+                .find_map(|line| line.strip_prefix("Map: "))
+                .unwrap();
+            assert!(fs::read_to_string(map).unwrap().contains(warning));
+            let mut edited = receipt;
+            edited["negative_control"]
+                .as_object_mut()
+                .unwrap()
+                .remove("test_failure_checked");
+            write_json(&out.join("receipt.json"), &edited);
+            expect_exit(&fixture.evidence("check", &out), 2);
+        }
+    }
+}
+
+#[test]
+fn check_rejects_an_old_unproven_receipt_even_when_log_digests_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = controlled(
+        temp.path(),
+        json!({}),
+        "from calculator import total\nif total(19, 23) != 42:\n    print('CAAC_TEST_FAILED')\n    raise SystemExit(1)\n",
+    );
+    commit(&fixture.root);
+    let out = temp.path().join("run");
+    report(fixture.evidence("run", &out), 0);
+    let receipt = out.join("receipt.json");
+    let mut old = read_json(&receipt);
+    let stdout = out.join("negative-control/test.stdout");
+    fs::write(&stdout, "ImportError\n").unwrap();
+    old["negative_control"]["stdout_sha256"] = json!(batch_basis::digest(&stdout));
+    write_json(&receipt, &old);
+    for check in [
+        fixture.evidence("check", &out),
+        isolated(&fixture, "check", &out),
+    ] {
+        expect_exit(&check, 2);
+        let error = String::from_utf8_lossy(&check.stderr);
+        assert!(error.contains("Run the evidence again"), "{error}");
+    }
+}
+
+#[test]
+fn pytest_checks_only_the_last_summary_and_requires_exit_one_without_errors() {
+    for (exit, summary, detected) in [
+        (1, "1 failed in 0.01s", true),
+        (1, "==== 2 failed, 1 passed, 1 warning in 0.01s ====", true),
+        (1, "1 failed, 1 error in 0.01s", false),
+        (1, "1 failed, 2 errors in 0.01s", false),
+        (1, "1 error in 0.01s", false),
+        (1, "1 skipped in 0.01s", false),
+        (1, "0 failed in 0.01s", false),
+        (2, "1 failed in 0.01s", false),
+        (2, "1 error during collection in 0.01s", false),
+        (5, "no tests ran in 0.01s", false),
+        (1, "ImportError", false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
+            "",
+        );
+        let stub = format!(
+            r#"from calculator import total
+if total(19, 23) != 42:
+    print('1 failed in 0.01s')
+    print('{summary}')
+    raise SystemExit({exit})
+print('1 passed in 0.01s')
+"#
+        );
+        fs::write(fixture.root.join("pytest.py"), stub).unwrap();
+        let out = temp.path().join("run");
+        if detected {
+            report(fixture.evidence("run", &out), 0);
+            report(fixture.evidence("check", &out), 0);
+        } else {
+            expect_unproven(&fixture, &out);
+        }
+    }
+}
+
+#[test]
+fn a_successful_python_baseline_must_show_a_pass_even_without_a_control() {
+    for (module, summary) in [
+        ("pytest", "1 passed in 0.01s\n1 skipped in 0.01s"),
+        ("pytest", "no tests ran in 0.01s"),
+        (
+            "unittest",
+            "Ran 1 test in 0.01s\nOK\nRan 0 tests in 0.01s\n\nOK",
+        ),
+        ("unittest", "Ran 1 test in 0.01s\n\nOK (skipped=1)"),
+        (
+            "unittest",
+            "Ran 2 tests in 0.01s\n\nOK (skipped=1, expected failures=1)",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture =
+            Fixture::with_protection(temp.path(), json!({"command":["python3", "-m", module]}));
+        let stream = if module == "pytest" {
+            "stdout"
+        } else {
+            "stderr"
+        };
+        fs::write(
+            fixture.root.join(format!("{module}.py")),
+            format!("import sys\nprint({summary:?}, file=sys.{stream})\n"),
+        )
+        .unwrap();
+        let out = temp.path().join("run");
+        let run = report(fixture.evidence("run", &out), 2);
+        assert!(
+            run["reason"]
+                .as_str()
+                .unwrap()
+                .contains("at least one passed test")
+        );
+        let receipt = out.join("receipt.json");
+        let mut old = read_json(&receipt);
+        old["result"] = json!("passed");
+        old["reason"] = Value::Null;
+        write_json(&receipt, &old);
+        let check = fixture.evidence("check", &out);
+        expect_exit(&check, 2);
+        assert!(String::from_utf8_lossy(&check.stderr).contains("Run the evidence again"));
+    }
+}
+
+#[test]
+fn unittest_distinguishes_test_failures_and_exceptions_from_loader_and_fixture_errors() {
+    for (changed, expected) in [
+        ("raise ImportError('missing dependency')", 2),
+        ("def load_tests(*args): raise RuntimeError()", 2),
+        ("def setUpModule(): raise RuntimeError()", 2),
+        ("Case.setUpClass = classmethod(lambda cls: 1 / 0)", 2),
+        (
+            "Case.test_total = unittest.skip('skip')(Case.test_total)",
+            1,
+        ),
+        ("del Case.test_total", 2),
+        (
+            "Case.test_total = lambda self: self.fail('wrong result')",
+            0,
+        ),
+        ("Case.test_total = lambda self: 1 / 0", 0),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let test = format!(
+            "import unittest\nfrom calculator import total\nclass Case(unittest.TestCase):\n    def test_total(self): self.assertEqual(total(19, 23), 42)\nif total(19, 23) != 42:\n    {changed}\n"
+        );
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3", "-B", "-m", "unittest", "test_case"]}),
+            &test,
+        );
+        let out = temp.path().join("run");
+        let output = fixture.evidence("run", &out);
+        if changed == "del Case.test_total" && output.status.code() == Some(1) {
+            assert_eq!(report(output, 1)["code"], "false-green-test");
+            continue;
+        }
+        expect_exit(&output, expected);
+        if expected == 2 {
+            assert!(!out.join("receipt.json").exists());
+        } else {
+            report(fixture.evidence("check", &out), expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires pytest installed for python3"]
+fn real_pytest_rejects_collection_setup_skip_and_empty_selection() {
+    for (changed, expected) in [
+        ("raise ImportError('missing dependency')", 2),
+        ("def test_invalid(unavailable): pass", 2),
+        ("def setup_module(): raise RuntimeError()", 2),
+        ("test_total = pytest.mark.skip(test_total)", 1),
+        ("del test_total", 2),
+        ("def test_total(): assert False", 0),
+        ("def test_total(): raise RuntimeError()", 0),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let test = format!(
+            "import pytest\nfrom calculator import total\ndef test_total(): assert total(19, 23) == 42\nif total(19, 23) != 42:\n    {changed}\n"
+        );
+        let fixture = controlled(
+            temp.path(),
+            json!({"command":["python3", "-m", "pytest", "-q", "test_case.py"]}),
+            &test,
+        );
+        let out = temp.path().join("run");
+        expect_exit(&fixture.evidence("run", &out), expected);
+        if expected == 2 {
+            assert!(!out.join("receipt.json").exists());
+        } else {
+            report(fixture.evidence("check", &out), expected);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn pytest_recognition_uses_the_executable_and_module_in_the_binding() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (command, recognized) in [
+        (json!(["./pytest"]), true),
+        (json!(["./python", "-m", "pytest"]), true),
+        (json!(["./python3.12", "-B", "-m", "pytest"]), true),
+        (json!(["./python", "test_case.py", "-m", "pytest"]), false),
+        (json!(["./other", "-m", "pytest"]), false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let fixture = controlled(temp.path(), json!({"command":command}), "");
+        let executable = fixture.root.join(command[0].as_str().unwrap());
+        fs::write(
+            &executable,
+            r#"#!/bin/sh
+if grep -q 'left + right' calculator.py; then
+    echo '1 passed in 0.01s'
+else
+    echo '1 failed in 0.01s'
+    exit 1
+fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let out = temp.path().join("run");
+        if recognized {
+            report(fixture.evidence("run", &out), 0);
+        } else {
+            expect_unproven(&fixture, &out);
+        }
+    }
+}

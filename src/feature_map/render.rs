@@ -138,6 +138,9 @@ fn execution_fields(execution: Option<&Execution>) -> Vec<(&'static str, &str)> 
     }
     if let Some(control) = &report.negative_control {
         fields.push(("Negative control", control.status_label()));
+        if let Some(warning) = control.warning() {
+            fields.push(("Test failure", warning));
+        }
         fields.push(("Mutated file", &control.file));
         if let Some(observation) = &control.observation {
             fields.push(("Mutated result", observation.actual.get()));

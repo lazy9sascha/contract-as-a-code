@@ -17,6 +17,12 @@
     "other_findings": "reported together with this code",
     "runs_command": false
   },
+  "negative_control": {
+    "rules": "execution-evidence.md#check-that-a-test-detects-a-regression",
+    "check": "Apply the same failure criteria to the stored logs. A nonzero exit alone is insufficient by default.",
+    "opt_out": "With require_test_failure set to false, negative_control.test_failure_checked is false. The gate permits any nonzero exit, including an import error.",
+    "recovery": "Rerun evidence that lacks the required proof and record acceptance for the new digest."
+  },
   "feature_map": {
     "syntax_and_binding": ["contract digest matches", "exact clause and case pass lint"],
     "semantic_review": ["same revision", "nonblank distinct identities after trimming and lowercasing", "accepted review", "zero open findings"],
